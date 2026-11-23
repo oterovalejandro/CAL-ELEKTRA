@@ -141,6 +141,8 @@ class TestDetail(QWidget):
                 self.chips.addWidget(chip, 0, top)
         if record.simulated:
             self.chips.addWidget(style.chip("SIMULADO", style.SIMULATION), 0, top)
+        if record.imported:
+            self.chips.addWidget(style.chip("MEDIDA IMPORTADA", style.INDIGO), 0, top)
 
         self._show_specs(record)
         self.info.setText(self._info_html(record) or "Sin datos")
@@ -254,6 +256,7 @@ class TestsView(QWidget):
     __test__ = False  # not a pytest test class
 
     launch_test = Signal(object)  # folder where to launch a test template
+    import_test = Signal(object)  # folder where to import measurement files with a test template
     open_test = Signal(object)  # folder of the test
     repeat_test = Signal(object)  # folder of the test: launch its template again
     record_changed = Signal(str)  # folder of the test: its record was changed (ambient conditions)
@@ -334,6 +337,8 @@ class TestsView(QWidget):
 
         self.action_new = QAction(icon("ejecutar", style.OK.name()), "Lanzar\nensayo", self)
         self.action_new.setToolTip("Lanzar una plantilla de ensayo en la carpeta seleccionada")
+        self.action_import = QAction(icon("importar", style.PRIMARY.name()), "Importar\nmedidas", self)
+        self.action_import.setToolTip("Postprocesar ficheros de medida (Touchstone) con una plantilla de ensayo, en la carpeta seleccionada")
         self.action_open = QAction(icon("abrir", style.PRIMARY.name()), "Abrir\nensayo", self)
         self.action_repeat = QAction(icon("recargar", style.PRIMARY.name()), "Repetir", self)
         self.action_repeat.setToolTip("Lanzar otra vez la plantilla del ensayo en su carpeta")
@@ -356,6 +361,7 @@ class TestsView(QWidget):
         self.action_save.triggered.connect(lambda: self.save_package())
         self.action_certificate.triggered.connect(lambda: self.make_certificate())
         self.action_new.triggered.connect(lambda: self.launch_test.emit(self.folders.current_folder() or self.library.tests_folder))
+        self.action_import.triggered.connect(lambda: self.import_test.emit(self.folders.current_folder() or self.library.tests_folder))
         self.action_open.triggered.connect(self._open)
         self.action_repeat.triggered.connect(self._repeat)
         self.action_new_folder.triggered.connect(self.folders.create_folder)
@@ -369,6 +375,7 @@ class TestsView(QWidget):
     def ribbon_actions(self) -> list[QAction | None]:
         return [
             self.action_new,
+            self.action_import,
             self.action_open,
             self.action_repeat,
             None,
@@ -424,7 +431,7 @@ class TestsView(QWidget):
                 record.dut_id or "—",
                 record.procedure.get("nombre", "—"),
                 record.setup.get("nombre", "—"),
-                record.status_name + (" · simulado" if record.simulated else "") + (" · incertidumbre pendiente" if is_pending(record) else ""),
+                record.status_name + (" · simulado" if record.simulated else "") + (" · importado" if record.imported else "") + (" · incertidumbre pendiente" if is_pending(record) else ""),
                 VERDICTS.get(record.verdict, "—") if record.verdict else "—",
             ]
             if text and text not in " ".join(values).lower():

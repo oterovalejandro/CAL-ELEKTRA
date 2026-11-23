@@ -74,6 +74,8 @@ from calelektra.gui.test_common import (
 from calelektra.gui.test_folders import TestFolderTree
 from calelektra.instruments.factory import is_simulated
 from calelektra.procedures.engine import (
+    IMPORT_STEPS,
+    RUN_STEPS,
     STEPS,
     AutoOperator,
     PlannedMeasurement,
@@ -83,6 +85,13 @@ from calelektra.procedures.engine import (
     RunPlan,
     RunResult,
     prepare_run,
+)
+from calelektra.procedures.importing import (
+    ImportRunner,
+    describe_import,
+    import_sources,
+    measurement_times,
+    read_measurement_file,
 )
 from calelektra.procedures.model import ProcedureTemplate
 from calelektra.procedures.record import TestRecord
@@ -99,21 +108,23 @@ def default_test_name(procedure: ProcedureTemplate) -> str:
 class LaunchTestDialog(QDialog):
     """Launch a test template in a folder: the run creates the test (the record of the measurement)."""
 
+    TITLE = "Lanzar ensayo"
+    HEADER = (
+        "Elija la carpeta y la plantilla de ensayo. La plantilla define el hardware setup (y con él las frecuencias), "
+        "el EUT y, por su modelo, las especificaciones. Cada lanzamiento crea un ensayo: el registro de la medida."
+    )
+    ACCEPT = ("ejecutar", "Lanzar ensayo")
+    EMPTY = "La biblioteca no tiene plantillas de ensayo."
+
     def __init__(self, library: Library, procedure_id: str | None = None, folder: Path | None = None, parent: QWidget | None = None):
         super().__init__(parent)
         self.library = library
         self.plan: RunPlan | None = None
         self._name_edited = False
-        self.setWindowTitle("Lanzar ensayo")
+        self.setWindowTitle(self.TITLE)
         self.resize(1280, 800)
         layout = QVBoxLayout(self)
-        layout.addWidget(
-            style.PageHeader(
-                "Lanzar ensayo",
-                "Elija la carpeta y la plantilla de ensayo. La plantilla define el hardware setup (y con él las frecuencias), "
-                "el EUT y, por su modelo, las especificaciones. Cada lanzamiento crea un ensayo: el registro de la medida.",
-            )
-        )
+        layout.addWidget(style.PageHeader(self.TITLE, self.HEADER))
         splitter = QSplitter(Qt.Orientation.Horizontal)
 
         left = style.Card("Dónde y qué", icon_name="ensayos")
@@ -136,7 +147,8 @@ class LaunchTestDialog(QDialog):
         form = QFormLayout()
         self.procedure = QComboBox()
         for procedure in sorted(library.procedures.values(), key=lambda p: p.name):
-            self.procedure.addItem(icon("procedimientos", style.PRIMARY.name()), procedure.name, procedure.id)
+            if self._admits(procedure):
+                self.procedure.addItem(icon("procedimientos", style.PRIMARY.name()), procedure.name, procedure.id)
         self.procedure.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.procedure.setMinimumContentsLength(24)
         self.name = QLineEdit()
@@ -150,6 +162,7 @@ class LaunchTestDialog(QDialog):
         form.addRow("Nombre del ensayo", self.name)
         form.addRow("Operador", self.operator)
         form.addRow(self.automatic)
+        self._extend_form(form)
         left.body.addLayout(form)
 
         right = QSplitter(Qt.Orientation.Vertical)
@@ -166,8 +179,9 @@ class LaunchTestDialog(QDialog):
         check_card.body.addWidget(self.summary)
         check_card.body.addWidget(self.issues, 1)
         right.addWidget(setup_card)
+        self._extend_right(right)
         right.addWidget(check_card)
-        right.setSizes([300, 420])
+        right.setSizes([300, 420] if right.count() == 2 else [240, 300, 260])
         splitter.addWidget(left)
         splitter.addWidget(right)
         splitter.setSizes([460, 820])
@@ -178,7 +192,7 @@ class LaunchTestDialog(QDialog):
         self.status.setWordWrap(True)
         cancel = QPushButton("Cancelar")
         cancel.clicked.connect(self.reject)
-        self.accept_button = QPushButton(icon("ejecutar", "#ffffff"), "Lanzar ensayo")
+        self.accept_button = QPushButton(icon(self.ACCEPT[0], "#ffffff"), self.ACCEPT[1])
         self.accept_button.setObjectName("primary")
         self.accept_button.clicked.connect(self._accept)
         bottom.addWidget(self.status, 1)
@@ -198,6 +212,33 @@ class LaunchTestDialog(QDialog):
     def current_procedure(self) -> ProcedureTemplate | None:
         return self.library.procedures.get(self.procedure.currentData())
 
+    # hooks of the dialogs that launch otherwise (import of measurement files)
+    def _admits(self, _procedure: ProcedureTemplate) -> bool:
+        return True
+
+    def _extend_form(self, _form: QFormLayout) -> None: ...
+
+    def _extend_right(self, _splitter: QSplitter) -> None: ...
+
+    def _plan_changed(self) -> None: ...
+
+    def _issues(self) -> list:
+        return list(self.plan.issues) if self.plan is not None else []
+
+    def _problem(self) -> str | None:
+        return None
+
+    def _ready_text(self, folder: Path) -> str:
+        return f"El ensayo se guardará en {folder}"
+
+    def _show_issues(self) -> None:
+        self.issues.clear()
+        issues = self._issues()
+        for issue in sorted(issues, key=lambda i: -int(i.severity)):
+            self.issues.addItem(QListWidgetItem(style.severity_icon(self, issue.severity), issue.message))
+        if not issues and self.plan is not None:
+            self.issues.addItem(QListWidgetItem(style.severity_icon(self, None), "Todo listo: hardware setup, EUT y especificaciones compatibles"))
+
     def current_folder(self) -> Path | None:
         return self.folders.current_folder()
 
@@ -210,18 +251,15 @@ class LaunchTestDialog(QDialog):
         self.issues.clear()
         if procedure is None:
             self.plan = None
-            self.summary.setText("La biblioteca no tiene plantillas de ensayo.")
+            self.summary.setText(self.EMPTY)
             self.diagram.scene().clear()
+            self._plan_changed()
             self._update_status()
             return
         if not self._name_edited:
             self.name.setText(default_test_name(procedure))
-        self.plan = prepare_run(self.library, procedure)
+        self.plan = self._prepare(procedure)
         self.summary.setText(plan_html(self.library, self.plan))
-        for issue in sorted(self.plan.issues, key=lambda i: -int(i.severity)):
-            self.issues.addItem(QListWidgetItem(style.severity_icon(self, issue.severity), issue.message))
-        if not self.plan.issues:
-            self.issues.addItem(QListWidgetItem(style.severity_icon(self, None), "Todo listo: hardware setup, EUT y especificaciones compatibles"))
         if self.plan.setup is not None and self.plan.template is not None:
             self.diagram.show_setup(self.plan.template, self.plan.setup, self.library, self.plan.analysis, setup_state(self.plan.template))
             QTimer.singleShot(0, self.diagram.fit)
@@ -231,7 +269,12 @@ class LaunchTestDialog(QDialog):
         self.automatic.setEnabled(simulated)
         if not simulated:
             self.automatic.setChecked(False)
+        self._plan_changed()
+        self._show_issues()
         self._update_status()
+
+    def _prepare(self, procedure: ProcedureTemplate) -> RunPlan:
+        return prepare_run(self.library, procedure)
 
     def _update_status(self) -> None:
         folder = self.current_folder()
@@ -245,17 +288,19 @@ class LaunchTestDialog(QDialog):
         elif not self.plan.ok:
             errors = [i.message for i in self.plan.issues if i.severity is Severity.ERROR]
             problem = f"{len(errors)} error(es): {errors[0]}"
+        else:
+            problem = self._problem()
         if problem:
             self.status.setText(f"<span style='color:{style.ERROR.name()}'>✖ {html.escape(problem)}</span>")
             self.accept_button.setEnabled(False)
             return
-        warnings = sum(1 for i in self.plan.issues if i.severity is Severity.WARNING)
+        warnings = sum(1 for i in self._issues() if i.severity is Severity.WARNING)
         extra = f" ({warnings} avisos)" if warnings else ""
-        self.status.setText(f"<span style='color:{style.OK.name()}'>✔ Listo{extra}.</span> El ensayo se guardará en {html.escape(str(folder))}")
+        self.status.setText(f"<span style='color:{style.OK.name()}'>✔ Listo{extra}.</span> {html.escape(self._ready_text(folder))}")
         self.accept_button.setEnabled(True)
 
     def _accept(self) -> None:
-        if self.plan is None or not self.plan.ok or self.current_folder() is None:
+        if self.plan is None or not self.plan.ok or self.current_folder() is None or self._problem():
             return
         QSettings(*SETTINGS).setValue("operador", self.operator.text().strip())
         self.accept()
@@ -417,7 +462,8 @@ class TestWindow(QWidget):
     """A launch of a test template (and then its record), or an existing test record.
 
     ``TestWindow(library, procedure, folder, name)`` prepares a launch;
-    ``TestWindow(library, record=…)`` shows a test already made.
+    ``TestWindow(library, procedure, folder, name, imports={…})`` the import of measurement files
+    (``procedures/importing.py``); ``TestWindow(library, record=…)`` shows a test already made.
     """
 
     __test__ = False  # not a pytest test class
@@ -436,9 +482,13 @@ class TestWindow(QWidget):
         record: TestRecord | None = None,
         parent: QWidget | None = None,
         today: date | None = None,
+        imports: dict[str, Path] | None = None,
+        measured: datetime | None = None,
     ):
         super().__init__(parent)
         self.library = library
+        self.imports = dict(imports) if imports is not None else None  # measurement files to import, instead of measuring
+        self.measured = measured  # start of the imported measurements (None: that of the files)
         self.procedure = procedure
         self.folder = Path(folder) if folder is not None else (record.folder.parent if record is not None and record.folder else library.tests_folder)
         self.name = name
@@ -541,11 +591,8 @@ class TestWindow(QWidget):
         self.steps.setMinimumWidth(330)
         self.steps.setWordWrap(True)
         self.step_items: dict[str, QListWidgetItem] = {}
-        for key, step_name in STEPS.items():
-            item = QListWidgetItem(style.status_icon("pendiente"), step_name)
-            item.setData(Qt.ItemDataRole.UserRole, key)
-            self.steps.addItem(item)
-            self.step_items[key] = item
+        self.flow: tuple[str, ...] = ()
+        self._set_flow(IMPORT_STEPS if self.importing or (record is not None and record.imported) else RUN_STEPS)
         steps_card.body.addWidget(self.steps)
         plan_card = style.Card("Plantilla de ensayo", icon_name="info")
         self.plan_label = QLabel()
@@ -582,6 +629,24 @@ class TestWindow(QWidget):
             self.show_launch()
 
     # ── state ──────────────────────────────────────────────────────────────
+    @property
+    def importing(self) -> bool:
+        """The window imports measurement files (instead of measuring with the VNA)."""
+        return self.imports is not None
+
+    def _set_flow(self, keys: tuple[str, ...]) -> None:
+        """The steps of the run: those of a measurement or those of an import."""
+        if tuple(keys) == self.flow:
+            return
+        self.flow = tuple(keys)
+        self.steps.clear()
+        self.step_items = {}
+        for key in self.flow:
+            item = QListWidgetItem(style.status_icon("pendiente"), STEPS[key])
+            item.setData(Qt.ItemDataRole.UserRole, key)
+            self.steps.addItem(item)
+            self.step_items[key] = item
+
     @property
     def title(self) -> str:
         if self.record is not None:
@@ -635,13 +700,29 @@ class TestWindow(QWidget):
             item.setIcon(style.status_icon("pendiente"))
             item.setText(STEPS[key])
 
+    def _launch_day(self) -> date | None:
+        """The day of the checks of a launch: an import checks the calibrations on the day of its measurement."""
+        if self.today is not None or not self.importing:
+            return self.today
+        if self.measured is not None:
+            return self.measured.date()
+        files = []
+        for path in (self.imports or {}).values():
+            try:
+                files.append(read_measurement_file(path))
+            except (OSError, ValueError):
+                continue
+        return measurement_times(files)[0].date() if files else None
+
     def show_launch(self) -> None:
         """Before the run: what the template will do and its check."""
         assert self.procedure is not None
         self.record = None
-        self.plan = prepare_run(self.library, self.procedure, self.today)
+        self._set_flow(IMPORT_STEPS if self.importing else RUN_STEPS)
+        self.plan = prepare_run(self.library, self.procedure, self._launch_day())
         self.title_label.setText(self.name or self.procedure.name)
-        self.subtitle.setText(f"{self.procedure.name} · se guardará en {self.folder}")
+        what = f"importación de {len(self.imports or {})} fichero(s) de medida · " if self.importing else ""
+        self.subtitle.setText(f"{self.procedure.name} · {what}se guardará en {self.folder}")
         self._set_chips(None)
         self.plan_label.setText(plan_html(self.library, self.plan))
         self._show_diagram()
@@ -655,10 +736,12 @@ class TestWindow(QWidget):
         for issue in self.plan.issues:
             self._append_log("error" if issue.severity is Severity.ERROR else "aviso", issue.message)
         runnable = self.plan.ok
-        self.badge.set_state("Listo para lanzar" if runnable else "No ejecutable", style.INDIGO if runnable else style.ERROR)
+        ready = "Listo para importar" if self.importing else "Listo para lanzar"
+        self.badge.set_state(ready if runnable else "No ejecutable", style.INDIGO if runnable else style.ERROR)
         self.progress.setValue(0)
         self.progress_label.setText("")
-        self.start_button.setText("Iniciar ensayo")
+        self.start_button.setText("Importar y postprocesar" if self.importing else "Iniciar ensayo")
+        self.start_button.setToolTip("")
         self.start_button.setEnabled(runnable)
         self.stop_button.setEnabled(False)
         self.folder_button.setEnabled(self.folder.is_dir())
@@ -670,6 +753,7 @@ class TestWindow(QWidget):
     def show_record(self, record: TestRecord) -> None:
         """A test already made: its record and files."""
         self.record = record
+        self._set_flow(IMPORT_STEPS if record.imported else RUN_STEPS)
         template = record.launched_template()
         self.title_label.setText(record.title)
         setup_name = record.setup.get("nombre", record.setup.get("id", "—"))
@@ -691,6 +775,12 @@ class TestWindow(QWidget):
             )
         if record.dut:
             summary.append(f"<b>EUT:</b> {html.escape(str(record.dut.get('id')))} — {html.escape(str(record.dut.get('modelo', '')))}")
+        if record.imported:
+            names = ", ".join(str(entry.get("original")) for entry in record.importation.get("ficheros", []))
+            summary.append(
+                f"<b>Medidas importadas:</b> {html.escape(names)} — calibración y ajustes del barrido declarados por la plantilla; "
+                f"hora de la medida {html.escape(str(record.importation.get('hora_medida', '—')))}"
+            )
         if record.specifications:
             summary.append("<b>Especificaciones:</b> " + html.escape("; ".join(str(s.get("nombre")) for s in record.specifications)))
         if record.uncertainty:
@@ -719,8 +809,15 @@ class TestWindow(QWidget):
         log = record.folder / "registro.txt" if record.folder else None
         if log is not None and log.is_file():
             self.log_view.setPlainText(log.read_text(encoding="utf-8", errors="replace"))
-        self.start_button.setText("Repetir ensayo")
-        self.start_button.setToolTip("Lanza otra vez la plantilla en la misma carpeta (un ensayo nuevo)")
+        if record.imported:
+            self.start_button.setText("Repetir importación")
+            self.start_button.setToolTip(
+                "Importa otra vez los ficheros del ensayo (sus copias de importados/) con la versión actual de la plantilla: "
+                "un ensayo nuevo en la misma carpeta"
+            )
+        else:
+            self.start_button.setText("Repetir ensayo")
+            self.start_button.setToolTip("Lanza otra vez la plantilla en la misma carpeta (un ensayo nuevo)")
         self.start_button.setEnabled(current is not None)
         self.stop_button.setEnabled(False)
         self.folder_button.setEnabled(record.folder is not None)
@@ -735,9 +832,15 @@ class TestWindow(QWidget):
             widget = self.chips.takeAt(0).widget()
             if widget:
                 widget.deleteLater()
-        simulated = record.simulated if record is not None else (self.plan is not None and self.plan.vna is not None and is_simulated(self.plan.vna, self.library))
+        if record is not None:
+            simulated = record.simulated
+        else:
+            simulated = not self.importing and self.plan is not None and self.plan.vna is not None and is_simulated(self.plan.vna, self.library)
         if simulated:
-            self.chips.addWidget(style.chip("SIMULACIÓN" + (" AUTOMÁTICA" if self.automatic else ""), style.SIMULATION), 0, Qt.AlignmentFlag.AlignVCenter)
+            text = "SIMULADO" if record is not None and record.imported else "SIMULACIÓN" + (" AUTOMÁTICA" if self.automatic else "")
+            self.chips.addWidget(style.chip(text, style.SIMULATION), 0, Qt.AlignmentFlag.AlignVCenter)
+        if (record.imported if record is not None else self.importing):
+            self.chips.addWidget(style.chip("MEDIDA IMPORTADA", style.INDIGO), 0, Qt.AlignmentFlag.AlignVCenter)
         chip = verdict_chip(record.verdict if record is not None else None)
         if chip is not None:
             self.chips.addWidget(chip, 0, Qt.AlignmentFlag.AlignVCenter)
@@ -776,7 +879,7 @@ class TestWindow(QWidget):
         QTimer.singleShot(0, self.diagram.fit)
 
     def _sync_actions(self) -> None:
-        self.action_start.setText("Repetir" if self.record is not None and not self.running else "Iniciar")
+        self.action_start.setText("Repetir" if self.record is not None and not self.running else ("Importar" if self.importing else "Iniciar"))
         self.action_start.setEnabled(self.start_button.isEnabled())
         self.action_stop.setEnabled(self.stop_button.isEnabled())
         self.action_folder.setEnabled(self.folder_button.isEnabled())
@@ -794,6 +897,10 @@ class TestWindow(QWidget):
             if self.procedure is None:
                 QMessageBox.warning(self, "Repetir ensayo", "La plantilla de ensayo de este ensayo ya no existe en la biblioteca.")
                 return
+            if self.record.imported:  # the copies of the imported files, with the time of their measurement
+                self.imports, self.measured = import_sources(self.record)
+            else:
+                self.imports, self.measured = None, None
             self.name = f"{self.record.title} (repetición)"
             self.show_launch()
             if self.plan is None or not self.plan.ok:
@@ -814,16 +921,29 @@ class TestWindow(QWidget):
         operator = AutoOperator() if self.automatic else GuiOperator(self.bridge)
         self.worker = RunWorker(None)
         listener = _Listener(self.worker)
-        self.runner = ProcedureRunner(
-            self.library,
-            self.procedure,
-            operator,
-            listener,
-            self.operator_name or None,
-            folder=self.folder,
-            name=self.name or default_test_name(self.procedure),
-            today=self.today,
-        )
+        if self.imports is not None:
+            self.runner = ImportRunner(
+                self.library,
+                self.procedure,
+                self.imports,
+                self.measured,
+                listener,
+                self.operator_name or None,
+                today=self.today,
+                folder=self.folder,
+                name=self.name or default_test_name(self.procedure),
+            )
+        else:
+            self.runner = ProcedureRunner(
+                self.library,
+                self.procedure,
+                operator,
+                listener,
+                self.operator_name or None,
+                folder=self.folder,
+                name=self.name or default_test_name(self.procedure),
+                today=self.today,
+            )
         self.worker.runner = self.runner
         self.thread = QThread(self)
         self.worker.moveToThread(self.thread)
@@ -909,9 +1029,9 @@ class TestWindow(QWidget):
         text = STEPS[key] + (f"\n{detail}" if detail and status != "en_curso" else "")
         item.setText(text)
         item.setToolTip(detail)
-        index = list(STEPS).index(key)
+        index = self.flow.index(key)
         done = index + (0.5 if status == "en_curso" else 1)
-        self.progress.setValue(int(1000 * done / len(STEPS)))
+        self.progress.setValue(int(1000 * done / len(self.flow)))
         if status == "en_curso":
             self.progress_label.setText(STEPS[key])
             self.steps.setCurrentItem(item)
@@ -1022,7 +1142,10 @@ class TestWindow(QWidget):
             text = method_name(calibration.get("metodo")) + (f" · kit {calibration['kit']}" if calibration.get("kit") else "")
             if calibration.get("through"):
                 text += f" · through {calibration['through']}"
+            if calibration.get("origen"):
+                text += f" ({calibration['origen']})"
             rows.append(("Calibración", text))
+        rows += describe_import(record)
         for check in record.verification.get("comprobaciones", []):
             state = "correcto" if check["correcto"] else "FUERA DE TOLERANCIA"
             rows.append((f"Verificación: {check['comprobacion']}", f"{check['valor_db']:g} dB (límite {check['limite_db']:g} dB) — {state}"))

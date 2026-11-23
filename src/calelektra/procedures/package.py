@@ -27,8 +27,8 @@ from calelektra.procedures.record import (
 )
 from calelektra.procedures.record_uncertainty import conditions_loaded, is_pending
 from calelektra.procedures.specs import VERDICTS
-from calelektra.uncertainty.impedance import impedance_text
 from calelektra.setups.paths import describe_path_record
+from calelektra.uncertainty.impedance import impedance_text
 
 SUMMARY_FILE = "resumen_ensayo.txt"
 
@@ -53,6 +53,20 @@ def summary_text(record: TestRecord) -> str:
         f"Inicio: {record.started:%Y-%m-%d %H:%M:%S}",
         f"Fin: {record.finished:%Y-%m-%d %H:%M:%S}" if record.finished else "Fin: —",
         f"Duración: {_duration(record)}",
+    ]
+    if record.imported:
+        importation = record.importation
+        lines += [
+            "",
+            "Medidas importadas (ficheros medidos fuera de CAL-ELEKTRA; calibración y ajustes del barrido declarados por la plantilla)",
+            f"  Hora de la medida: {importation.get('hora_medida', '—')}; importadas el {str(importation.get('fecha', '—')).replace('T', ' ')}",
+        ]
+        for entry in importation.get("ficheros", []):
+            text = f"  {entry.get('medida')}: {entry.get('original')} → {entry.get('fichero')} (SHA-256 {entry.get('sha256')})"
+            if entry.get("identificacion"):
+                text += f", {entry['identificacion']}"
+            lines.append(text)
+    lines += [
         "",
         "Plantilla de ensayo",
         f"  {template.get('nombre', record.procedure.get('nombre', '—'))} (id {template.get('id', '—')}, v{template.get('version', '—')}) — {TEMPLATE_SNAPSHOT}",

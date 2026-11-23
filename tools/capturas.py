@@ -29,6 +29,7 @@ from calelektra.gui.app import EXAMPLE_LIBRARY
 from calelektra.gui.certificate_dialog import CertificateDialog
 from calelektra.gui.equipment_dialogs import EquipmentDialog, ModelDialog
 from calelektra.gui.equipment_icons import GLYPH_NAMES, paint_icon
+from calelektra.gui.import_measurements import ImportMeasurementsDialog
 from calelektra.gui.kit_standards import StandardDialog
 from calelektra.gui.main_window import MainWindow
 from calelektra.gui.plots import SParameterDialog
@@ -158,6 +159,29 @@ def kit_captures(library: Library, window: MainWindow, out: Path) -> None:
     grab(contribution, out / "38l_contribucion_kit_uosm.png")
     contribution.close()
     unit_dialog.close()
+
+
+def import_captures(window: MainWindow, library: Library, records: list, client: Path, out: Path) -> None:
+    """The import of measurement files: the dialog with the pairs of a coupler, and a cable imported (docs/17)."""
+    coupler = next(r for r in records if r.title == "Acoplador nº 9001")
+    files = {m["nombre"]: coupler.folder / m["fichero"] for m in coupler.measurements}
+    dialog = ImportMeasurementsDialog(library, "acoplador_ACP-0001", client, parent=window)
+    dialog.show()
+    dialog.name.setText("Acoplador nº 9001 (medidas importadas)")
+    dialog._name_typed("")
+    dialog.add_files(list(files.values()))
+    grab(dialog, out / "20c_importar_medidas.png")
+    dialog.close()
+    cable = next(r for r in records if r.title == "Cable SUCOFLEX 526S LE2333.001")
+    files = {m["nombre"]: cable.folder / m["fichero"] for m in cable.measurements}
+    test = window._add_test_window(
+        TestWindow(library, library.procedures["cable_CAB-DUT-0006"], client, "Cable SUCOFLEX 526S (medida importada)", "Demo", imports=files, measured=cable.started)
+    )
+    test.start()
+    wait(test)
+    test.tabs.setCurrentWidget(test.results)
+    grab(window, out / "20d_ensayo_importado.png")
+    window.workspace.removeTab(window.workspace.indexOf(test))
 
 
 def main() -> None:
@@ -297,6 +321,7 @@ def main() -> None:
     dialog._name_typed("")
     grab(dialog, out / "20_lanzar_ensayo.png")
     dialog.close()
+    import_captures(window, library, records, client, out)
 
     prompt = PromptDialog(
         PromptRequest(

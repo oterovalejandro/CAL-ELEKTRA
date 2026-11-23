@@ -54,6 +54,7 @@ from calelektra.procedures.cable_specs import (
     cable_specification,
 )
 from calelektra.procedures.engine import eut_choices, prepare_run, suitable_setups
+from calelektra.procedures.importing import IMPORT_ALGORITHMS
 from calelektra.procedures.model import (
     ALGORITHMS,
     CALIBRATION_METHODS,
@@ -753,6 +754,7 @@ class ProcedureEditor(QWidget):
 
 class ProceduresView(QWidget):
     launch = Signal(str)  # template id: launch it in a folder
+    import_measurements = Signal(str)  # template id: import measurement files with it
     procedures_changed = Signal()
     edit_model = Signal(str)
     open_setup = Signal(str)  # hardware setup id
@@ -797,11 +799,13 @@ class ProceduresView(QWidget):
         self.action_copy.triggered.connect(self.duplicate)
         self.action_save.triggered.connect(self.save)
         self.action_delete.triggered.connect(self.delete)
+        self.action_import = QAction(icon("importar", style.PRIMARY.name()), "Importar\nmedidas", self)
         self.action_launch.triggered.connect(lambda: self._current_id() and self.launch.emit(self._current_id()))
+        self.action_import.triggered.connect(lambda: self._current_id() and self.import_measurements.emit(self._current_id()))
         self.reload()
 
     def ribbon_actions(self) -> list[QAction | None]:
-        return [self.action_new, self.action_copy, self.action_save, self.action_delete, None, self.action_launch]
+        return [self.action_new, self.action_copy, self.action_save, self.action_delete, None, self.action_launch, self.action_import]
 
     def set_library(self, library: Library) -> None:
         self.library = library
@@ -867,6 +871,15 @@ class ProceduresView(QWidget):
         self.action_launch.setEnabled(has and not self.dirty and not self.is_new)
         self.action_launch.setToolTip(
             "Guarde la plantilla para lanzarla" if self.dirty else "Lanzar la plantilla en una carpeta: crea el ensayo (registro de la medida)"
+        )
+        procedure = self.library.procedures.get(self._current_id() or "")
+        importable = procedure is not None and procedure.algorithm in IMPORT_ALGORITHMS
+        self.action_import.setEnabled(has and not self.dirty and not self.is_new and importable)
+        self.action_import.setToolTip(
+            "Guarde la plantilla para importar medidas con ella" if self.dirty
+            else "Importar ficheros de medida (Touchstone) y postprocesarlos con la plantilla: crea el ensayo"
+            if importable or procedure is None
+            else "Solo las plantillas de cable, acoplador direccional o impedancia (LISN) importan medidas"
         )
 
     def new_procedure(self, setup_id: str | None = None) -> None:

@@ -9,7 +9,9 @@ each VNA port in order, how it is connected, the reference plane and the DUT
 connector it admits), every equipment with its certificate, the VNA
 calibration, the verification, the measurements and their files, the
 uncertainty of the traces, the pass / fail evaluation and the verdict, so a
-calibration can be traced back.
+calibration can be traced back. A test can also post-process measurement files
+made elsewhere (``importacion``: the files, kept with their SHA-256, and where
+the time of the measurement comes from).
 """
 
 from __future__ import annotations
@@ -77,6 +79,7 @@ class TestRecord(BaseModel):
     uncertainty: dict[str, Any] = Field(default_factory=dict, alias="incertidumbre")  # file, k and summary per trace
     results: dict[str, Any] = Field(default_factory=dict, alias="resultados")
     measurements: list[dict[str, Any]] = Field(default_factory=list, alias="medidas")  # name, file, format, ports of the EUT
+    importation: dict[str, Any] = Field(default_factory=dict, alias="importacion")  # imported measurement files (procedures/importing.py)
     files: list[str] = Field(default_factory=list, alias="ficheros")
     steps: list[StepRecord] = Field(default_factory=list, alias="pasos")
 
@@ -96,6 +99,11 @@ class TestRecord(BaseModel):
     @property
     def title(self) -> str:
         return self.name or self.id
+
+    @property
+    def imported(self) -> bool:
+        """The measurements were imported from files (not measured by CAL-ELEKTRA)."""
+        return bool(self.importation)
 
     @property
     def dut_id(self) -> str | None:

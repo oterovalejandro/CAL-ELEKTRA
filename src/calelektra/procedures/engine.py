@@ -27,6 +27,10 @@ these steps, using the fields of the assigned equipment:
   the model of the EUT (``procedures/specs.py``) or, for a coupler, with the
   nominal values of its model (``procedures/coupler.py``).
 
+The measurements can also be imported from files made elsewhere
+(``procedures/importing.py``): the same post-processing, with the steps
+validación → importación → incertidumbre → evaluación → exportación → cierre.
+
 Operator actions are requests to an :class:`Operator` (dialogs in the GUI,
 automatic in simulation and tests). When the VNA is simulated the engine also
 connects the corresponding device on the simulated bench, so the whole flow
@@ -114,11 +118,14 @@ STEPS: dict[str, str] = {
     "calibracion": "Calibración de los puertos",
     "verificacion": "Verificación de la calibración",
     "medida": "Medida del DUT",
+    "importacion": "Importación de las medidas",
     "incertidumbre": "Cálculo de incertidumbres",
     "evaluacion": "Evaluación pasa / falla",
     "exportacion": "Exportación de resultados",
     "cierre": "Cierre del ensayo",
 }
+RUN_STEPS = ("validacion", "conexion", "configuracion", "calibracion", "verificacion", "medida", "incertidumbre", "evaluacion", "exportacion", "cierre")
+IMPORT_STEPS = ("validacion", "importacion", "incertidumbre", "evaluacion", "exportacion", "cierre")  # measurement files (procedures/importing.py)
 STANDARD_IMAGES = {"OPEN": "open", "SHORT": "short", "MATCH": "match", "THROUGH": "through", "UNKNOWN_THROUGH": "through"}
 
 
@@ -597,8 +604,14 @@ class ProcedureRunner:
         return accepted
 
     # ── run ────────────────────────────────────────────────────────────────
+    completed_text = "Ensayo completado"
+
     def steps(self) -> list[str]:
-        return list(STEPS)
+        return list(RUN_STEPS)
+
+    def _end_time(self) -> datetime:
+        """End of the test: now (an import gives the time of its measurement)."""
+        return datetime.now()
 
     def _new_record(self) -> TestRecord:
         name = self.name or f"{self.procedure.eut_id or self.procedure.id} {datetime.now():%Y-%m-%d %H%M%S}"
@@ -621,7 +634,7 @@ class ProcedureRunner:
                 self._finish_step(key, status, detail)
                 current = None
             record.status = "verificacion_fallida" if self._verification_failed else "completado"
-            record.message = "Ensayo completado" + (" con la verificación de la calibración fuera de tolerancia" if self._verification_failed else "")
+            record.message = self.completed_text + (" con la verificación de la calibración fuera de tolerancia" if self._verification_failed else "")
             if record.verdict and record.verdict != "SIN_ESPECIFICACIONES":
                 record.message += f" — {VERDICTS[record.verdict].upper()}"
             if is_pending(record):
@@ -638,7 +651,7 @@ class ProcedureRunner:
             self._log(str(exc), "error")
         finally:
             self._close_instrument()
-            record.finished = datetime.now()
+            record.finished = self._end_time()
             self._save_record()
         self._log(f"Fin del ensayo: {record.status_name}")
         return self.result

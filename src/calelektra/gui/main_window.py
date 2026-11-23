@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import QSize, Qt
@@ -31,6 +32,7 @@ from calelektra.gui.catalog_view import CatalogView
 from calelektra.gui.equipment_dialogs import ModelDialog
 from calelektra.gui.home_view import HomeView
 from calelektra.gui.icons import icon
+from calelektra.gui.import_measurements import ImportMeasurementsDialog
 from calelektra.gui.inventory_view import InventoryView
 from calelektra.gui.procedures_view import ProceduresView
 from calelektra.gui.setup_editor import SetupEditor
@@ -40,6 +42,7 @@ from calelektra.gui.sparam_viewer import SParamViewer
 from calelektra.gui.test_window import LaunchTestDialog, TestWindow
 from calelektra.gui.tests_view import TestsView
 from calelektra.instruments.factory import is_simulated
+from calelektra.procedures.importing import import_sources
 from calelektra.procedures.record import TestRecord
 from calelektra.setups.model import ConfiguredSetup
 
@@ -202,6 +205,11 @@ class MainWindow(QMainWindow):
         launch.setShortcut(QKeySequence("Ctrl+R"))
         launch.triggered.connect(lambda: self.launch_test())
         test_menu.addAction(launch)
+        imported = QAction(icon("importar", style.PRIMARY.name()), "Importar medidas…", self)
+        imported.setShortcut(QKeySequence("Ctrl+I"))
+        imported.setToolTip("Postprocesar ficheros de medida (Touchstone) con una plantilla de ensayo de cable, acoplador o LISN")
+        imported.triggered.connect(lambda: self.import_measurements())
+        test_menu.addAction(imported)
         self.stop_test_action = QAction(icon("detener", style.ERROR.name()), "Detener ensayo", self)
         self.stop_test_action.triggered.connect(self.stop_test)
         test_menu.addAction(self.stop_test_action)
@@ -245,10 +253,12 @@ class MainWindow(QMainWindow):
         self.setups_view.new_template.connect(self.new_template)
         self.setups_view.setups_changed.connect(lambda: self._library_changed(skip=self.setups_view))
         self.procedures_view.launch.connect(lambda procedure_id: self.launch_test(procedure_id=procedure_id))
+        self.procedures_view.import_measurements.connect(lambda procedure_id: self.import_measurements(procedure_id=procedure_id))
         self.procedures_view.edit_model.connect(self.edit_model)
         self.procedures_view.open_setup.connect(self.open_setup)
         self.procedures_view.procedures_changed.connect(lambda: self._library_changed(skip=self.procedures_view))
         self.tests_view.launch_test.connect(lambda folder: self.launch_test(folder=folder))
+        self.tests_view.import_test.connect(lambda folder: self.import_measurements(folder=folder))
         self.tests_view.open_test.connect(self.open_test_folder)
         self.tests_view.repeat_test.connect(self.repeat_test)
         self.tests_view.tests_changed.connect(self.home.reload)
@@ -359,6 +369,41 @@ class MainWindow(QMainWindow):
         window.start()
         return window
 
+    def import_measurements(
+        self,
+        procedure_id: str | None = None,
+        folder: Path | None = None,
+        files: dict[str, Path] | None = None,
+        measured: datetime | None = None,
+    ) -> TestWindow | None:
+        """Import measurement files with a test template: the import creates the test and post-processes them."""
+        if folder is None and self.current_section() == "ensayos":
+            folder = self.tests_view.folders.current_folder()
+        if procedure_id is None and self.current_section() == "procedimientos":
+            procedure_id = self.procedures_view._current_id()
+        dialog = ImportMeasurementsDialog(self.library, procedure_id, folder, parent=self, files=files, measured=measured)
+        if dialog.procedure.count() == 0:
+            QMessageBox.information(self, "Importar medidas", dialog.EMPTY)
+            return None
+        if not dialog.exec():
+            return None
+        procedure = dialog.current_procedure()
+        folder = dialog.current_folder()
+        assert procedure is not None and folder is not None
+        window = self._add_test_window(
+            TestWindow(
+                self.library,
+                procedure,
+                folder,
+                dialog.name.text().strip(),
+                dialog.operator.text().strip(),
+                imports=dialog.imports(),
+                measured=dialog.measured(),
+            )
+        )
+        window.start()
+        return window
+
     def _add_test_window(self, window: TestWindow) -> TestWindow:
         window.finished.connect(lambda folder, w=window: (self._retitle_test(w), self._tests_changed(folder)))
         window.record_changed.connect(self._record_changed)
@@ -391,6 +436,9 @@ class MainWindow(QMainWindow):
         if (record.template_id or "") not in self.library.procedures:
             QMessageBox.warning(self, "Repetir ensayo", f"La plantilla «{record.template_id}» ya no existe en la biblioteca.")
             return None
+        if record.imported:  # the copies of its files, with the time of their measurement
+            files, measured = import_sources(record)
+            return self.import_measurements(record.template_id, record.folder.parent if record.folder else None, files, measured)
         return self.launch_test(record.template_id, record.folder.parent if record.folder else None)
 
     def new_template(self, setup_id: str) -> None:

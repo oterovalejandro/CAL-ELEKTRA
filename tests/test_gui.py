@@ -387,6 +387,7 @@ def test_frequency_fields_complete_the_unit(qapp):
 
 def test_new_template_from_a_setup(window, qapp):
     renew_calibration(window.library, "VNA-BF-01")
+    renew_calibration(window.library, "KIT-N-01")  # its calibration of the example ends on 05/11/2026
     editor = window.open_setup("lisn_impedancia_VNA-BF")
     editor.test_button.click()
     process(qapp)
