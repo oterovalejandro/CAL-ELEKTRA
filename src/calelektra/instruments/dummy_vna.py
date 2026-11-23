@@ -428,6 +428,7 @@ class DummyVna(VectorNetworkAnalyzer):
         connectors: dict[int, Connector] | None = None,
         kit_name: str | None = None,
         kit_family: str | None = None,
+        kit_label: str | None = None,
     ) -> None:
         self._require_connection()
         ports = tuple(int(p) for p in ports)

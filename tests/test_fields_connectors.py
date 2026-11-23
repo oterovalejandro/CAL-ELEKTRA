@@ -70,7 +70,8 @@ def test_connector_parsing_and_mating():
     assert mating_issue(n_f, n_f)[0] is Severity.ERROR
     assert mating_issue(Connector("3.5 mm", "macho"), Connector("2.92 mm", "hembra"))[0] is Severity.WARNING
     assert mating_issue(n_m, Connector("2.92 mm", "hembra"))[0] is Severity.ERROR
-    assert Connector("2.92 mm", "macho").znx_name() == "PC292MALE"
+    assert (Connector("2.92 mm", "macho").znx_type(), Connector("2.92 mm", "macho").znx_gender()) == ("2.92 mm", "MALE")
+    assert (Connector("N", "hembra").znx_type(), Connector("PC-7", "sin_genero").znx_gender()) == ("N 50 Ohm", None)
 
 
 def test_nmd_test_port_connectors():
@@ -81,7 +82,8 @@ def test_nmd_test_port_connectors():
     assert mating_issue(cable_end, Connector("2.92 mm", "macho")) is None
     assert mating_issue(port, Connector("3.5 mm", "hembra"))[0] is Severity.WARNING
     assert mating_issue(cable_end, Connector("NMD 2.92 mm", "hembra"))[0] is Severity.ERROR  # same gender
-    assert port.znx_name() == "PC292MALE" and cable_end.znx_name() == "PC292FEMALE"
+    assert (port.znx_type(), port.znx_gender()) == ("2.92 mm", "MALE")  # as the ZNB43 records its ports
+    assert (cable_end.znx_type(), cable_end.znx_gender()) == ("2.92 mm", "FEMALE")
 
 
 def test_transitions_cables_and_kit_of_the_catalogue(library):

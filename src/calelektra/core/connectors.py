@@ -43,34 +43,23 @@ RUGGEDIZED = {"NMD 2.92 mm": "2.92 mm"}
 SEXLESS = frozenset({"PC-7"})
 NOT_COAXIAL = frozenset({"terminales"})
 
-# Calibration connector names of R&S ZNx analyzers (RsZnx driver, SENS:CORR:COLL:CONN<port>)
-ZNX_CONNECTOR = {
-    ("N", "hembra"): "N50FEMALE",
-    ("N", "macho"): "N50MALE",
-    ("N75", "hembra"): "N75FEMALE",
-    ("N75", "macho"): "N75MALE",
-    ("3.5 mm", "hembra"): "PC35FEMALE",
-    ("3.5 mm", "macho"): "PC35MALE",
-    ("2.92 mm", "hembra"): "PC292FEMALE",
-    ("2.92 mm", "macho"): "PC292MALE",
-    ("NMD 2.92 mm", "hembra"): "PC292FEMALE",
-    ("NMD 2.92 mm", "macho"): "PC292MALE",
-    ("2.4 mm", "hembra"): "PC24FEMALE",
-    ("2.4 mm", "macho"): "PC24MALE",
-    ("1.85 mm", "hembra"): "PC185FEMALE",
-    ("1.85 mm", "macho"): "PC185MALE",
-    ("SMA", "hembra"): "SMAFEMALE",
-    ("SMA", "macho"): "SMAMALE",
-    ("7/16", "hembra"): "S7_16FEMALE",
-    ("7/16", "macho"): "S7_16MALE",
-    ("BNC", "hembra"): "BNC50FEMALE",
-    ("BNC", "macho"): "BNC50MALE",
-    ("BNC75", "hembra"): "BNC75FEMALE",
-    ("BNC75", "macho"): "BNC75MALE",
-    ("PC-7", "sin_genero"): "PC7",
+# Connector types of R&S ZNx analyzers, by name: the connectors of the ports in a calibration
+# (SENS:CORR:COLL:SCON<port> '<type>', MALE | FEMALE) and the kits (SENS:CORR:CKIT:LSEL '<type>', '<kit>', '<label>'),
+# as the ZNB43 records a manual calibration. '2.92 mm' is that of the recording of the laboratory (23/11/2026); the
+# others, the names of the R&S manuals, are to be confirmed on the instrument. An NMD connector is its interface.
+ZNX_CONNECTOR_TYPES = {
+    "N": "N 50 Ohm",
+    "N75": "N 75 Ohm",
+    "PC-7": "PC 7",
+    "3.5 mm": "3.5 mm",
+    "2.92 mm": "2.92 mm",
+    "2.4 mm": "2.4 mm",
+    "1.85 mm": "1.85 mm",
+    "SMA": "SMA",
+    "7/16": "7-16",
+    "BNC": "BNC 50 Ohm",
 }
-# Cal-kit connector selector of R&S ZNx analyzers (SENS:CORR:CKIT:<conn>:SEL)
-ZNX_KIT_CONNECTOR = {"N": "N50", "N75": "N75", "PC-7": "PC7", "3.5 mm": "PC35", "2.92 mm": "PC292", "NMD 2.92 mm": "PC292", "SMA": "SMA"}
+ZNX_GENDERS = {"macho": "MALE", "hembra": "FEMALE"}
 
 _ALIASES = {
     "n": "N",
@@ -198,8 +187,13 @@ class Connector:
     def mates_directly_with(self, other: "Connector") -> bool:
         return mating_issue(self, other) is None
 
-    def znx_name(self) -> str | None:
-        return ZNX_CONNECTOR.get((self.family, self.gender))
+    def znx_type(self) -> str | None:
+        """Name of its connector type on R&S ZNx analyzers (``None`` if it has none)."""
+        return ZNX_CONNECTOR_TYPES.get(interface_family(self.family))
+
+    def znx_gender(self) -> str | None:
+        """Its gender on R&S ZNx analyzers: MALE or FEMALE (``None``: sexless)."""
+        return ZNX_GENDERS.get(self.gender)
 
     def __str__(self) -> str:
         return self.label()

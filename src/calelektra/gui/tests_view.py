@@ -204,7 +204,8 @@ class TestDetail(QWidget):
         if calibration:
             text = f"<b>Calibración:</b> {calibration.get('metodo', '—')}"
             if calibration.get("kit"):
-                text += f" · kit {calibration['kit']}" + (f" ({html.escape(str(calibration.get('kit_en_vna')))})" if calibration.get("kit_en_vna") else "")
+                in_vna = ", ".join(str(calibration[key]) for key in ("kit_en_vna", "etiqueta_kit_vna") if calibration.get(key))
+                text += f" · kit {calibration['kit']}" + (f" ({html.escape(in_vna)})" if in_vna else "")
             if calibration.get("planos"):
                 text += " · " + ", ".join(f"{k}: {v}" for k, v in calibration["planos"].items())
             parts.append(text)

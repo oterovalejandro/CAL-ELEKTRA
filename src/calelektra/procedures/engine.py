@@ -857,7 +857,7 @@ class ProcedureRunner:
             kit_text = "through"
             self.vna.begin_calibration(method, ports, design.connectors)
         else:
-            self.vna.begin_calibration(method, ports, design.connectors, design.kit_name, design.kit_family)
+            self.vna.begin_calibration(method, ports, design.connectors, design.kit_name, design.kit_family, design.kit_label)
         steps = calibration_plan(method, ports)
         for index, (standard, standard_ports) in enumerate(steps, start=1):
             self._check_stop()
@@ -898,6 +898,7 @@ class ProcedureRunner:
             "planos": {plane.name: (plane.connector.label() if plane.connector else "—") for plane in design.planes},
             "kit": kit.id if kit and method != "normalizacion" else None,
             "kit_en_vna": design.kit_name if method != "normalizacion" else None,
+            "etiqueta_kit_vna": design.kit_label if method != "normalizacion" else None,
             "certificado_kit": kit.calibration.certificate if kit and kit.calibration and method != "normalizacion" else None,
             "through": design.through.id if design.through else None,
             "estado_vna": status,

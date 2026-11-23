@@ -218,6 +218,7 @@ class CalibrationDesign:
     through: Equipment | None = None  # through adapter of a transmission normalization (None: flush through)
     kit_name: str | None = None
     kit_family: str | None = None
+    kit_label: str | None = None  # the label of the kit in the VNA (R&S: its serial number), with its name
     checks: list[tuple[Severity | None, str]] = field(default_factory=list)
 
     @property
@@ -372,6 +373,7 @@ def design_calibration(
     design.kit = kit
     design.kit_family = library.field(kit, "familia_conector")
     design.kit_name = library.field(kit, "nombre_kit_vna")
+    design.kit_label = library.field(kit, "etiqueta_kit_vna") or kit.serial_number or None
     genders = library.kit_genders(kit)  # from its standards (open, short and load usable), or the field
     kit_methods = library.field(kit, "metodos", [])
     for plane in planes:

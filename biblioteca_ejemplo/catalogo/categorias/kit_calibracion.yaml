@@ -53,3 +53,12 @@ campos:
     obligatorio: true
     grupo: Calibración
     descripcion: Nombre con el que está definido el kit en el VNA (lo usa la calibración guiada).
+  etiqueta_kit_vna:
+    etiqueta: Etiqueta del kit en el VNA
+    tipo: texto
+    nivel: ambos
+    grupo: Calibración
+    descripcion: >-
+      Etiqueta con la que el VNA distingue los kits del mismo nombre (en los R&S, normalmente el nº de serie del
+      kit). La calibración guiada elige el kit por su nombre y su etiqueta (SENS:CORR:CKIT:LSEL); vacía, se usa
+      el nº de serie de la unidad y, si tampoco lo tiene, solo el nombre.

@@ -6,3 +6,5 @@ referencia: LE1941.001
 denominacion: Kit de calibración 2,92 mm VNA ZNB43
 estado: en_servicio
 calibracion: { certificado: EJEMPLO-ZNZ229-2026, fecha: 2026-04-14, proxima: 2028-04-14 }
+campos:
+  etiqueta_kit_vna: '101471'   # su etiqueta en el ZNB43 (SENS:CORR:CKIT:LSEL '2.92 mm', 'ZN-Z229', '101471' en la grabación SCPI del 23/11/2026)

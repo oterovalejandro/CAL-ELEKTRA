@@ -501,6 +501,7 @@ class ImportRunner(ProcedureRunner):
             "planos": {plane.name: (plane.connector.label() if plane.connector else "—") for plane in design.planes},
             "kit": kit.id if kit and method != "normalizacion" else None,
             "kit_en_vna": design.kit_name if method != "normalizacion" else None,
+            "etiqueta_kit_vna": design.kit_label if method != "normalizacion" else None,
             "certificado_kit": kit.calibration.certificate if kit and kit.calibration and method != "normalizacion" else None,
             "through": design.through.id if design.through else None,
             "origen": DECLARED_NOTE,

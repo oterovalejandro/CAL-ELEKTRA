@@ -229,8 +229,9 @@ class VectorNetworkAnalyzer(Instrument):
         connectors: dict[int, Connector] | None = None,
         kit_name: str | None = None,
         kit_family: str | None = None,
+        kit_label: str | None = None,
     ) -> None:
-        """Define the calibration (type, ports, connectors, cal kit) before acquiring standards."""
+        """Define the calibration (type, ports, connectors, cal kit by its name and label) before acquiring standards."""
 
     @abstractmethod
     def acquire_standard(self, standard: str, ports: Sequence[int]) -> None:

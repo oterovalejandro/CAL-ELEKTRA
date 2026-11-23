@@ -43,7 +43,7 @@ def test_preset_and_sweep_settings():
     vna.set_power(-10)
     vna.set_averaging(4)
     commands = sent(transport)
-    assert commands[:3] == ["*IDN?", "*CLS", ":FORM ASC"]
+    assert commands[:4] == ["*IDN?", "*CLS", ":FORM ASC", "SYST:DISP:UPD ON"]
     for expected in (
         "*RST;*OPC?",
         "INIT1:CONT OFF",
@@ -74,13 +74,14 @@ def test_uosm_calibration_sequence_and_data():
     vna.apply_calibration()
     commands = sent(transport)
     for expected in (
-        "SENS1:CORR:COLL:CONN1 PC292MALE",
-        "SENS:CORR:CKIT:PC292:SEL 'ZV-Z229';*OPC?",
+        "SENS1:CORR:COLL:SCON1 '2.92 mm',MALE",
+        "SENS:CORR:CKIT:SEL '2.92 mm','ZV-Z229';*OPC?",  # without a label: by its name
         "SENS1:CORR:COLL:METH:DEF 'CALELEKTRA',UOSM,1,2",
-        "SENS1:CORR:COLL:SEL OPEN,1;*OPC?",
-        "SENS1:CORR:COLL:SEL MATC,2;*OPC?",
-        "SENS1:CORR:COLL:SEL UTHR,1,2,OFF,AUTO;*OPC?",
+        "SENS1:CORR:COLL:ACQ:SEL OPEN,1;*OPC?",
+        "SENS1:CORR:COLL:ACQ:SEL MATC,2;*OPC?",
+        "SENS1:CORR:COLL:ACQ:SEL UTHR,1,2,OFF,AUTO;*OPC?",
         "SENS1:CORR:COLL:SAVE:SEL;*OPC?",
+        "SENS1:CORR:STAT ON",
     ):
         assert expected in commands
     assert vna.calibration_status() == "CAL"
@@ -88,6 +89,46 @@ def test_uosm_calibration_sequence_and_data():
     s = vna.read_s_matrix((1, 2))
     assert s.shape == (POINTS, 2, 2) and np.allclose(s, 0.5 - 0.25j)
     assert np.allclose(vna.frequencies(), np.linspace(1e6, 2e6, POINTS))
+
+
+def test_tosm_as_the_znb43_records_a_manual_calibration():
+    """The commands of the SCPI recording of a manual TOSM of the laboratory (ZNB43, 23/11/2026), in its order:
+    2,92 mm male ports, the ZN-Z229 kit with label 101471, the standards and the correction switched on."""
+    vna, transport = make()
+    vna.preset()
+    vna.configure_sweep(1e6, 2e6, POINTS)
+    port = Connector.parse("NMD 2,92 mm macho")  # the ports of the ZNB43: an NMD is its interface
+    start = len(sent(transport))
+    vna.begin_calibration("TOSM", (1, 2), {1: port, 2: port}, "ZN-Z229", "2.92 mm", "101471")
+    for standard, ports in [("OPEN", (1,)), ("SHORT", (1,)), ("MATCH", (1,)), ("OPEN", (2,)), ("SHORT", (2,)), ("MATCH", (2,)), ("THROUGH", (1, 2))]:
+        vna.acquire_standard(standard, ports)
+    vna.apply_calibration()
+    assert [c for c in sent(transport)[start:] if c != "SENS1:SWE:TIME?"] == [  # without the sweep time, for the waits
+        "SENS:CORR:COLL:CHAN:MCTY OFF",  # SENSe:CORRection:COLLect:CHANnels:MCTYpes OFF
+        "SENS1:CORR:COLL:CONN:PORT ALL",  # SENSe1:CORRection:COLLect:CONNection:PORTs ALL
+        "SENS1:CORR:COLL:CONN:GEND SING",  # SENSe1:CORRection:COLLect:CONNection:GENDers SING
+        "SENS1:CORR:COLL:SCON1 '2.92 mm',MALE",  # SENSe1:CORRection:COLLect:SCONnection1 '2.92 mm', MALE
+        "SENS1:CORR:COLL:SCON2 '2.92 mm',MALE",
+        "SENS1:CORR:COLL:METH:DEF 'CALELEKTRA',TOSM,1,2",  # SENSe1:CORRection:COLLect:METHod:DEFine '1', TOSM, 1, 2
+        "SENS:CORR:CKIT:LSEL '2.92 mm','ZN-Z229','101471';*OPC?",  # SENSe:CORRection:CKIT:LSELect '2.92 mm', 'ZN-Z229', '101471'
+        "SENS1:CORR:COLL:ACQ:SEL OPEN,1;*OPC?",  # SENSe1:CORRection:COLLect:ACQuire:SELected OPEN, 1
+        "SENS1:CORR:COLL:ACQ:SEL SHOR,1;*OPC?",
+        "SENS1:CORR:COLL:ACQ:SEL MATC,1;*OPC?",
+        "SENS1:CORR:COLL:ACQ:SEL OPEN,2;*OPC?",
+        "SENS1:CORR:COLL:ACQ:SEL SHOR,2;*OPC?",
+        "SENS1:CORR:COLL:ACQ:SEL MATC,2;*OPC?",
+        "SENS1:CORR:COLL:ACQ:SEL THR,1,2;*OPC?",  # SENSe1:CORRection:COLLect:ACQuire:SELected THRough, 1, 2
+        "SENS1:CORR:COLL:SAVE:SEL;*OPC?",  # SENSe1:CORRection:COLLect:SAVE:SELected
+        "SENS1:CORR:STAT ON",  # SENSe1:CORRection:STATe ON
+    ]
+    # ports of different connector types: each one its own
+    vna.begin_calibration("TOSM", (1, 2), {1: Connector.parse("N macho"), 2: Connector.parse("3,5 mm hembra")})
+    assert sent(transport)[-5:-1] == [
+        "SENS1:CORR:COLL:CONN:PORT SING",
+        "SENS1:CORR:COLL:CONN:GEND SING",
+        "SENS1:CORR:COLL:SCON1 'N 50 Ohm',MALE",
+        "SENS1:CORR:COLL:SCON2 '3.5 mm',FEMALE",
+    ]
 
 
 def test_instrument_errors_are_raised():

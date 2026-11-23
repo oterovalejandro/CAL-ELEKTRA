@@ -579,7 +579,8 @@ class CalibrationPanel(QWidget):
             return
         self.planes.setVisible(True)
         normalization = design.method == "normalizacion"
-        kit = f"«{design.kit.id}»" + (f" — en el VNA: <i>{design.kit_name}</i>" if design.kit_name else "") if design.kit else "sin kit asignado"
+        in_vna = f" — en el VNA: <i>{design.kit_name}</i>" + (f", etiqueta <i>{design.kit_label}</i>" if design.kit_label else "") if design.kit_name else ""
+        kit = f"«{design.kit.id}»{in_vna}" if design.kit else "sin kit asignado"
         if normalization:
             through = f"<b>Through:</b> «{design.through.id}»" if design.through else "<b>Through:</b> plano (unión directa de los planos)"
             self.summary.setText(f"<b>Método: {method_name(design.method)}</b> — {design.reason}.<br>{through} · no usa el kit")

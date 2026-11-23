@@ -20,7 +20,7 @@ from typing import Any, Callable, Iterator, Protocol, Sequence
 
 import numpy as np
 
-from calelektra.core.connectors import ZNX_KIT_CONNECTOR, Connector
+from calelektra.core.connectors import ZNX_CONNECTOR_TYPES, Connector, interface_family
 from calelektra.core.frequency import FrequencyRange
 from calelektra.core.units import format_frequency
 from calelektra.instruments.base import InstrumentError, VectorNetworkAnalyzer
@@ -353,6 +353,7 @@ class RsZnxVna(VectorNetworkAnalyzer):
             self._write(":FORM REAL,32")
         else:
             self._write(":FORM ASC")
+        self._write("SYST:DISP:UPD ON")  # the screen shows the traces under remote control: the operator connects the standards
         self._check("conectar", identificacion=identity)
 
     def disconnect(self) -> None:
@@ -514,7 +515,17 @@ class RsZnxVna(VectorNetworkAnalyzer):
         connectors: dict[int, Connector] | None = None,
         kit_name: str | None = None,
         kit_family: str | None = None,
+        kit_label: str | None = None,
     ) -> None:
+        """Define the calibration with the commands that the ZNB43 records for a manual calibration:
+
+            SENS:CORR:COLL:CHAN:MCTY OFF
+            SENS1:CORR:COLL:CONN:PORT ALL | SING           (ALL: every port with the same connector type)
+            SENS1:CORR:COLL:CONN:GEND SING
+            SENS1:CORR:COLL:SCON<p> '<type>',MALE | FEMALE  (the connector of each port: its reference plane)
+            SENS1:CORR:COLL:METH:DEF '<name>',TOSM,1,2
+            SENS:CORR:CKIT:LSEL '<type>','<kit>','<label>'  (the kit by its name and label —its serial number—)
+        """
         self._require_connection()
         ports = tuple(int(p) for p in ports)
         args = dict(metodo=method, puertos=",".join(map(str, ports)), kit=kit_name or "—")
@@ -523,27 +534,36 @@ class RsZnxVna(VectorNetworkAnalyzer):
             problem = problem or "el adaptador R&S calibra OSM en un solo puerto (FOP)"
         if problem:
             self._fail("iniciar_calibracion", problem, **args)
-        ch = self._ch
-        if connectors:
-            self._write(f"SENS{ch}:CORR:COLL:CONN:PORT SING")
-            self._write(f"SENS{ch}:CORR:COLL:CONN:GEND SING")
-            for port in ports:
-                connector = connectors.get(port)
-                if connector is None:
-                    continue
-                name = connector.znx_name()
-                if name is None:
-                    self._fail("iniciar_calibracion", f"el conector {connector.label()} no tiene nombre en el ZNB", **args)
-                self._write(f"SENS{ch}:CORR:COLL:CONN{port} {name}")
+        port_types: dict[int, tuple[str, str | None]] = {}
+        for port in ports:
+            connector = (connectors or {}).get(port)
+            if connector is None:
+                continue
+            name = connector.znx_type()
+            if name is None:
+                self._fail("iniciar_calibracion", f"el conector {connector.label()} no tiene tipo de conector en el ZNB", **args)
+            port_types[port] = (name, connector.znx_gender())
+        kit_type = None
         if kit_name:
-            family = kit_family or next((c.family for c in (connectors or {}).values()), None)
-            selector = ZNX_KIT_CONNECTOR.get(family or "")
-            if selector:
-                self._write_opc(f"SENS:CORR:CKIT:{selector}:SEL '{kit_name}'")
-            elif family:
-                self._write(f"SENS:CORR:CKIT:SEL '{family}','{kit_name}'")
+            kit_type = ZNX_CONNECTOR_TYPES.get(interface_family(kit_family)) if kit_family else None
+            kit_type = kit_type or next((name for name, _gender in port_types.values()), None)
+            if kit_type is None:
+                self._fail("iniciar_calibracion", f"no se sabe el tipo de conector del kit «{kit_name}» en el ZNB", **args)
+        ch = self._ch
+        self._write("SENS:CORR:COLL:CHAN:MCTY OFF")
+        if port_types:
+            same = len(port_types) == len(ports) and len({name for name, _gender in port_types.values()}) == 1
+            self._write(f"SENS{ch}:CORR:COLL:CONN:PORT {'ALL' if same else 'SING'}")
+            self._write(f"SENS{ch}:CORR:COLL:CONN:GEND SING")
+            for port, (name, gender) in port_types.items():
+                self._write(f"SENS{ch}:CORR:COLL:SCON{port} '{name}'" + (f",{gender}" if gender else ""))
         port_list = ",".join(map(str, ports))
         self._write(f"SENS{ch}:CORR:COLL:METH:DEF '{CALIBRATION_NAME}',{METHOD_SCPI[method]},{port_list}")
+        if kit_name:
+            if kit_label:
+                self._write_opc(f"SENS:CORR:CKIT:LSEL '{kit_type}','{kit_name}','{kit_label}'")
+            else:
+                self._write_opc(f"SENS:CORR:CKIT:SEL '{kit_type}','{kit_name}'")
         self._method = method
         self._check("iniciar_calibracion", **args)
 
@@ -553,16 +573,19 @@ class RsZnxVna(VectorNetworkAnalyzer):
         args = dict(estandar=standard, puertos=",".join(map(str, ports)))
         if standard not in STANDARD_SCPI:
             self._fail("adquirir_estandar", f"estándar desconocido: {standard}", **args)
-        command = f"SENS{self._ch}:CORR:COLL:SEL {STANDARD_SCPI[standard]},{','.join(map(str, ports))}"
+        command = f"SENS{self._ch}:CORR:COLL:ACQ:SEL {STANDARD_SCPI[standard]},{','.join(map(str, ports))}"
         if standard == "UNKNOWN_THROUGH":
             command += ",OFF,AUTO"  # no dispersion, delay estimated automatically
         self._write_opc(command, timeout_ms=self._sweep_timeout_ms())
         self._check("adquirir_estandar", **args)
 
     def apply_calibration(self) -> None:
+        """Calculate and apply the calibration, and switch the correction on (as the ZNB43 records it)."""
         self._require_connection()
         self._write_opc(f"SENS{self._ch}:CORR:COLL:SAVE:SEL", timeout_ms=60_000)
         self._check("aplicar_calibracion")
+        self._write(f"SENS{self._ch}:CORR:STAT ON")
+        self._check("activar_correccion", estado="ON")
 
     def calibration_status(self) -> str:
         self._require_connection()
@@ -573,7 +596,7 @@ class RsZnxVna(VectorNetworkAnalyzer):
 
     def set_correction(self, enabled: bool) -> None:
         self._require_connection()
-        self._write(f"SENS{self._ch}:CORR {'ON' if enabled else 'OFF'}")
+        self._write(f"SENS{self._ch}:CORR:STAT {'ON' if enabled else 'OFF'}")
         self._check("activar_correccion", estado="ON" if enabled else "OFF")
 
     def save_calibration(self, name: str) -> None:

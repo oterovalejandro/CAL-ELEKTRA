@@ -172,18 +172,18 @@ Implementa la misma interfaz que el VNA simulado con los comandos SCPI que enví
 
 | Operación | Comandos SCPI |
 |---|---|
-| Conectar | `*IDN?`, `*CLS`, `FORM:BORD SWAP`, `:FORM REAL,32` |
+| Conectar | `*IDN?`, `*CLS`, `FORM:BORD SWAP`, `:FORM REAL,32`, `SYST:DISP:UPD ON` (la pantalla sigue mostrando las trazas en control remoto) |
 | Preset | `*RST;*OPC?`, `INIT1:CONT OFF`, una traza por parámetro: `CALC1:PAR:SDEF 'CE_S21','S21'` + `DISP:WIND1:TRAC:EFE 'CE_S21'`, borrado de las demás (`CALC1:PAR:CAT?`, `CALC1:PAR:DEL`) |
 | Barrido | `SENS1:SWE:TYPE LIN\|LOG`, `SENS1:FREQ:STAR`, `SENS1:FREQ:STOP`, `SENS1:SWE:POIN` |
 | IFBW / potencia | `SENS1:BAND`, `SOUR1:POW` |
 | Promedios | `SENS1:AVER:COUN n`, `SENS1:AVER ON\|OFF`, `SENS1:SWE:COUN n` (y `SENS1:AVER:CLE` antes de cada barrido) |
 | Barrido único | `INIT1;*OPC?` (tiempo de espera según `SENS1:SWE:TIME?`) |
 | Leer datos | `CALC1:PAR:SEL 'CE_S21'`, `CALC1:DATA? SDAT`; frecuencias con `CALC1:DATA:STIM?` |
-| Definir calibración | `SENS1:CORR:COLL:CONN:PORT SING`, `…:CONN:GEND SING`, `SENS1:CORR:COLL:CONN<p> PC292MALE…`, `SENS:CORR:CKIT:PC292:SEL '<kit>'` (o `SENS:CORR:CKIT:SEL '<conector>','<kit>'`), `SENS1:CORR:COLL:METH:DEF 'CALELEKTRA',TOSM\|UOSM\|FOP,1,2` |
-| Adquirir estándar | `SENS1:CORR:COLL:SEL OPEN\|SHOR\|MATC,<p>;*OPC?`, `SENS1:CORR:COLL:SEL THR,1,2;*OPC?`, `SENS1:CORR:COLL:SEL UTHR,1,2,OFF,AUTO;*OPC?` |
-| Aplicar | `SENS1:CORR:COLL:SAVE:SEL;*OPC?` |
+| Definir calibración | En el orden en que el ZNB43 graba una calibración manual: `SENS:CORR:COLL:CHAN:MCTY OFF`, `SENS1:CORR:COLL:CONN:PORT ALL` (`SING` si los puertos tienen distinto tipo de conector), `…:CONN:GEND SING`, `SENS1:CORR:COLL:SCON<p> '2.92 mm',MALE` (tipo de conector por su nombre y género del puerto), `SENS1:CORR:COLL:METH:DEF 'CALELEKTRA',TOSM\|UOSM\|FOP,1,2` y, después, el kit por su nombre y su etiqueta: `SENS:CORR:CKIT:LSEL '2.92 mm','ZN-Z229','101471'` (sin etiqueta, `SENS:CORR:CKIT:SEL '<tipo>','<kit>'`) |
+| Adquirir estándar | `SENS1:CORR:COLL:ACQ:SEL OPEN\|SHOR\|MATC,<p>;*OPC?`, `SENS1:CORR:COLL:ACQ:SEL THR,1,2;*OPC?`, `SENS1:CORR:COLL:ACQ:SEL UTHR,1,2,OFF,AUTO;*OPC?` |
+| Aplicar | `SENS1:CORR:COLL:SAVE:SEL;*OPC?` y `SENS1:CORR:STAT ON` |
 | Estado | `SENS1:CORR:SST?` → `'CAL'`, `'CAI'`, `'CA?'`, `'CAV'`, `'CAL OFF'`, `''` |
-| Corrección on/off | `SENS1:CORR ON\|OFF` |
+| Corrección on/off | `SENS1:CORR:STAT ON\|OFF` |
 | Guardar / cargar calibración | `MMEM:STOR:CORR 1,'<nombre>.cal'`, `MMEM:LOAD:CORR 1,'<nombre>.cal'` |
 
 ### 6.2 Uso
@@ -192,8 +192,17 @@ En el equipo `VNA-01`, poner `conexion.simulado: false` y el recurso VISA (`TCPI
 
 ### 6.3 Pendiente de validar con el ZNB43
 
-1. Que el género de `SENS:CORR:COLL:CONN<p>` sea el del **conector del puerto** (plano), como se ha supuesto.
-2. Los nombres de los kits instalados en el VNA (`nombre_kit_vna` de cada kit).
+La grabación SCPI de una calibración TOSM manual del laboratorio (ZNB43, 23/11/2026; puertos NMD 2,92 mm macho,
+kit ZN-Z229) fijó la secuencia de la tabla (versión 0.13.1). Antes, el adaptador definía los conectores con los
+nombres antiguos (`SENS1:CORR:COLL:CONN<p> PC292MALE`), elegía el kit sin su etiqueta y antes de
+`METH:DEF` (`SENS:CORR:CKIT:PC292:SEL '<kit>'`) y no activaba la corrección después de `SAVE:SEL`. Confirmado:
+el tipo `'2.92 mm'`, el género del puerto (`MALE` en los puertos macho del ZNB43), el kit `'ZN-Z229'` y su
+etiqueta `'101471'` (campo `etiqueta_kit_vna` del kit; vacío, su nº de serie).
+
+1. Los nombres de los demás tipos de conector (`ZNX_CONNECTOR_TYPES` de `core/connectors.py`: `'N 50 Ohm'`,
+   `'3.5 mm'`… son los de los manuales de R&S) y de los kits instalados (`nombre_kit_vna`, `etiqueta_kit_vna`).
+2. Los parámetros del through desconocido (`UTHR,1,2,OFF,AUTO`) y el método de la normalización (`FTR`): la
+   grabación es de una TOSM.
 3. Opciones instaladas, potencia mínima/máxima y conector real de los puertos del ZNB43 (marcados *A CONFIRMAR* en el modelo).
 4. Tiempos de espera de barridos largos y promedios.
 5. Transferencia binaria (`REAL,32`) con el backend VISA del laboratorio.
