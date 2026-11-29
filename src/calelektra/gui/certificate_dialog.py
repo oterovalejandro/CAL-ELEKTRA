@@ -58,12 +58,17 @@ class CertificateDialog(QDialog):
             )
         )
         form = QFormLayout()
+        self.service = library.service_of_record(record)
         self.reference = QLineEdit(self.certificate.reference)
-        self.reference.setToolTip("«Ref.» del encabezado y título del documento (por defecto: referencia del EUT_año_mes)")
+        self.reference.setToolTip(
+            "«Ref.» del encabezado y título del documento: la referencia del servicio"
+            if self.service is not None
+            else "«Ref.» del encabezado y título del documento (por defecto: referencia del EUT_año_mes)"
+        )
         self.report_date = QDateEdit(QDate.currentDate())
         self.report_date.setCalendarPopup(True)
         self.report_date.setDisplayFormat("dd/MM/yyyy")
-        self.path = QLineEdit(str(default_certificate_path(record, self.certificate.reference)))
+        self.path = QLineEdit(str(default_certificate_path(record, self.certificate.reference, self.service)))
         self._path_edited = False
         self.path.textEdited.connect(self._path_changed)
         browse = QPushButton("Examinar…")
@@ -72,6 +77,11 @@ class CertificateDialog(QDialog):
         row.addWidget(self.path, 1)
         row.addWidget(browse)
         form.addRow("Referencia", self.reference)
+        if self.service is not None:
+            version = self.service.next_version()
+            issued = f" (el servicio ya tiene {len(self.service.reports)})" if self.service.reports else ""
+            self.version = QLabel(f"Versión {version} del informe{issued} · servicio {self.service.reference}, {self.service.status_name.lower()}")
+            form.addRow("Versión", self.version)
         form.addRow("Fecha del informe", self.report_date)
         form.addRow("Fichero", row)
         rows = len(context["fwd"])
@@ -126,7 +136,7 @@ class CertificateDialog(QDialog):
 
     def _reference_changed(self, text: str) -> None:
         if not self._path_edited:
-            self.path.setText(str(default_certificate_path(self.record, text.strip() or self.certificate.reference)))
+            self.path.setText(str(default_certificate_path(self.record, text.strip() or self.certificate.reference, self.service)))
 
     def _browse(self) -> None:
         filename, _ = QFileDialog.getSaveFileName(self, "Certificado de calibración", self.path.text(), "Documento de Word (*.docx)")

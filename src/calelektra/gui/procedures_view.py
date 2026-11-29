@@ -39,7 +39,8 @@ from PySide6.QtWidgets import (
 
 from calelektra.catalog.library import Library, LibraryError, validation_message
 from calelektra.core.networks import SMOOTHING_PCT
-from calelektra.core.units import UnitError, parse_frequency
+from calelektra.core.frequency import FrequencyRange
+from calelektra.core.units import UnitError, format_frequency, parse_frequency
 from calelektra.gui import style
 from calelektra.gui.frequency_input import install_frequency_completion
 from calelektra.gui.icons import icon
@@ -53,7 +54,7 @@ from calelektra.procedures.cable_specs import (
     bands_text,
     cable_specification,
 )
-from calelektra.procedures.engine import eut_choices, prepare_run, suitable_setups
+from calelektra.procedures.engine import compatible_setups, eut_choices, prepare_run, suitable_setups
 from calelektra.procedures.importing import IMPORT_ALGORITHMS
 from calelektra.procedures.model import (
     ALGORITHMS,
@@ -110,10 +111,27 @@ class ProcedureEditor(QWidget):
         form.addRow("Estado", self.status)
         form.addRow("Descripción", self.description)
         form.addRow("Algoritmo", self.algorithm)
+        self.group = QComboBox()
+        self.group.setToolTip("Grupo del catálogo de los EUT de la plantilla: una familia de cable, una norma de LISN…")
+        form.addRow("Grupo de EUT *", self.group)
+        self.range_start = QLineEdit()
+        self.range_stop = QLineEdit()
+        for edit, text in ((self.range_start, "desde"), (self.range_stop, "hasta")):
+            edit.setPlaceholderText(f"{text}: las del setup")
+            edit.setToolTip("Rango de ensayo: las frecuencias del hardware setup se reducen a él (nunca se amplían). Vacío: las del setup")
+        install_frequency_completion(self.range_start, self.range_stop)
+        range_row = QHBoxLayout()
+        range_row.addWidget(self.range_start, 1)
+        range_row.addWidget(QLabel("–"))
+        range_row.addWidget(self.range_stop, 1)
+        form.addRow("Rango de ensayo", range_row)
 
-        setup_card = style.Card("Hardware setup", icon_name="setups")
+        setup_card = style.Card("Hardware setup preferido", icon_name="setups")
         self.setup = QComboBox()
-        self.setup.setToolTip("Setups con los planos de referencia que necesita el algoritmo")
+        self.setup.setToolTip("El setup que se propone al lanzar; se puede elegir cualquiera de los compatibles con el grupo")
+        self.compatible_info = QLabel()
+        self.compatible_info.setWordWrap(True)
+        self.compatible_info.setTextFormat(Qt.TextFormat.RichText)
         self.setup_info = QLabel()
         self.setup_info.setObjectName("pageSubtitle")
         self.setup_info.setWordWrap(True)
@@ -122,10 +140,11 @@ class ProcedureEditor(QWidget):
         self.diagram.setToolTip("Doble clic: abrir el hardware setup en su propia pestaña")
         self.diagram.double_clicked.connect(self._open_setup)
         setup_card.body.addWidget(self.setup)
+        setup_card.body.addWidget(self.compatible_info)
         setup_card.body.addWidget(self.setup_info)
         setup_card.body.addWidget(self.diagram, 1)
 
-        eut_card = style.Card("EUT (equipo a calibrar)", icon_name="cable")
+        eut_card = style.Card("EUT por defecto (para probar la plantilla)", icon_name="cable")
         self.eut_label = QLabel("EUT")
         self.eut = QComboBox()
         self.eut_info = QLabel()
@@ -214,6 +233,31 @@ class ProcedureEditor(QWidget):
         cable_layout.addLayout(cable_form)
         self.cable_form = cable_form
         eut_card.body.addWidget(self.cable_box)
+
+        self.coupler_card = style.Card("Criterios de aceptación del acoplador", icon_name="veredicto")
+        coupler_note = QLabel("Un EUT con valores propios los sustituye; vacíos, los de su modelo o su grupo.")
+        coupler_note.setObjectName("pageSubtitle")
+        coupler_note.setWordWrap(True)
+        coupler_form = QFormLayout()
+        self.coupler_criteria: dict[str, QDoubleSpinBox] = {}
+        for key, label in (
+            ("tolerancia_acoplamiento_db", "Tolerancia del acoplamiento (±)"),
+            ("directividad_min_db", "Directividad mínima"),
+            ("perdidas_insercion_max_db", "Pérdidas de inserción máximas"),
+            ("aislamiento_min_db", "Aislamiento mínimo"),
+            ("perdidas_retorno_min_db", "Pérdidas de retorno mínimas"),
+        ):
+            spin = QDoubleSpinBox()
+            spin.setRange(-0.01, 200.0)
+            spin.setDecimals(2)
+            spin.setSuffix(" dB")
+            spin.setSpecialValueText("— (del modelo o grupo)")
+            spin.setValue(spin.minimum())
+            spin.valueChanged.connect(self._edited)
+            coupler_form.addRow(label, spin)
+            self.coupler_criteria[key] = spin
+        self.coupler_card.body.addWidget(coupler_note)
+        self.coupler_card.body.addLayout(coupler_form)
 
         measurement = style.Card("Medida: potencia y trazas", icon_name="ajustes")
         self.power = QDoubleSpinBox()
@@ -341,7 +385,7 @@ class ProcedureEditor(QWidget):
         options.body.addWidget(self.options)
 
         left_column, right_column = QVBoxLayout(), QVBoxLayout()
-        right_cards = (check, measurement, calibration, verification, uncertainty, export, report)
+        right_cards = (check, self.coupler_card, measurement, calibration, verification, uncertainty, export, report)
         for column, cards in ((left_column, (general, setup_card, eut_card)), (right_column, right_cards)):
             column.setSpacing(12)
             for card in cards:
@@ -354,13 +398,14 @@ class ProcedureEditor(QWidget):
         grid.addWidget(options, 1, 0, 1, 2)
         layout.addLayout(grid)
         layout.addStretch(1)
-        for combo in (self.algorithm, self.setup, self.eut, self.method, self.data_format, self.unit):
+        for combo in (self.algorithm, self.group, self.setup, self.eut, self.method, self.data_format, self.unit):
             combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
             combo.setMinimumContentsLength(18)
 
         for widget in (
             self.id_edit, self.name, self.version, self.status, self.vna_name, self.filename,
             self.report_procedure, self.report_interval, self.report_rows, self.report_template,
+            self.range_start, self.range_stop,
         ):  # fmt: skip
             widget.textEdited.connect(self._edited)
         self.report_sensor.currentIndexChanged.connect(self._edited)
@@ -378,6 +423,7 @@ class ProcedureEditor(QWidget):
         self.algorithm.currentIndexChanged.connect(self._algorithm_changed)
         self.setup.currentIndexChanged.connect(self._setup_changed)
         self.eut.currentIndexChanged.connect(self._eut_changed)
+        self.group.currentIndexChanged.connect(self._group_changed)
 
     # ── behaviour ──────────────────────────────────────────────────────────
     def _edited(self, *_args) -> None:
@@ -390,13 +436,37 @@ class ProcedureEditor(QWidget):
         return self.library.setups.get(setup_id) if setup_id else None
 
     def _current_eut(self):
-        eut_id = self.eut.currentData()
-        return self.library.equipment.get(eut_id) if eut_id else None
+        return self.library.unit(self.eut.currentData())
+
+    def _fill_groups(self) -> None:
+        """The groups of the categories that the setups of the algorithm calibrate."""
+        current = self.group.currentData()
+        categories: set[str] = set()
+        for setup in suitable_setups(self.library, self.algorithm.currentData()):
+            role, _label, _candidates = eut_choices(self.library, setup)
+            template = self.library.resolved_template(setup.template)
+            if role and template is not None:
+                categories.update(template.roles[role].categories)
+        self.group.blockSignals(True)
+        self.group.clear()
+        self.group.addItem("— Elija el grupo —", None)
+        for group in sorted(self.library.groups.values(), key=lambda g: (g.category, g.name)):
+            if not categories or group.category in categories:
+                self.group.addItem(icon("catalogo", style.INDIGO.name()), group.name, group.id)
+        if current and self.group.findData(current) < 0:
+            self.group.addItem(icon("error", style.ERROR.name()), f"{current} (no existe o no sirve para el algoritmo)", current)
+        self.group.setCurrentIndex(max(self.group.findData(current), 0) if current else 0)
+        self.group.blockSignals(False)
+
+    def _group_changed(self, *_args) -> None:
+        self._setup_changed()
 
     def _algorithm_changed(self, *_args) -> None:
         algorithm = self.algorithm.currentData()
         self.traces.set_traces(TRACES[algorithm])
         self.report_card.setVisible(algorithm == "vna_2_puertos")
+        self.coupler_card.setVisible(algorithm == "vna_acoplador")
+        self._fill_groups()
         current = self.setup.currentData()
         self.setup.blockSignals(True)
         self.setup.clear()
@@ -410,6 +480,10 @@ class ProcedureEditor(QWidget):
     def _setup_changed(self, *_args) -> None:
         setup = self._current_setup()
         _role, label, candidates = eut_choices(self.library, setup)
+        group_id = self.group.currentData()
+        if group_id:
+            candidates = [e for e in candidates if self.library.group_of(e) is not None and self.library.group_of(e).id == group_id]
+            candidates += [e for e in self.library.euts_of_group(group_id) if e not in candidates]
         self.eut_label.setText(label)
         current = self.eut.currentData()
         self.eut.blockSignals(True)
@@ -581,6 +655,19 @@ class ProcedureEditor(QWidget):
         self._eut_changed()
         self.refresh_check()
 
+    def _show_compatible(self, procedure: ProcedureTemplate) -> None:
+        """The hardware setups that fit the group of the template (its connectors) and its range of test."""
+        if not procedure.group_id:
+            self.compatible_info.setText("Elija el grupo de EUT: los setups compatibles salen de sus conectores y del rango de ensayo.")
+            return
+        matches = compatible_setups(self.library, procedure)
+        fitting = [m for m in matches if m.compatible]
+        if not fitting:
+            self.compatible_info.setText("<span style='color:#c0392b'><b>Ningún hardware setup compatible</b> con el grupo y el rango de ensayo</span>")
+            return
+        names = ", ".join(html.escape(m.setup.name) + (" <span style='color:#c0392b'>(con errores)</span>" if m.problems else "") for m in fitting)
+        self.compatible_info.setText(f"<b>Setups compatibles ({len(fitting)}):</b> {names}")
+
     def refresh_check(self) -> None:
         """Check the template as it is in the editor (setup, EUT, specifications, VNA limits)."""
         self.check_issues.clear()
@@ -591,6 +678,7 @@ class ProcedureEditor(QWidget):
             self.check_summary.setText(f"<span style='color:#c0392b'>{exc}</span>")
             self._show_diagram(None)
             return
+        self._show_compatible(procedure)
         self.plan = prepare_run(self.library, procedure)
         self.check_summary.setText(plan_html(self.library, self.plan))
         for issue in sorted(self.plan.issues, key=lambda i: -int(i.severity)):
@@ -624,8 +712,14 @@ class ProcedureEditor(QWidget):
         self.algorithm.blockSignals(True)
         self.algorithm.setCurrentIndex(max(self.algorithm.findData(procedure.algorithm), 0))
         self.algorithm.blockSignals(False)
-        # the wanted setup and EUT are kept as current data while the lists are filled
-        for combo, value in ((self.setup, procedure.setup_id), (self.eut, procedure.eut_id)):
+        test_range = procedure.test_range
+        self.range_start.setText(format_frequency(test_range.start) if test_range else "")
+        self.range_stop.setText(format_frequency(test_range.stop) if test_range else "")
+        for key, spin in self.coupler_criteria.items():
+            value = procedure.coupler_criteria.get(key)
+            spin.setValue(spin.minimum() if value is None else float(value))
+        # the wanted group, setup and EUT are kept as current data while the lists are filled
+        for combo, value in ((self.group, procedure.group_id), (self.setup, procedure.setup_id), (self.eut, procedure.eut_id)):
             combo.blockSignals(True)
             combo.clear()
             combo.addItem("—", value)
@@ -687,6 +781,18 @@ class ProcedureEditor(QWidget):
         self._check_timer.stop()
         self.refresh_check()
 
+    def _test_range(self) -> list[str] | None:
+        start, stop = self.range_start.text().strip(), self.range_stop.text().strip()
+        if not start and not stop:
+            return None
+        if not start or not stop:
+            raise ValueError("Rango de ensayo: indique el inicio y el fin, o déjelos vacíos (las frecuencias del setup)")
+        try:
+            test_range = FrequencyRange(parse_frequency(start), parse_frequency(stop))
+        except (UnitError, ValueError) as exc:
+            raise ValueError(f"Rango de ensayo: {exc}") from exc
+        return test_range.to_yaml()
+
     def build(self) -> ProcedureTemplate:
         procedure_id = self.id_edit.text().strip()
         if not ID_PATTERN.match(procedure_id):
@@ -706,6 +812,13 @@ class ProcedureEditor(QWidget):
             "estado": self.status.text().strip() or None,
             "descripcion": self.description.toPlainText().strip() or None,
             "algoritmo": self.algorithm.currentData(),
+            "grupo": self.group.currentData(),
+            "rango_ensayo": self._test_range(),
+            "criterios_acoplador": (
+                {key: spin.value() for key, spin in self.coupler_criteria.items() if spin.value() > spin.minimum()}
+                if self.algorithm.currentData() == "vna_acoplador"
+                else {}
+            ),
             "hardware_setup": self.setup.currentData(),
             "eut": self.eut.currentData(),
             "puertos_eut": self.eut_port_values() if self.algorithm.currentData() != "vna_acoplador" else [],

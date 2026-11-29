@@ -1,0 +1,11 @@
+# Especificación por fórmula de su modelo (K1, K2 y VSWR de los conectores); su longitud da la atenuación nominal.
+formato: calelektra/eut@0.3
+referencia: LE9101.004
+denominacion: Cable coaxial 2,92 mm hembra – hembra
+fabricante: Genérico
+modelo: Cable flexible 2,92 mm (h) – (h)
+numero_serie: 'CLIENTE-4001'
+grupo: cable_coaxial_292
+modelo_catalogo: cable_coaxial_292_hh_k
+campos:
+  longitud_m: 1.5

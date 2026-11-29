@@ -27,6 +27,7 @@ WARNING = QColor("#d98a00")
 ERROR = QColor("#c0392b")
 NEUTRAL = QColor("#8a94a3")
 DUT = QColor("#7b5ea7")
+SERVICE = QColor("#a95600")  # the services: the EUT and their calibrations
 SIMULATION = QColor("#6c3483")
 INDIGO = QColor("#5d6dbe")
 TEXT = "#22303f"

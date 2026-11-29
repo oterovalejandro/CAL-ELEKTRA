@@ -10,7 +10,7 @@ from conftest import TODAY, setup_with_dut
 
 
 def test_expansion_turns_the_paths_into_roles_connections_and_planes(library):
-    setup = setup_with_dut(library, "componente_292_tosm", "CAB-DUT-0003")
+    setup = setup_with_dut(library, "componente_292_tosm", "LE9101.003")
     expanded = expand(library.resolved_template(setup.template), setup, library)
     roles = list(expanded.template.roles)
     assert roles[:3] == ["vna", "P1-1", "P2-1"]  # the equipment of the paths right after the VNA
@@ -85,7 +85,7 @@ def test_directional_equipment_follows_the_direction_of_the_path(library):
 
 def test_only_two_port_equipment_in_a_path(library):
     setup = library.setups["cable_N_18G"]
-    setup.paths["P1"].append(PathItem(equipment="ACP-0001"))
+    setup.paths["P1"].append(PathItem(equipment="LE9301.001"))
     analysis = analyze_setup(setup, library, TODAY)
     [issue] = [i for i in analysis.issues if i.code == "camino.puertos"]
     assert issue.severity is Severity.ERROR and "tiene 4 puertos" in issue.message and issue.role == "P1-2"

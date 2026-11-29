@@ -8,7 +8,7 @@ files of the calibration of KIT-N-02 (``catalogo/patrones/KIT-N-02/`` of the exa
 from __future__ import annotations
 
 import hashlib
-from datetime import UTC, datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import numpy as np
@@ -57,9 +57,9 @@ def verdicts(record) -> list[tuple[str, str]]:
 
 
 def test_a_cable_imported_gives_the_results_of_its_measurement(library, tmp_path):
-    measured = measured_run(library, "cable_CAB-DUT-0001")
+    measured = measured_run(library, "cable_coaxial_n")
     source = result_files(measured.record)["DUT"]
-    procedure = library.procedures["cable_CAB-DUT-0001"]
+    procedure = library.procedures["cable_coaxial_n"]
     result = ImportRunner(library, procedure, {"DUT": source}, MEASURED, folder=tmp_path / "importados", name="Cable importado").run()
     record = result.record
     assert record.status == "completado" and record.imported and record.message.startswith("Medidas importadas y postprocesadas — PASA")
@@ -95,9 +95,9 @@ def test_a_cable_imported_gives_the_results_of_its_measurement(library, tmp_path
 
 
 def test_a_coupler_imported_pair_by_pair(library, tmp_path):
-    measured = measured_run(library, "acoplador_ACP-0001")
+    measured = measured_run(library, "acoplador_2_18ghz_20db")
     files = result_files(measured.record)
-    procedure = library.procedures["acoplador_ACP-0001"]
+    procedure = library.procedures["acoplador_2_18ghz_20db"]
     plan = prepare_run(library, procedure, TODAY)
     assert [m.name for m in plan.measurements] == ["In-Out", "In-Coupl. Fwd", "Out-Coupl. Fwd"]
     assigned = assign_files(plan.measurements, reversed(list(files.values())))  # by the names of their ports
@@ -122,9 +122,9 @@ def test_a_coupler_imported_pair_by_pair(library, tmp_path):
 
 
 def test_a_lisn_imported_on_the_day_of_its_measurement(library, tmp_path):
-    measured = measured_run(library, "lisn_LISN-0001", E5061B_VALID_DAY)
+    measured = measured_run(library, "lisn_cispr16", E5061B_VALID_DAY)
     s1p = result_files(measured.record)["DUT"]
-    procedure = library.procedures["lisn_LISN-0001"]
+    procedure = library.procedures["lisn_cispr16"]
     day = datetime.combine(E5061B_VALID_DAY, MEASURED.time())
     record = ImportRunner(library, procedure, {"DUT": s1p}, day, folder=tmp_path).run().record
     assert record.status == "completado" and record.results == measured.record.results
@@ -172,7 +172,7 @@ def test_what_the_files_say(library, tmp_path):
     assert sweep_mode(f) == "lineal" and sweep_mode(np.geomspace(9e3, 30e6, 201).round()) == "logaritmico"
     assert sweep_mode(np.r_[np.linspace(1e6, 1e9, 10), np.linspace(1.5e9, 18e9, 34)]) == "lista"
     # a file of another VNA, and one with other frequencies than the setup
-    plan = prepare_run(library, library.procedures["cable_CAB-DUT-0001"], TODAY)
+    plan = prepare_run(library, library.procedures["cable_coaxial_n"], TODAY)
     s = np.tile(np.array([[0.05, 0.9], [0.9, 0.05]], complex), (11, 1, 1))
     other = tmp_path / "otro.s2p"
     write_touchstone(other, Touchstone(2, f, s, comments=["Keysight Technologies,E5071C,MY46100000,A.11.10"]))
@@ -186,7 +186,7 @@ def test_what_the_files_say(library, tmp_path):
     write_touchstone(rs_file, Touchstone(2, f, s, comments=RS_HEADER))
     messages = [i.message for i in file_issues(library, plan, {"DUT": read_measurement_file(rs_file)})]
     assert "«rs.s2p» lo escribió el VNA nº 1334333092101683" not in " ".join(messages)  # the ZNB43 of the setup: serial 101683
-    record = ImportRunner(library, library.procedures["cable_CAB-DUT-0001"], {"DUT": rs_file}, folder=tmp_path).run().record
+    record = ImportRunner(library, library.procedures["cable_coaxial_n"], {"DUT": rs_file}, folder=tmp_path).run().record
     assert record.status == "completado" and record.started == utc and record.importation["hora_medida"] == TIME_ORIGINS["ficheros"]
     assert record.sweep["modo"] == "lineal" and "lista" not in record.sweep and record.instrument["identificacion"] == RS_HEADER[1]
     one_port = tmp_path / "uno.s1p"
@@ -197,7 +197,7 @@ def test_what_the_files_say(library, tmp_path):
 
 def test_files_assigned_by_their_names():
     pairs = ["In-Out", "In-Coupl. Fwd", "Out-Coupl. Fwd", "In-Coupl. Rev"]
-    assert ports_in_name("ACP-0001_20261019-103000_In-Coupl_Fwd.s2p") == ["In", "Coupl. Fwd"]
+    assert ports_in_name("LE9301.001_20261019-103000_In-Coupl_Fwd.s2p") == ["In", "Coupl. Fwd"]
     assert ports_in_name("acoplador entrada salida.s2p") == ["In", "Out"]
     assert ports_in_name("ACP OUT CPL FWD.s2p") == ["Out", "Coupl. Fwd"]
     assert ports_in_name("lisn.s1p") == []
@@ -212,9 +212,9 @@ def test_files_assigned_by_their_names():
 
 def test_imported_tests_get_their_ambient_conditions_and_certificate(library, tmp_path):
     """The TPH probe covers the time of the measurement (not that of the import); the certificate is that of the measurement."""
-    measured = measured_run(library, "cable_CAB-DUT-0006")
+    measured = measured_run(library, "cable_sucoflex_526s")
     load_ambient_conditions(library, measured.record, tph_workbook(tmp_path / "medida.xlsx", measured.record.started, measured.record.finished))
-    procedure = library.procedures["cable_CAB-DUT-0006"]
+    procedure = library.procedures["cable_sucoflex_526s"]
     record = ImportRunner(library, procedure, result_files(measured.record), MEASURED, folder=tmp_path / "importados").run().record
     with pytest.raises(ValueError):
         load_ambient_conditions(library, record, tmp_path / "medida.xlsx")  # the probe at the time of the other test

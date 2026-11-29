@@ -33,12 +33,14 @@ from calelektra.gui.import_measurements import ImportMeasurementsDialog
 from calelektra.gui.kit_standards import StandardDialog
 from calelektra.gui.main_window import MainWindow
 from calelektra.gui.plots import SParameterDialog
+from calelektra.gui.services_view import EutDialog
 from calelektra.gui.sparam_viewer import SParamViewer
 from calelektra.gui.style import apply_theme
 from calelektra.gui.test_window import LaunchTestDialog, PromptDialog, TestWindow
 from calelektra.procedures.ambient import AmbientReading, write_tph_workbook
 from calelektra.procedures.engine import AutoOperator, ProcedureRunner, PromptRequest
 from calelektra.procedures.record_uncertainty import load_ambient_conditions
+from calelektra.procedures.report import generate_certificate
 
 
 def grab(widget, path: Path) -> None:
@@ -165,7 +167,7 @@ def import_captures(window: MainWindow, library: Library, records: list, client:
     """The import of measurement files: the dialog with the pairs of a coupler, and a cable imported (docs/17)."""
     coupler = next(r for r in records if r.title == "Acoplador nº 9001")
     files = {m["nombre"]: coupler.folder / m["fichero"] for m in coupler.measurements}
-    dialog = ImportMeasurementsDialog(library, "acoplador_ACP-0001", client, parent=window)
+    dialog = ImportMeasurementsDialog(library, "acoplador_2_18ghz_20db", client, parent=window)
     dialog.show()
     dialog.name.setText("Acoplador nº 9001 (medidas importadas)")
     dialog._name_typed("")
@@ -175,13 +177,45 @@ def import_captures(window: MainWindow, library: Library, records: list, client:
     cable = next(r for r in records if r.title == "Cable SUCOFLEX 526S LE2333.001")
     files = {m["nombre"]: cable.folder / m["fichero"] for m in cable.measurements}
     test = window._add_test_window(
-        TestWindow(library, library.procedures["cable_CAB-DUT-0006"], client, "Cable SUCOFLEX 526S (medida importada)", "Demo", imports=files, measured=cable.started)
+        TestWindow(library, library.procedures["cable_sucoflex_526s"], client, "Cable SUCOFLEX 526S (medida importada)", "Demo", imports=files, measured=cable.started)
     )
     test.start()
     wait(test)
     test.tabs.setCurrentWidget(test.results)
     grab(window, out / "20d_ensayo_importado.png")
     window.workspace.removeTab(window.workspace.indexOf(test))
+
+
+def service_captures(window: MainWindow, library: Library, workbook: Path, out: Path) -> None:
+    """Groups, EUT and services (docs/18): a service of this month with a test and its report, the launch in it."""
+    window.show_section("catalogo")
+    window.catalog._select(("grupo", "sucoflex_118"))
+    grab(window, out / "40_catalogo_grupo.png")
+    eut = library.euts["LE2333.001"]
+    service = library.open_service(eut, date.today())
+    record = ProcedureRunner(
+        library, library.procedures["cable_sucoflex_526s"], AutoOperator(), operator_name="Demo", seed=1, eut=eut.id, service=service,
+        name=f"{eut.id} calibración",
+    ).run().record
+    load_ambient_conditions(library, record, workbook)
+    generate_certificate(library, record)
+    window._library_changed()
+    window.show_section("servicios")
+    window.services_view.reload(("servicio", service.reference))
+    window.services_view.tests.selectRow(0)
+    grab(window, out / "40b_servicios.png")
+    dialog = EutDialog(library, library.euts["LE9101.005"], window)
+    dialog.show()
+    grab(dialog, out / "40c_eut.png")
+    dialog.close()
+    launch = LaunchTestDialog(library, parent=window, service=service.reference)
+    launch.show()
+    grab(launch, out / "40d_lanzar_ensayo_servicio.png")
+    launch.close()
+    certificate = CertificateDialog(library, record, window)
+    certificate.show()
+    grab(certificate, out / "40e_certificado_segunda_version.png")
+    certificate.close()
 
 
 def main() -> None:
@@ -200,15 +234,15 @@ def main() -> None:
     records = []
     operators = {}
     for folder, name, template, today in (
-        (client, "Cable 2,92 mm nº 2001", "cable_CAB-DUT-0002", None),
-        (client, "Cable 2,92 mm nº 3001", "cable_CAB-DUT-0003", None),
-        (client, "Cable N nº 1234", "cable_CAB-DUT-0001", None),
-        (library.tests_folder / "2026" / "LISN", "LISN-0001 verificación anual", "lisn_LISN-0001", date(2026, 7, 15)),
-        (client, "Pérdidas cable N nº 1234", "transmision_CAB-DUT-0001", None),
-        (client, "Acoplador nº 9001", "acoplador_ACP-0001", None),
-        (client, "Cable 2,92 mm nº 4001 (por fórmula)", "cable_CAB-DUT-0004", None),
-        (client, "Cable SUCOFLEX_118_A nº 5001", "cable_CAB-DUT-0005", None),
-        (client, "Cable SUCOFLEX 526S LE2333.001", "cable_CAB-DUT-0006", None),
+        (client, "Cable 2,92 mm nº 2001", "cable_292_mascara", None),
+        (client, "Cable 2,92 mm nº 3001", "cable_292_insertable", None),
+        (client, "Cable N nº 1234", "cable_coaxial_n", None),
+        (library.tests_folder / "2026" / "LISN", "LE9201.001 verificación anual", "lisn_cispr16", date(2026, 7, 15)),
+        (client, "Pérdidas cable N nº 1234", "transmision_coaxial_n", None),
+        (client, "Acoplador nº 9001", "acoplador_2_18ghz_20db", None),
+        (client, "Cable 2,92 mm nº 4001 (por fórmula)", "cable_292_formula", None),
+        (client, "Cable SUCOFLEX_118_A nº 5001", "cable_sucoflex_118", None),
+        (client, "Cable SUCOFLEX 526S LE2333.001", "cable_sucoflex_526s", None),
     ):
         operators[template] = AutoOperator()
         result = ProcedureRunner(
@@ -232,7 +266,7 @@ def main() -> None:
     window.show_section("equipos")
     window.inventory.select("VNA-01")
     grab(window, out / "02_equipos_vna.png")
-    window.inventory.select("CAB-DUT-0002")
+    window.inventory.select("CAB-PT-292-01")
     grab(window, out / "03_equipos_cable.png")
     window.inventory.select("CAB-PT-NMD-02")
     grab(window, out / "03b_equipos_cable_nmd.png")
@@ -285,19 +319,19 @@ def main() -> None:
     grab(window, out / "14b_setup_transmision_normalizacion.png")
 
     window.show_section("procedimientos")
-    window.procedures_view.reload(select="cable_CAB-DUT-0002")
+    window.procedures_view.reload(select="cable_292_mascara")
     grab(window, out / "07_plantilla_ensayo.png")
     scroll = window.procedures_view.editor.parentWidget().parentWidget()
     scroll.ensureWidgetVisible(window.procedures_view.editor.traces, 40, 240)  # power, IFBW, averaging and the smoothing table
     grab(window, out / "08_plantilla_trazas.png")
     scroll.verticalScrollBar().setValue(0)
-    window.procedures_view.reload(select="acoplador_ACP-0001")
+    window.procedures_view.reload(select="acoplador_2_18ghz_20db")
     grab(window, out / "07b_plantilla_acoplador.png")
-    window.procedures_view.reload(select="cable_CAB-DUT-0004")
+    window.procedures_view.reload(select="cable_292_formula")
     editor = window.procedures_view.editor
     scroll.ensureWidgetVisible(editor.cable_box)
     grab(window, out / "07c_plantilla_cable_formula.png")
-    window.procedures_view.reload(select="cable_CAB-DUT-0006")
+    window.procedures_view.reload(select="cable_sucoflex_526s")
     scroll.ensureWidgetVisible(window.procedures_view.editor.report_card)
     grab(window, out / "07d_plantilla_certificado.png")
     scroll.verticalScrollBar().setValue(0)
@@ -315,13 +349,14 @@ def main() -> None:
     grab(model_dialog, out / "05e_modelo_cable_hoja_datos_mecanica.png")
     model_dialog.close()
 
-    dialog = LaunchTestDialog(library, "cable_CAB-DUT-0002", client, parent=window)
+    dialog = LaunchTestDialog(library, "cable_292_mascara", client, parent=window)
     dialog.show()
     dialog.name.setText("Cable 2,92 mm nº 2001 (recalibración)")
     dialog._name_typed("")
     grab(dialog, out / "20_lanzar_ensayo.png")
     dialog.close()
     import_captures(window, library, records, client, out)
+    service_captures(window, library, workbook, out)
 
     prompt = PromptDialog(
         PromptRequest(
@@ -335,13 +370,13 @@ def main() -> None:
     prompt.show()
     grab(prompt, out / "21_peticion_operador.png")
     prompt.close()
-    prompt = PromptDialog(next(r for r in operators["cable_CAB-DUT-0005"].requests if r.step == "medida"), window)
+    prompt = PromptDialog(next(r for r in operators["cable_sucoflex_118"].requests if r.step == "medida"), window)
     prompt.show()
     grab(prompt, out / "21b_peticion_radio_curvatura.png")
     prompt.close()
 
     test = window._add_test_window(
-        TestWindow(library, library.procedures["cable_CAB-DUT-0002"], client, "Cable 2,92 mm nº 2001 (recalibración)", "Demo", automatic=True)
+        TestWindow(library, library.procedures["cable_292_mascara"], client, "Cable 2,92 mm nº 2001 (recalibración)", "Demo", automatic=True)
     )
     grab(window, out / "22_ensayo_listo.png")
     test.start()
@@ -375,7 +410,7 @@ def main() -> None:
     pending = next(r for r in library.tests() if "3001" in r.title)
     window.tests_view.show_test(pending.folder)
     grab(window, out / "27b_explorador_incertidumbre_pendiente.png")
-    coupler = next(r for r in library.tests() if r.template_id == "acoplador_ACP-0001")
+    coupler = next(r for r in library.tests() if r.template_id == "acoplador_2_18ghz_20db")
     coupler_window = window._add_test_window(TestWindow(library, record=coupler))
     coupler_window.tabs.setCurrentWidget(coupler_window.spec_table)
     grab(window, out / "27c_acoplador_pasa_falla.png")
@@ -385,9 +420,9 @@ def main() -> None:
     grab(window, out / "27g_acoplador_vswr.png")
     # recalibration of the coupler: each pair of ports with its connections, in the request and in the setup tab
     pair_test = window._add_test_window(
-        TestWindow(library, library.procedures["acoplador_ACP-0001"], client, "Acoplador nº 9001 (recalibración)", "Demo", automatic=True)
+        TestWindow(library, library.procedures["acoplador_2_18ghz_20db"], client, "Acoplador nº 9001 (recalibración)", "Demo", automatic=True)
     )
-    pair = next(r for r in operators["acoplador_ACP-0001"].requests if r.measurement == "In-Coupl. Fwd")
+    pair = next(r for r in operators["acoplador_2_18ghz_20db"].requests if r.measurement == "In-Coupl. Fwd")
     prompt = PromptDialog(pair, window, pair_test.prompt_picture(pair))
     prompt.show()
     grab(prompt, out / "21c_peticion_par_acoplador.png")
@@ -400,7 +435,7 @@ def main() -> None:
     window.show_section("ensayos")
     window.tests_view.show_test(coupler.folder)
     grab(window, out / "27f_explorador_acoplador.png")
-    formula = next(r for r in library.tests() if r.template_id == "cable_CAB-DUT-0004")
+    formula = next(r for r in library.tests() if r.template_id == "cable_292_formula")
     formula_window = window._add_test_window(TestWindow(library, record=formula))
     formula_window.tabs.setCurrentWidget(formula_window.plots)
     grab(window, out / "27h_cable_formula_grafica.png")
@@ -410,22 +445,22 @@ def main() -> None:
     formula_window.tabs.setCurrentWidget(formula_window.spec_table)
     grab(window, out / "27j_cable_formula_pasa_falla.png")
     window._add_test_window(
-        TestWindow(library, library.procedures["cable_CAB-DUT-0005"], client, "Cable SUCOFLEX_118_A nº 5001 (recalibración)", "Demo", automatic=True)
+        TestWindow(library, library.procedures["cable_sucoflex_118"], client, "Cable SUCOFLEX_118_A nº 5001 (recalibración)", "Demo", automatic=True)
     )
     grab(window, out / "27k_cable_retardo_comprobacion.png")
-    delay = next(r for r in library.tests() if r.template_id == "cable_CAB-DUT-0005")
+    delay = next(r for r in library.tests() if r.template_id == "cable_sucoflex_118")
     delay_window = window._add_test_window(TestWindow(library, record=delay))
     delay_window.tabs.setCurrentWidget(delay_window.results)
     table = delay_window.results
     last = max(row for row in range(table.rowCount()) if table.item(row, 0).text().startswith("retardo nominal"))
     table.scrollToItem(table.item(last, 0), QAbstractItemView.ScrollHint.PositionAtBottom)
     grab(window, out / "27l_cable_retardo_resultados.png")
-    transmission_record = next(r for r in library.tests() if r.template_id == "transmision_CAB-DUT-0001")
+    transmission_record = next(r for r in library.tests() if r.template_id == "transmision_coaxial_n")
     transmission_window = window._add_test_window(TestWindow(library, record=transmission_record))
     transmission_window.tabs.setCurrentWidget(transmission_window.results)
     grab(window, out / "27e_transmision_resultados.png")
     # the cable of the certificate: group delay in the chart, results by direction and the certificate
-    certified = next(r for r in library.tests() if r.template_id == "cable_CAB-DUT-0006")
+    certified = next(r for r in library.tests() if r.template_id == "cable_sucoflex_526s")
     certified_window = window._add_test_window(TestWindow(library, record=certified))
     certified_window.tabs.setCurrentWidget(certified_window.plots)
     certified_window.plot.mode.setCurrentIndex(certified_window.plot.mode.findData("retardo"))

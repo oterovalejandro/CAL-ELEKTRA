@@ -47,7 +47,7 @@ def template_with(library, procedure_id, **changes):
 
 
 def test_vna_only_cable_calibration_exports_s2p(library):
-    result, operator, listener = run(library, "cable_CAB-DUT-0002")
+    result, operator, listener = run(library, "cable_292_mascara")
     record = result.record
     assert record.status == "completado" and record.simulated and record.verdict == "PASA"
     assert record.calibration["metodo"] == "UOSM" and record.calibration["kit"] == "KIT-292-01"
@@ -70,9 +70,9 @@ def test_vna_only_cable_calibration_exports_s2p(library):
     assert (record.folder / "ensayo.yaml").exists() and (record.folder / "registro.txt").exists()
     assert [t.folder for t in library.tests()] == [record.folder]
     # the record keeps the template as launched, the setup with its frequencies and the EUT
-    assert record.template["hardware_setup"] == "cable_vna_292" and record.template["eut"] == "CAB-DUT-0002"
+    assert record.template["hardware_setup"] == "cable_vna_292" and record.template["eut"] == "LE9101.002"
     assert record.setup["frecuencias"] == {"modo": "lineal", "definicion": "paso", "puntos": 801, "paso": "50 MHz"}
-    assert record.dut["id"] == "CAB-DUT-0002" and record.dut_id == "CAB-DUT-0002"
+    assert record.dut["id"] == "LE9101.002" and record.dut_id == "LE9101.002"
 
 
 def test_per_trace_smoothing_and_unsmoothed_data(library, monkeypatch):
@@ -84,7 +84,7 @@ def test_per_trace_smoothing_and_unsmoothed_data(library, monkeypatch):
         return original(vna)
 
     monkeypatch.setattr(DummyVna, "single_sweep", single_sweep)
-    result, _, _ = run(library, "cable_CAB-DUT-0002")
+    result, _, _ = run(library, "cable_292_mascara")
     record = result.record
     # every sweep, the DUT's too, with the IFBW and averaging of all the traces; S11 and S22 are shown smoothed
     assert calls and set(calls) == {(1e3, 1)}
@@ -95,7 +95,7 @@ def test_per_trace_smoothing_and_unsmoothed_data(library, monkeypatch):
 
 
 def test_specifications_of_the_eut_model(library):
-    result, _, _ = run(library, "cable_CAB-DUT-0002")
+    result, _, _ = run(library, "cable_292_mascara")
     record = result.record
     assert [r["resultado"] for r in record.spec_results] == ["PASA", "PASA"]
     assert all(r["margen_minimo"] > 0 for r in record.spec_results)
@@ -107,7 +107,7 @@ def test_specifications_of_the_eut_model(library):
 
 
 def test_longer_cable_fails_the_specification_of_its_model(library):
-    result, _, listener = run(library, "cable_CAB-DUT-0003")
+    result, _, listener = run(library, "cable_292_insertable")
     record = result.record
     assert record.status == "completado" and record.verdict == "FALLA"
     assert record.calibration["metodo"] == "TOSM"
@@ -119,7 +119,7 @@ def test_longer_cable_fails_the_specification_of_its_model(library):
 
 
 def test_frequency_list_of_the_setup_and_tolerance_spec(library):
-    result, _, _ = run(library, "cable_CAB-DUT-0001")
+    result, _, _ = run(library, "cable_coaxial_n")
     record = result.record
     assert record.status == "completado" and record.verdict == "PASA"
     assert record.sweep["modo"] == "lista" and record.sweep["puntos"] == 268
@@ -130,7 +130,7 @@ def test_frequency_list_of_the_setup_and_tolerance_spec(library):
 
 
 def test_impedance_in_one_port_at_the_end_of_the_path(library):
-    result, operator, listener = run(library, "lisn_LISN-0001", today=E5061B_VALID_DAY)
+    result, operator, listener = run(library, "lisn_cispr16", today=E5061B_VALID_DAY)
     record = result.record
     assert record.status == "completado" and record.verdict == "SIN_ESPECIFICACIONES"
     assert record.calibration["metodo"] == "OSM" and record.calibration["planos"] == {"PR1": "Terminales / bornas (no coaxial)"}
@@ -146,7 +146,7 @@ def test_impedance_in_one_port_at_the_end_of_the_path(library):
 
 
 def test_record_keeps_the_paths_of_the_setup(library):
-    result, _, _ = run(library, "cable_CAB-DUT-0003")
+    result, _, _ = run(library, "cable_292_insertable")
     record = result.record
     assert record.setup["caminos"] == {"P1": ["CAB-PT-292-01"], "P2": ["CAB-PT-292-02"]}
     assert record.setup["conectores_dut_admitidos"] == "PR1: 2,92 mm (K) hembra; PR2: 2,92 mm (K) macho"
@@ -165,16 +165,16 @@ def test_record_keeps_the_paths_of_the_setup(library):
 
 
 def test_eut_ports_on_each_path_can_be_chosen(library):
-    template = template_with(library, "cable_CAB-DUT-0003", eut_ports=["B", "A"])
+    template = template_with(library, "cable_292_insertable", eut_ports=["B", "A"])
     plan = prepare_run(library, template, TODAY)
     assert not plan.ok  # B (male) cannot go on PR1 (male)
     assert any("mismo género" in i.message for i in plan.issues)
-    template = template_with(library, "cable_CAB-DUT-0003", eut_ports=["C"])
+    template = template_with(library, "cable_292_insertable", eut_ports=["C"])
     assert any("no tiene los puertos C" in i.message for i in prepare_run(library, template, TODAY).issues)
 
 
 def test_transmission_with_normalization_exports_s21_to_csv(library):
-    result, operator, listener = run(library, "transmision_CAB-DUT-0001")
+    result, operator, listener = run(library, "transmision_coaxial_n")
     record = result.record
     assert record.status == "completado" and record.calibration["metodo"] == "normalizacion"
     assert record.calibration["through"] == "ADP-NN-01" and record.calibration["kit"] is None
@@ -195,7 +195,7 @@ def test_transmission_with_normalization_exports_s21_to_csv(library):
 
 
 def test_directional_coupler_by_port_pairs(library):
-    result, operator, listener = run(library, "acoplador_ACP-0001")
+    result, operator, listener = run(library, "acoplador_2_18ghz_20db")
     record = result.record
     assert record.status == "completado" and record.verdict == "PASA"
     assert listener.names[-3:] == ["In-Out", "In-Coupl. Fwd", "Out-Coupl. Fwd"]
@@ -250,47 +250,50 @@ def test_coupler_ports_with_their_names_before_0_8_3(library):
     old_names = {"In": "ENTRADA", "Out": "SALIDA", "Coupl. Fwd": "ACOPLADO", "Coupl. Rev": "AISLADO"}
     category["puertos"] = [{**port, "nombre": old_names[port["nombre"]]} for port in category["puertos"]]
     assert [port.name for port in Category.model_validate(category).ports] == ["In", "Out", "Coupl. Fwd", "Coupl. Rev"]
-    template = library.procedures["acoplador_ACP-0001"].to_yaml_dict()
+    template = library.procedures["acoplador_2_18ghz_20db"].to_yaml_dict()
     template["pares"] = [["ENTRADA", "SALIDA"], ["ENTRADA", "AISLADO"]]
     assert ProcedureTemplate.model_validate(template).measured_pairs() == [("In", "Out"), ("In", "Coupl. Rev")]
 
 
 def test_coupler_pairs_are_checked(library):
-    template = template_with(library, "acoplador_ACP-0001", pairs=[("In", "In"), ("Out", "OTRO")])
+    template = template_with(library, "acoplador_2_18ghz_20db", pairs=[("In", "In"), ("Out", "OTRO")])
     plan = prepare_run(library, template, TODAY)
     assert not plan.ok and sum("no válido" in i.message for i in plan.issues) == 2
     library.models["carga_n_50"].values["conector"] = {"familia": "N", "genero": "hembra"}  # loads that do not mate the ports
-    plan = prepare_run(library, library.procedures["acoplador_ACP-0001"], TODAY)
+    plan = prepare_run(library, library.procedures["acoplador_2_18ghz_20db"], TODAY)
     assert any(i.message.startswith("Par In – Coupl. Fwd: ") and "mismo género" in i.message for i in plan.issues)
 
 
 def test_each_launch_is_a_new_record_in_the_chosen_folder(library):
     folder = library.tests_folder / "2026" / "Cliente"
-    first, _, _ = run(library, "cable_CAB-DUT-0002", folder=folder, name="Cable 2001")
-    second, _, _ = run(library, "cable_CAB-DUT-0002", folder=folder, name="Cable 2001")
+    first, _, _ = run(library, "cable_292_mascara", folder=folder, name="Cable 2001")
+    second, _, _ = run(library, "cable_292_mascara", folder=folder, name="Cable 2001")
     assert first.record.folder == folder / "Cable_2001" and second.record.folder == folder / "Cable_2001_2"
     assert {t.folder for t in library.tests(folder)} == {first.record.folder, second.record.folder}
-    assert library.load_test(first.record.folder).template_id == "cable_CAB-DUT-0002"
+    assert library.load_test(first.record.folder).template_id == "cable_292_mascara"
 
 
 def test_setup_range_must_be_covered(library):
-    template = template_with(library, "lisn_LISN-0001", setup_id="lisn_impedancia_VNA-01")
+    template = template_with(library, "lisn_cispr16", setup_id="lisn_impedancia_VNA-01")
     result, operator, _ = run(library, template)
     assert result.status == "error" and operator.requests == []
     assert "no cubre el rango requerido (9 kHz – 30 MHz)" in result.record.message
 
 
 def test_template_needs_setup_and_eut(library):
-    plan = prepare_run(library, template_with(library, "cable_CAB-DUT-0002", eut_id=None), TODAY)
+    plan = prepare_run(library, template_with(library, "cable_292_mascara", eut_id=None), TODAY)
     assert not plan.ok and any("EUT" in i.message for i in plan.issues)
-    plan = prepare_run(library, template_with(library, "cable_CAB-DUT-0002", setup_id=None), TODAY)
+    plan = prepare_run(library, template_with(library, "cable_292_mascara", setup_id=None), TODAY)
     assert not plan.ok and any("hardware setup" in i.message for i in plan.issues)
-    plan = prepare_run(library, template_with(library, "cable_CAB-DUT-0002", setup_id="no_existe"), TODAY)
+    plan = prepare_run(library, template_with(library, "cable_292_mascara", setup_id="no_existe"), TODAY)
     assert not plan.ok and any("no_existe" in i.message for i in plan.issues)
 
 
 def test_invalid_eut_for_the_setup_is_not_run(library):
-    template = template_with(library, "cable_CAB-DUT-0002", setup_id="cable_vna_N_alarma", eut_id="CAB-DUT-0001")
+    template = template_with(library, "cable_292_mascara", setup_id="cable_vna_N_alarma", eut_id="LE9101.001")
+    result, operator, _ = run(library, template)
+    assert result.status == "error" and "es del grupo «Cable coaxial N 50 Ω» y la plantilla de ensayo es del grupo" in result.record.message
+    template = template_with(library, "cable_292_mascara", setup_id="cable_vna_N_alarma", eut_id="LE9101.001", group_id="cable_coaxial_n")
     result, operator, _ = run(library, template)
     assert result.status == "error" and "familias incompatibles" in result.record.message
     assert operator.requests == []
@@ -301,18 +304,18 @@ def test_algorithm_and_vna_limits(library):
     assert "cable_vna_292" in {s.id for s in suitable_setups(library, "vna_2_puertos")}
     assert {s.id for s in suitable_setups(library, "vna_transmision")} == {"transmision_N_18G"}
     assert {s.id for s in suitable_setups(library, "vna_acoplador")} == {"acoplador_N_18G"}
-    plan = prepare_run(library, template_with(library, "cable_CAB-DUT-0002", setup_id="lisn_impedancia_VNA-BF"), TODAY)
+    plan = prepare_run(library, template_with(library, "cable_292_mascara", setup_id="lisn_impedancia_VNA-BF"), TODAY)
     assert not plan.ok and any("no sirve para «Camino RF — 2 puertos — Reflexión y transmisión" in i.message for i in plan.issues)
-    plan = prepare_run(library, template_with(library, "cable_CAB-DUT-0001", setup_id="sac_nsa_3m"), TODAY)
+    plan = prepare_run(library, template_with(library, "cable_coaxial_n", setup_id="sac_nsa_3m"), TODAY)
     assert any("no tiene todavía algoritmo de ensayo" in i.message for i in plan.issues)
-    template = library.procedures["cable_CAB-DUT-0002"].model_copy(deep=True)
+    template = library.procedures["cable_292_mascara"].model_copy(deep=True)
     template.sweep.if_bandwidth = 1e9
     plan = prepare_run(library, template, TODAY)
     assert any("IFBW de 1 GHz fuera del rango" in i.message for i in plan.issues)
 
 
 def test_operator_can_stop_the_test(library):
-    result, _, listener = run(library, "cable_CAB-DUT-0002", answers=lambda p: "3/" not in p.title)
+    result, _, listener = run(library, "cable_292_mascara", answers=lambda p: "3/" not in p.title)
     assert result.status == "abortado"
     assert ("calibracion", "abortado") in listener.steps
     assert result.record.files == ["hardware_setup.yaml", "plantilla_ensayo.yaml", "registro.txt"]

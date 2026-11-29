@@ -1,0 +1,11 @@
+# Cable N de un cliente (ejemplo).
+formato: calelektra/eut@0.3
+referencia: LE9101.001
+denominacion: Cable coaxial N macho – N macho
+fabricante: Genérico
+modelo: Cable coaxial N m–m
+numero_serie: 'CLIENTE-1234'
+grupo: cable_coaxial_n
+modelo_catalogo: cable_coaxial_n
+campos:
+  longitud_m: 2.0

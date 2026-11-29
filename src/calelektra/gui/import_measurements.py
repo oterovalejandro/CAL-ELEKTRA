@@ -34,7 +34,6 @@ from calelektra.gui import style
 from calelektra.gui.icons import icon
 from calelektra.gui.test_common import SETTINGS
 from calelektra.gui.test_window import LaunchTestDialog
-from calelektra.procedures.engine import RunPlan, prepare_run
 from calelektra.procedures.importing import (
     FILE_PATTERNS,
     IMPORT_ALGORITHMS,
@@ -71,8 +70,9 @@ class ImportMeasurementsDialog(LaunchTestDialog):
         parent: QWidget | None = None,
         files: dict[str, Path] | None = None,
         measured: datetime | None = None,
+        service: str | None = None,
     ):
-        super().__init__(library, procedure_id, folder, parent)
+        super().__init__(library, procedure_id, folder, parent, service)
         self.automatic.setChecked(False)
         self.automatic.setVisible(False)
         self.diagram.setMinimumHeight(150)
@@ -141,9 +141,9 @@ class ImportMeasurementsDialog(LaunchTestDialog):
         card.body.addLayout(buttons)
         splitter.addWidget(card)
 
-    def _prepare(self, procedure: ProcedureTemplate) -> RunPlan:
+    def _day(self):
         """The equipment calibrations are checked on the day of the measurement."""
-        return prepare_run(self.library, procedure, self.measured_start().date())
+        return self.measured_start().date()
 
     def _plan_changed(self) -> None:
         names = [m.name for m in self.plan.measurements] if self.plan is not None else []

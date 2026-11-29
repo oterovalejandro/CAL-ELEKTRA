@@ -374,8 +374,12 @@ class ImportRunner(ProcedureRunner):
         today=None,
         folder: Path | None = None,
         name: str | None = None,
+        setup=None,
+        eut=None,
+        service=None,
+        repetition: dict | None = None,
     ):
-        super().__init__(library, procedure, AutoOperator(), listener, operator_name, today, None, folder, name)
+        super().__init__(library, procedure, AutoOperator(), listener, operator_name, today, None, folder, name, setup, eut, service, repetition)
         self.sources = {key: Path(path) for key, path in files.items()}
         self.files: dict[str, MeasurementFile] = {}
         self.read_errors: dict[str, str] = {}
@@ -393,7 +397,7 @@ class ImportRunner(ProcedureRunner):
 
     def _new_record(self):
         if not self.name:
-            self.name = f"{self.procedure.eut_id or self.procedure.id} {self.start:%Y-%m-%d %H%M%S}"
+            self.name = f"{self.eut_id or self.procedure.id} {self.start:%Y-%m-%d %H%M%S}"
         record = super()._new_record()
         record.started = self.start
         return record

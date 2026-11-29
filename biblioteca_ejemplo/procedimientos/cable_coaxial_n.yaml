@@ -1,18 +1,19 @@
-# Plantilla de ensayo: calibración del cable N CAB-DUT-0001 en los puntos de
+# Plantilla de ensayo del grupo (EUT por defecto: el cable N LE9101.001) en los puntos de
 # calibración del laboratorio (lista CSV del setup «cable_N_18G»; en el ZNB se
 # envía como barrido segmentado). Pasa / falla: |S21| y |S12| dentro de
 # ± 0,5 dB de la referencia de su modelo.
 formato: calelektra/procedimiento@0.3
-id: cable_CAB-DUT-0001
-nombre: Calibración cable N CAB-DUT-0001 (CLIENTE-1234)
+id: cable_coaxial_n
+nombre: "Cable coaxial N: |S21| frente a la referencia"
 version: "1.0"
 estado: borrador
 descripcion: >
   Medida de los parámetros S del cable N en las frecuencias de la lista del
   setup y comparación de |S21| con la referencia del modelo ± 0,5 dB.
 algoritmo: vna_2_puertos
-hardware_setup: cable_N_18G
-eut: CAB-DUT-0001
+grupo: cable_coaxial_n                 # plantilla del grupo: los EUT de este grupo
+hardware_setup: cable_N_18G   # setup preferido (al lanzar se elige entre los compatibles)
+eut: LE9101.001                # EUT por defecto (para probar la plantilla sin servicio)
 barrido:
   potencia_dbm: -10
   ifbw: 300 Hz

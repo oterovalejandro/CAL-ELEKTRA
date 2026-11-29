@@ -45,14 +45,14 @@ import threading
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path
-from typing import Callable, Protocol
+from typing import Any, Callable, Protocol
 
 import numpy as np
 
 from calelektra.catalog.fields import NumberRange
 from calelektra.catalog.library import Library, LibraryError, dump_yaml
-from calelektra.catalog.model import Equipment
-from calelektra.core.connectors import FAMILIES, GENDERS, Connector
+from calelektra.catalog.model import Equipment, Eut
+from calelektra.core.connectors import FAMILIES, GENDERS, MECHANICAL_GROUPS, Connector, interface_family
 from calelektra.core.frequency import FrequencyRange
 from calelektra.core.issues import Issue, Severity, has_errors
 from calelektra.core.networks import gamma_to_impedance, transmission_delay
@@ -89,12 +89,13 @@ from calelektra.procedures.coupler import (
     pair_name,
     port_return_losses,
 )
-from calelektra.procedures.model import ALGORITHMS, COUPLER_PORTS, PLANES_NEEDED, ProcedureTemplate
+from calelektra.procedures.model import ALGORITHMS, COUPLER_PORTS, PLANES_NEEDED, CableTolerances, ProcedureTemplate
 from calelektra.procedures.record import SETUP_SNAPSHOT, TEMPLATE_SNAPSHOT, StepRecord, TestRecord
 from calelektra.procedures.specs import VERDICTS, SpecResult, entries_verdict, evaluate_spec
 from calelektra.setups.analysis import SetupAnalysis, analyze_setup
 from calelektra.setups.connections import CalibrationDesign, PlaneInfo, check_connections, design_calibration, method_name
 from calelektra.setups.frequencies import FrequencyPlan
+from calelektra.services.model import Service
 from calelektra.setups.model import SWEEP_MODES, ConfiguredSetup, SetupTemplate
 from calelektra.setups.paths import ExpandedSetup, default_dut_ports, dut_role_of, expand
 from calelektra.procedures.record_uncertainty import PENDING_NOTE, compute_uncertainty, is_pending
@@ -212,7 +213,8 @@ def eut_choices(library: Library, setup: ConfiguredSetup | None) -> tuple[str | 
         return None, "EUT (equipo a calibrar)", []
     role = template.roles[role_key]
     used = setup.used_outside(role_key)
-    equipment = sorted((e for e in library.equipment_in_categories(role.categories) if e.id not in used), key=lambda e: e.id)
+    units = library.equipment_in_categories(role.categories) + [e for e in library.euts.values() if library.category_id_of(e) in role.categories]
+    equipment = sorted((e for e in units if e.id not in used), key=lambda e: e.id)
     return role_key, role.display(role_key), equipment
 
 
@@ -310,8 +312,44 @@ COUPLER_FIELDS = (
 )
 
 
-def prepare_run(library: Library, procedure: ProcedureTemplate, today: date | None = None) -> RunPlan:
-    """Check that the test template (its hardware setup and its EUT) can be launched and resolve what it needs."""
+COMPATIBILITY_CODES = ("ensayo.setup", "conexion.conectores", "ensayo.rango_ensayo")  # what makes a setup unusable for a test
+
+
+def coupler_values(library: Library, procedure: ProcedureTemplate, dut: Equipment) -> dict[str, Any]:
+    """Nominal values and acceptance criteria of a directional coupler.
+
+    The nominal coupling is that of the EUT, its model or its group; each criterion (tolerance of the coupling,
+    minimum directivity…) is that of the EUT if it has its own, otherwise that of the test template, otherwise
+    that of its model or group.
+    """
+    values = {key: library.field(dut, key) for key in COUPLER_FIELDS}
+    own = dut.values if isinstance(dut, Eut) else {}
+    for key, value in procedure.coupler_criteria.items():
+        if key in COUPLER_FIELDS and key != "acoplamiento_nominal_db" and own.get(key) is None:
+            values[key] = value
+    return values
+
+
+def cable_tolerances(procedure: ProcedureTemplate, dut: Equipment | None) -> CableTolerances:
+    """The tolerances of a cable: the own ones of the EUT, otherwise those of the test template."""
+    if isinstance(dut, Eut) and dut.cable_tolerances:
+        return CableTolerances.model_validate(dut.cable_tolerances)
+    return procedure.cable_tolerances
+
+
+def prepare_run(
+    library: Library,
+    procedure: ProcedureTemplate,
+    today: date | None = None,
+    setup: ConfiguredSetup | str | None = None,
+    eut: Equipment | str | None = None,
+) -> RunPlan:
+    """Check that the test template, with a hardware setup and an EUT, can be launched, and resolve what it needs.
+
+    ``setup``: the hardware setup chosen among those compatible (by default, the one the template prefers), or the
+    copy kept by a test (to repeat it with the same configuration). ``eut``: the equipment under calibration (by
+    default, that of the template); the template is of its group.
+    """
     issues: list[Issue] = []
 
     def error(message: str, code: str = "ensayo") -> None:
@@ -321,23 +359,35 @@ def prepare_run(library: Library, procedure: ProcedureTemplate, today: date | No
         issues.append(Issue(Severity.WARNING, code, message))
 
     algorithm = procedure.algorithm
-    setup = library.setups.get(procedure.setup_id) if procedure.setup_id else None
-    if setup is None:
-        error(
-            f"El hardware setup «{procedure.setup_id}» de la plantilla no existe"
-            if procedure.setup_id
-            else "Elija el hardware setup de la plantilla de ensayo",
-            "ensayo.setup",
-        )
-        return RunPlan(procedure, None, None, None, None, None, None, None, None, [], [], issues)
+    if setup is None or isinstance(setup, str):
+        setup_id = setup or procedure.setup_id
+        setup = library.setups.get(setup_id) if setup_id else None
+        if setup is None:
+            error(
+                f"El hardware setup «{setup_id}» no existe" if setup_id else "Elija el hardware setup del ensayo (uno de los compatibles con la plantilla)",
+                "ensayo.setup",
+            )
+            return RunPlan(procedure, None, None, None, None, None, None, None, None, [], [], issues)
     template = library.resolved_template(setup.template)
     dut_role = dut_role_of(template)
-    eut_id = procedure.eut_id
+    eut_id = eut.id if isinstance(eut, Equipment) else (eut or procedure.eut_id)
     if not eut_id:
-        error("Elija el EUT (equipo a calibrar) de la plantilla de ensayo", "ensayo.eut")
-    elif eut_id not in library.equipment:
-        error(f"El EUT «{eut_id}» no existe en el inventario", "ensayo.eut")
+        error("Elija el EUT (equipo a calibrar): el de un servicio", "ensayo.eut")
+    elif library.unit(eut_id) is None:
+        error(f"El EUT «{eut_id}» no existe", "ensayo.eut")
         eut_id = None
+    if eut_id and procedure.group_id:
+        unit = library.unit(eut_id)
+        group = library.group_of(unit) if unit is not None else None
+        if procedure.group_id not in library.groups:
+            error(f"El grupo «{procedure.group_id}» de la plantilla no existe en el catálogo", "ensayo.grupo")
+        elif group is None:
+            warning(f"«{eut_id}» no es de ningún grupo y la plantilla es del grupo «{library.groups[procedure.group_id].name}»", "ensayo.grupo")
+        elif group.id != procedure.group_id:
+            error(
+                f"«{eut_id}» es del grupo «{group.name}» y la plantilla de ensayo es del grupo «{library.groups[procedure.group_id].name}»",
+                "ensayo.grupo",
+            )
     if template is not None and dut_role is None:
         error(f"La plantilla «{template.name}» del setup no tiene rol de equipo a calibrar (DUT)")
     if template is not None and algorithm not in template.algorithms:
@@ -348,7 +398,9 @@ def prepare_run(library: Library, procedure: ProcedureTemplate, today: date | No
             "ensayo.setup",
         )
     effective = with_dut(setup, dut_role, eut_id)
-    dut = library.equipment.get(eut_id) if eut_id else None
+    dut = library.unit(eut_id) if eut_id else None
+    if isinstance(eut, Equipment) and dut is None:
+        dut = eut
     measurements = _planned_measurements(library, procedure, dut, error)
     first_ports = measurements[0].dut_ports if measurements else None
     analysis = analyze_setup(effective, library, today, dut_ports=first_ports) if template is not None else None
@@ -358,7 +410,7 @@ def prepare_run(library: Library, procedure: ProcedureTemplate, today: date | No
     else:
         error(f"La plantilla «{setup.template}» del setup no existe")
     vna_ids = effective.ids_for("vna")
-    vna = library.equipment.get(vna_ids[0]) if vna_ids else None
+    vna = library.unit(vna_ids[0]) if vna_ids else None
     if vna is None:
         error("El setup no tiene VNA asignado")
 
@@ -401,8 +453,21 @@ def prepare_run(library: Library, procedure: ProcedureTemplate, today: date | No
         if algorithm == "vna_transmision" and method in ("OSM", "TOSM", "UOSM"):
             error(f"El ensayo de transmisión se calibra con normalización (through entre los planos), no con {method}")
 
-    # frequency points: those of the hardware setup (checked by the setup analysis)
+    # frequency points: those of the hardware setup (checked by the setup analysis), reduced to the range of the test
     frequency_plan = analysis.frequency_plan if analysis is not None else None
+    if frequency_plan is not None and procedure.test_range is not None:
+        test_range = procedure.test_range
+        if not frequency_plan.range.contains(test_range):
+            error(
+                f"El rango de ensayo de la plantilla ({test_range}) sale de las frecuencias del hardware setup «{setup.name}» ({frequency_plan.range})",
+                "ensayo.rango_ensayo",
+            )
+        else:
+            reduced = frequency_plan.restricted(test_range)
+            if reduced is None:
+                error(f"Ninguna frecuencia del hardware setup está en el rango de ensayo ({test_range})", "ensayo.rango_ensayo")
+            else:
+                frequency_plan = reduced
     if dut is not None and frequency_plan is not None:
         dut_range = library.frequency_range_of(dut).range
         if dut_range is not None and not dut_range.contains(frequency_plan.range):
@@ -443,7 +508,7 @@ def prepare_run(library: Library, procedure: ProcedureTemplate, today: date | No
     limits: dict[str, CouplerLimit] = {}
     nominal_range = None
     if dut is not None and algorithm == "vna_acoplador":
-        limits = coupler_limits({key: library.field(dut, key) for key in COUPLER_FIELDS})
+        limits = coupler_limits(coupler_values(library, procedure, dut))
         nominal_range = library.frequency_range_of(dut).range
         if not limits:
             warning(f"El modelo de «{dut.id}» no tiene valores nominales de acoplador: el ensayo no dará veredicto", "ensayo.especificacion")
@@ -477,7 +542,7 @@ def prepare_run(library: Library, procedure: ProcedureTemplate, today: date | No
             specs.append((spec, path))
     cable_spec = None
     if dut is not None and algorithm in ("vna_2_puertos", "vna_transmision"):
-        tolerances = procedure.cable_tolerances
+        tolerances = cable_tolerances(procedure, dut)
         cable_spec = cable_specification(
             {key: library.field(dut, key) for key in CABLE_FIELDS},
             tolerances.insertion_loss_db,
@@ -519,6 +584,77 @@ def prepare_run(library: Library, procedure: ProcedureTemplate, today: date | No
 
 
 @dataclass
+class SetupMatch:
+    """A hardware setup for a test template (and an EUT): whether it fits and, if it fits, whether it can be used now."""
+
+    setup: ConfiguredSetup
+    compatible: bool
+    reasons: list[str] = field(default_factory=list)  # why it does not fit: algorithm, connectors, range of the test
+    problems: list[str] = field(default_factory=list)  # what prevents using it now: calibrations, coverage…
+    plan: RunPlan | None = None
+    preferred: bool = False
+
+    @property
+    def usable(self) -> bool:
+        return self.compatible and not self.problems
+
+
+def _families_fit(admitted: str, families: list[str]) -> bool:
+    """A connector family admitted by a plane fits one of the families of a group (the same interface or mechanically)."""
+    admitted = interface_family(admitted)
+    for family in families:
+        family = interface_family(family)
+        if family == admitted or any(admitted in group and family in group for group in MECHANICAL_GROUPS):
+            return True
+    return False
+
+
+def compatible_setups(
+    library: Library, procedure: ProcedureTemplate, eut: Equipment | str | None = None, today: date | None = None
+) -> list[SetupMatch]:
+    """The hardware setups of the algorithm of a template, compatible first (the preferred one first).
+
+    With an EUT, each setup is checked with it (connectors and genders of its ports, range of the test). Without
+    one, with the group of the template: the connector families of the group against those of the planes, and the
+    range of the test (or of the group) against the frequencies of the setup.
+    """
+    matches: list[SetupMatch] = []
+    group = library.groups.get(procedure.group_id or "")
+    for setup in library.setups.values():
+        if not setup_suits(library, procedure.algorithm, setup):
+            continue
+        if eut is not None:
+            plan = prepare_run(library, procedure, today, setup, eut)
+            errors = [i for i in plan.issues if i.severity is Severity.ERROR]
+            reasons = [i.message for i in errors if i.code in COMPATIBILITY_CODES]
+            problems = [i.message for i in errors if i.code not in COMPATIBILITY_CODES and not i.code.startswith(("ensayo.eut", "ensayo.grupo"))]
+            matches.append(SetupMatch(setup, not reasons, reasons, problems, plan, setup.id == procedure.setup_id))
+            continue
+        analysis = analyze_setup(setup, library, today)
+        reasons, problems = [], [i.message for i in analysis.issues if i.severity is Severity.ERROR]
+        plan_range = analysis.frequency_plan.range if analysis.frequency_plan is not None else None
+        expanded = analysis.expanded
+        if group is not None and group.connectors and expanded is not None:
+            for path in expanded.paths:
+                connector = path.dut_connector
+                if connector is not None and connector.coaxial and not _families_fit(connector.family, group.connectors):
+                    reasons.append(f"{path.plane} admite {connector.label()} y el grupo «{group.name}» es de {', '.join(FAMILIES.get(f, f) for f in group.connectors)}")
+        if plan_range is not None:
+            if procedure.test_range is not None and not plan_range.contains(procedure.test_range):
+                reasons.append(f"Sus frecuencias ({plan_range}) no cubren el rango de ensayo de la plantilla ({procedure.test_range})")
+            elif procedure.test_range is None and group is not None:
+                nominal = library.groups[group.id].values.get("rango_frecuencia")
+                try:
+                    group_range = FrequencyRange.parse(nominal) if nominal is not None else None
+                except ValueError:
+                    group_range = None
+                if group_range is not None and group_range.intersect(plan_range) is None:
+                    reasons.append(f"Sus frecuencias ({plan_range}) quedan fuera del rango del grupo ({group_range})")
+        matches.append(SetupMatch(setup, not reasons, reasons, problems, None, setup.id == procedure.setup_id))
+    return sorted(matches, key=lambda m: (not m.compatible, not m.preferred, bool(m.problems), m.setup.name))
+
+
+@dataclass
 class RunResult:
     record: TestRecord
     frequencies: np.ndarray | None = None
@@ -537,8 +673,12 @@ class ProcedureRunner:
     """Runs a test template: launching it creates the test record in ``folder``.
 
     ``run()`` blocks; ``stop()`` may be called from another thread. The
-    record is created when the run starts (default folder: ``ensayos/`` of
-    the library; default name: EUT and date).
+    record is created when the run starts (default name: EUT and date). With
+    a ``service`` the test goes to its folder (``ensayos/`` of the service)
+    and its EUT is that of the service; ``setup`` is the hardware setup chosen
+    among those compatible (by default, the one the template prefers) or the
+    copy kept by a test, to repeat it with the same configuration. Without a
+    service the default folder is ``ensayos/`` of the library.
     """
 
     def __init__(
@@ -552,9 +692,19 @@ class ProcedureRunner:
         seed: int | None = None,
         folder: Path | None = None,
         name: str | None = None,
+        setup: ConfiguredSetup | str | None = None,
+        eut: Equipment | str | None = None,
+        service: Service | None = None,
+        repetition: dict | None = None,
     ):
         self.library = library
         self.procedure = procedure
+        self.setup_choice = setup
+        self.repetition = repetition  # a repetition: {"ensayo": the repeated test, "avisos": newer versions of its template or setup}
+        self.service = service
+        self.eut_choice = eut if eut is not None else (service.eut if service is not None else None)
+        if folder is None and service is not None and service.tests_folder is not None:
+            folder = service.tests_folder
         self.operator = operator or AutoOperator()
         self.listener = listener or RunListener()
         self.operator_name = operator_name
@@ -613,16 +763,31 @@ class ProcedureRunner:
         """End of the test: now (an import gives the time of its measurement)."""
         return datetime.now()
 
+    @property
+    def eut_id(self) -> str | None:
+        choice = self.eut_choice
+        return choice.id if isinstance(choice, Equipment) else (choice or self.procedure.eut_id)
+
     def _new_record(self) -> TestRecord:
-        name = self.name or f"{self.procedure.eut_id or self.procedure.id} {datetime.now():%Y-%m-%d %H%M%S}"
+        name = self.name or f"{self.eut_id or self.procedure.id} {datetime.now():%Y-%m-%d %H%M%S}"
         record = self.library.new_test_record(self.folder or self.library.tests_folder, name, self.procedure, self.operator_name)
         record.conditions = {"estado": "pendiente"}  # until the workbook of the TPH probe is loaded
+        if self.service is not None:
+            record.service = self.service.reference
+        if self.repetition:
+            record.repetition = dict(self.repetition)
         return record
 
     def run(self) -> RunResult:
         record = self._new_record()
         self.result = RunResult(record=record)
-        self._log(f"Ensayo {record.id}: plantilla «{self.procedure.name}», setup «{self.procedure.setup_id}», EUT «{self.procedure.eut_id}»")
+        setup_id = self.setup_choice.id if isinstance(self.setup_choice, ConfiguredSetup) else (self.setup_choice or self.procedure.setup_id)
+        service = f", servicio {self.service.reference}" if self.service is not None else ""
+        self._log(f"Ensayo {record.id}: plantilla «{self.procedure.name}», setup «{setup_id}», EUT «{self.eut_id}»{service}")
+        if self.repetition:
+            self._log(f"Repetición del ensayo {self.repetition.get('ensayo')} con su configuración (plantilla y hardware setup guardados)")
+            for notice in self.repetition.get("avisos", []):
+                self._log(notice, "aviso")
         current = None
         try:
             for key in self.steps():
@@ -653,8 +818,20 @@ class ProcedureRunner:
             self._close_instrument()
             record.finished = self._end_time()
             self._save_record()
+            self._update_service()
         self._log(f"Fin del ensayo: {record.status_name}")
         return self.result
+
+    def _update_service(self) -> None:
+        """A test in an open service puts it «en curso»."""
+        service = self.service
+        if service is None or service.status != "abierto" or self.result is None or self.result.record.status == "error":
+            return
+        service.status = "en_curso"
+        try:
+            self.library.save_service(service)
+        except OSError as exc:
+            self._log(f"No se puede guardar el servicio {service.reference}: {exc}", "aviso")
 
     def _finish_step(self, key: str, status: str, detail: str) -> None:
         assert self.result is not None
@@ -666,7 +843,7 @@ class ProcedureRunner:
     # ── steps ──────────────────────────────────────────────────────────────
     def _step_validacion(self) -> tuple[str, str]:
         record = self.result.record  # type: ignore[union-attr]
-        plan = prepare_run(self.library, self.procedure, self.today)
+        plan = prepare_run(self.library, self.procedure, self.today, self.setup_choice, self.eut_choice)
         self.plan = plan
         warnings = [i for i in plan.issues if i.severity is Severity.WARNING]
         for issue in plan.issues:
@@ -675,7 +852,7 @@ class ProcedureRunner:
             errors = [i.message for i in plan.issues if i.severity is Severity.ERROR]
             raise StepError(f"No se puede ejecutar: {errors[0]}" + (f" (y {len(errors) - 1} errores más)" if len(errors) > 1 else ""))
         assert plan.setup is not None and plan.expanded is not None
-        setup = self.library.setups[plan.setup.id]
+        setup = plan.setup
         record.setup = {
             "id": setup.id,
             "nombre": setup.name,
@@ -732,15 +909,19 @@ class ProcedureRunner:
         return pairs
 
     def _equipment_entry(self, role: str, equipment_id: str) -> dict:
-        eq = self.library.equipment[equipment_id]
-        model = self.library.model_of(eq)
-        entry: dict = {"rol": role, "id": eq.id, "modelo": model.display_name if model else eq.model_id}
+        eq = self.library.unit(equipment_id)
+        assert eq is not None
+        manufacturer, designation, shown = self.library.identity_of(eq)
+        entry: dict = {"rol": role, "id": eq.id, "modelo": shown}
         if eq.reference:
             entry["referencia"] = eq.reference
         if eq.name:
             entry["denominacion"] = eq.name
-        if model is not None:
-            entry["fabricante"], entry["designacion"] = model.manufacturer, model.designation
+        if manufacturer or designation:
+            entry["fabricante"], entry["designacion"] = manufacturer, designation
+        group = self.library.group_of(eq)
+        if group is not None:
+            entry["grupo"] = group.id
         expanded = self.plan.expanded if self.plan is not None else None
         if expanded is not None and role in expanded.template.roles:
             entry["rol_nombre"] = expanded.template.roles[role].display(role)

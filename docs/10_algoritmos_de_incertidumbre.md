@@ -329,7 +329,7 @@ Los tests (`tests/test_uncertainty_impedance.py`) repiten estas comprobaciones:
 - cota exacta frente al muestreo del disco;
 - puntos sin cota.
 
-### 4.8 Ejemplo: LISN-0001 con la E5061B (k = 2, incertidumbre pendiente)
+### 4.8 Ejemplo: la LISN LE9201.001 (LISN-0001 hasta 0.13) con la E5061B (k = 2, incertidumbre pendiente)
 
 | Frecuencia | S11 | U de S11 | Z | U(\|Z\|) | U (dBΩ) | U(∠Z) | Método |
 |---|---|---|---|---|---|---|---|

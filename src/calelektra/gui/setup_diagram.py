@@ -126,14 +126,14 @@ def build_diagram_model(
 
 
 def _describe(library: Library, equipment_id: str) -> str:
-    equipment = library.equipment.get(equipment_id)
-    model = library.model_of(equipment) if equipment else None
-    return f"{equipment_id} — {model.designation}" if model else equipment_id
+    equipment = library.unit(equipment_id)
+    designation = library.identity_of(equipment)[1] if equipment else ""
+    return f"{equipment_id} — {designation}" if designation else equipment_id
 
 
 def equipment_glyph(library: Library, equipment_id: str) -> str | None:
     """Pictogram of an equipment of the library: that of its category and type (``None`` if it does not exist)."""
-    equipment = library.equipment.get(equipment_id)
+    equipment = library.unit(equipment_id)
     if equipment is None:
         return None
     return glyph_for(library.category_id_of(equipment), library.field(equipment, "tipo"))
@@ -155,7 +155,7 @@ def _role_glyph(library: Library, role: Role, ids: list[str]) -> str:
 
 def _port_names(library: Library, role: Role, ids: list[str]) -> list[str]:
     """Port names of the equipment of a role or, unassigned, of its categories when they all have the same ones."""
-    equipment = library.equipment.get(ids[0]) if ids else None
+    equipment = library.unit(ids[0]) if ids else None
     if equipment is not None:
         return [port.name for port in library.ports_of(equipment)]
     lists = {tuple(port.name for port in category.port_defs({})) for category in map(library.categories.get, role.categories) if category}
@@ -415,9 +415,9 @@ def _role_diagram_model(
 
 def _assignment_lines(key: str, per_segment: bool, setup: ConfiguredSetup, library: Library, is_dut: bool = False) -> tuple[list[str], bool]:
     def describe(equipment_id: str) -> str:
-        equipment = library.equipment.get(equipment_id)
-        model = library.model_of(equipment) if equipment else None
-        return f"{equipment_id} — {model.designation}" if model else equipment_id
+        equipment = library.unit(equipment_id)
+        designation = library.identity_of(equipment)[1] if equipment else ""
+        return f"{equipment_id} — {designation}" if designation else equipment_id
 
     if per_segment and setup.segments:
         lines = []

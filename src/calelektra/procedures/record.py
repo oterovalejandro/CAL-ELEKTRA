@@ -80,6 +80,8 @@ class TestRecord(BaseModel):
     results: dict[str, Any] = Field(default_factory=dict, alias="resultados")
     measurements: list[dict[str, Any]] = Field(default_factory=list, alias="medidas")  # name, file, format, ports of the EUT
     importation: dict[str, Any] = Field(default_factory=dict, alias="importacion")  # imported measurement files (procedures/importing.py)
+    service: str | None = Field(default=None, alias="servicio")  # reference of the document of its service (LE…_AAAA_MM)
+    repetition: dict[str, Any] = Field(default_factory=dict, alias="repeticion")  # repeated test and newer versions found
     files: list[str] = Field(default_factory=list, alias="ficheros")
     steps: list[StepRecord] = Field(default_factory=list, alias="pasos")
 

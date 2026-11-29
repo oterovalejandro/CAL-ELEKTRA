@@ -1,0 +1,11 @@
+# Se conecta directamente a los puertos del ZNB43 (ejemplo).
+formato: calelektra/eut@0.3
+referencia: LE9101.002
+denominacion: Cable coaxial 2,92 mm hembra – hembra
+fabricante: Genérico
+modelo: Cable coaxial 2,92 mm (h) – (h), 0,5 m
+numero_serie: 'CLIENTE-2001'
+grupo: cable_coaxial_292
+modelo_catalogo: cable_coaxial_292_hh
+campos:
+  longitud_m: 0.5

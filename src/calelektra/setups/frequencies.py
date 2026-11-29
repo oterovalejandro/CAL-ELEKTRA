@@ -55,6 +55,17 @@ class FrequencyPlan:
         """Step of a linear sweep."""
         return float(self.frequencies[1] - self.frequencies[0]) if self.mode == "lineal" and self.points > 1 else None
 
+    def restricted(self, frequency_range: FrequencyRange) -> "FrequencyPlan | None":
+        """The points inside a range (the range of a test, never wider than the setup): same mode, ``None`` if none."""
+        tolerance = 1e-9 * max(abs(frequency_range.stop), 1.0)
+        inside = (self.frequencies >= frequency_range.start - tolerance) & (self.frequencies <= frequency_range.stop + tolerance)
+        if not inside.any():
+            return None
+        if inside.all():
+            return self
+        note = f"Reducidas al rango de ensayo {frequency_range}" + (f". {self.note}" if self.note else "")
+        return FrequencyPlan(self.frequencies[inside], self.mode, note, self.list_path)
+
     def describe(self) -> str:
         text = f"{SWEEP_MODES[self.mode]}: {format_frequency(self.start)} – {format_frequency(self.stop)}, {self.points} puntos"
         if self.step is not None:

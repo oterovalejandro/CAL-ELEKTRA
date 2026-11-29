@@ -13,7 +13,7 @@ def codes(analysis, severity=None):
 
 
 def test_cable_alarm_names_limiting_equipment(library):
-    analysis = analyze_setup(setup_with_dut(library, "cable_N_26G_alarma", "CAB-DUT-0001"), library, TODAY)
+    analysis = analyze_setup(setup_with_dut(library, "cable_N_26G_alarma", "LE9101.001"), library, TODAY)
     assert not analysis.ok and not analysis.covered
     coverage = analysis.segments[0].coverage
     assert coverage.effective == FrequencyRange(100e3, 18e9)
@@ -68,7 +68,7 @@ def test_role_checks(library):
         name="x",
         template="acoplador_4p",
         required_range=FrequencyRange(2e9, 18e9),
-        paths={"P1": ["CAB-DUT-0001"], "P2": ["NO-EXISTE"], "P3": ["CAB-PT-N-02"]},  # wrong category, missing, no such path
+        paths={"P1": ["LE9101.001"], "P2": ["NO-EXISTE"], "P3": ["CAB-PT-N-02"]},  # wrong category, missing, no such path
         assignments={
             "vna": "VNA-01",
             "kit_cal": ["KIT-N-01", "KIT-292-01"],  # only one allowed

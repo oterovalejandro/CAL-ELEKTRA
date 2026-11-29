@@ -54,7 +54,7 @@ def test_library_fields_and_ports(library):
     assert library.field(vna, "conector_puertos") == Connector("NMD 2.92 mm", "macho")
     assert [p.name for p in library.ports_of(vna)] == ["P1", "P2"]
     assert library.port_connector(vna, "P2") == Connector("NMD 2.92 mm", "macho")
-    cable = library.equipment["CAB-DUT-0002"]
+    cable = library.euts["LE9101.002"]
     assert library.field(cable, "longitud_m") == 0.5  # equipment value
     assert library.port_connector(cable, "B") == Connector("2.92 mm", "hembra")
 

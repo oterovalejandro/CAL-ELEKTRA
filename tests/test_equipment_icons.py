@@ -94,7 +94,7 @@ def test_ports_of_the_eut_named_where_they_arrive(library):
     model = diagram(library, library.setups["cable_N_18G"])
     assert model.nodes["dut"].glyph == "generico" and model.nodes["dut"].coupler is None
     assert {edge.a_port or edge.b_port for edge in model.edges if "dut" in (edge.a, edge.b)} == {"A", "B"}
-    assert diagram(library, setup_with_dut(library, "cable_N_18G", "CAB-DUT-0001")).nodes["dut"].glyph == "cable"
+    assert diagram(library, setup_with_dut(library, "cable_N_18G", "LE9101.001")).nodes["dut"].glyph == "cable"
     # an EUT of any category, with ports of different names: no name until the test template chooses it
     impedance = diagram(library, library.setups["lisn_impedancia_VNA-01"])
     assert impedance.nodes["dut"].glyph == "generico"
@@ -104,7 +104,7 @@ def test_ports_of_the_eut_named_where_they_arrive(library):
 
 
 def test_each_pair_of_a_coupler_with_its_connections(qapp, library):
-    template = library.procedures["acoplador_ACP-0001"]
+    template = library.procedures["acoplador_2_18ghz_20db"]
     plan = prepare_run(library, template, TODAY)
     assert [measurement.name for measurement in plan.measurements] == PAIRS
     for measurement in plan.measurements:
@@ -120,13 +120,13 @@ def test_each_pair_of_a_coupler_with_its_connections(qapp, library):
 
 
 def test_test_window_shows_the_connection_of_each_pair(qapp, library):
-    window = TestWindow(library, library.procedures["acoplador_ACP-0001"], library.tests_folder, "Acoplador", "prueba", today=TODAY)
+    window = TestWindow(library, library.procedures["acoplador_2_18ghz_20db"], library.tests_folder, "Acoplador", "prueba", today=TODAY)
     prompt = PromptRequest("Par In – Coupl. Fwd (2/3)", "Conecte el DUT…", step="medida", measurement="In-Coupl. Fwd")
     assert window.prompt_picture(prompt) is not None
     window._prompted(prompt)  # the hardware setup tab: In on PR1, Coupl. Fwd on PR2
     corners = window.diagram.nodes["dut"].spec.coupler.corners
     assert corners["In"] == "lt" and corners["Coupl. Fwd"] == "lb"
-    cable = TestWindow(library, library.procedures["cable_CAB-DUT-0002"], library.tests_folder, "Cable", "prueba", today=TODAY)
+    cable = TestWindow(library, library.procedures["cable_292_mascara"], library.tests_folder, "Cable", "prueba", today=TODAY)
     assert cable.prompt_picture(PromptRequest("Conectar el DUT", "…", step="medida", measurement="DUT")) is None  # its drawing
     for test in (window, cable):
         test.close()

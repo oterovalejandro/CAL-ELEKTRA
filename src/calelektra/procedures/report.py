@@ -29,6 +29,7 @@ names of older records), from the library:
 from __future__ import annotations
 
 import math
+import os
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
@@ -53,6 +54,7 @@ from calelektra.procedures.model import (
 )
 from calelektra.procedures.record import TestRecord
 from calelektra.procedures.results import read_uncertainty_csv
+from calelektra.services.model import LE_PATTERN, ReportVersion, Service
 
 CERTIFICATE_FOLDER = "certificado"
 FIGURES = {
@@ -129,7 +131,7 @@ def _template_of(record: TestRecord, library: Library) -> ProcedureTemplate | No
 
 def _equipment(library: Library, entry: dict[str, Any]) -> dict[str, str]:
     """A row of the table of equipment: what the record keeps and, for older records, the library."""
-    equipment = library.equipment.get(str(entry.get("id")))
+    equipment = library.unit(str(entry.get("id")))
     model = library.model_of(equipment) if equipment is not None else None
     category = library.category_of(equipment) if equipment is not None else None
     due = entry.get("calibracion_vence")
@@ -150,9 +152,20 @@ def _equipment(library: Library, entry: dict[str, Any]) -> dict[str, str]:
 
 
 def _eut(library: Library, record: TestRecord) -> dict[str, str]:
+    service = library.service_of_record(record)
+    if service is not None and service.cover:  # the first page of the report: as the service keeps it
+        cover = service.cover
+        return {
+            "id": str(record.dut.get("id") or service.eut),
+            "referencia": str(cover.get("referencia") or service.eut),
+            "instrumento": str(cover.get("denominacion") or NONE),
+            "fabricante": str(cover.get("fabricante") or NONE),
+            "modelo": str(cover.get("modelo") or NONE),
+            "serie": str(cover.get("numero_serie") or NONE),
+        }
     entry = record.dut or {"id": record.dut_id}
     row = _equipment(library, entry)
-    equipment = library.equipment.get(row["id"])
+    equipment = library.unit(row["id"])
     model = library.model_of(equipment) if equipment is not None else None
     name = entry.get("denominacion") or (equipment.name if equipment else None) or (model.display_name if model else row["nombre"])
     serial = entry.get("numero_serie") or (equipment.serial_number if equipment else None)
@@ -353,9 +366,12 @@ def prepare_certificate(
         low, high = max(span.start, spec.nominal_range.start), min(span.stop, spec.nominal_range.stop)
         criteria = FrequencyRange(low, high) if high > low else span
     eut = _eut(library, record)
+    service = library.service_of_record(record)
     warnings = []
-    if eut["referencia"] == eut["id"]:
+    if service is None and eut["referencia"] == eut["id"] and not LE_PATTERN.match(eut["id"]):
         warnings.append(f"El EUT «{eut['id']}» no tiene referencia de inventario (LENNNN.NNN)")
+    if service is not None and service.reports:
+        warnings.append(f"El servicio {service.reference} ya tiene el informe v{service.last_report.version}: este será la versión {service.next_version()}")
     equipment = [_equipment(library, entry) for entry in record.equipment if entry.get("id") != eut["id"]]
     if settings.ambient_sensor:
         if settings.ambient_sensor in library.equipment:
@@ -379,9 +395,10 @@ def prepare_certificate(
         warnings.append("La plantilla de ensayo no indica el intervalo de calibración (informe.intervalo)")
     finished = record.finished.date() if record.finished else record.started.date()
     started = record.started.date()
-    reference = (reference or "").strip() or default_reference(record, eut["referencia"])
+    reference = (reference or "").strip() or (service.reference if service is not None else default_reference(record, eut["referencia"]))
     context: dict[str, Any] = {
         "referencia_certificado": reference,
+        "version_informe": str(service.next_version()) if service is not None else "1",
         "fecha_informe": day(report_date or date.today()),
         "fecha_calibracion": day(started) if finished == started else f"{day(started)} – {day(finished)}",
         "eut": eut,
@@ -412,7 +429,12 @@ def figures_folder(certificate: Path) -> Path:
     return certificate.with_name(f"{certificate.stem}_figuras")
 
 
-def default_certificate_path(record: TestRecord, reference: str) -> Path:
+def default_certificate_path(record: TestRecord, reference: str, service: Service | None = None) -> Path:
+    """In the folder of the service (``certificado/``, a second version ``…_v2.docx``), or in that of the test."""
+    if service is not None and service.certificate_folder is not None:
+        name = service.report_name(service.next_version()) if reference == service.reference else reference
+        safe = "".join(c if c.isalnum() or c in "-_." else "_" for c in name)
+        return service.certificate_folder / f"{safe}.docx"
     assert record.folder is not None
     safe = "".join(c if c.isalnum() or c in "-_." else "_" for c in reference)
     return record.folder / CERTIFICATE_FOLDER / f"{safe}.docx"
@@ -440,7 +462,8 @@ def generate_certificate(
     certificate = prepare_certificate(library, record, reference, report_date)
     if not certificate.template.is_file():
         raise ReportError(f"No se encuentra la plantilla del certificado «{certificate.template}»")
-    target = Path(output) if output is not None else default_certificate_path(record, certificate.reference)
+    service = library.service_of_record(record)
+    target = Path(output) if output is not None else default_certificate_path(record, certificate.reference, service)
     target.parent.mkdir(parents=True, exist_ok=True)
     charts = dict(figures or {})
     folder = figures_folder(target)
@@ -471,16 +494,36 @@ def generate_certificate(
         except ValueError:
             return None
 
+    def relative(path: Path) -> str:
+        """Inside the test, or relative to it (the certificate of a service is in the folder of the service)."""
+        try:
+            return inside(path) or Path(os.path.relpath(path.resolve(), record.folder.resolve())).as_posix()
+        except ValueError:  # another drive
+            return str(path)
+
     name = inside(target)
     record.results["certificado"] = {
         "referencia": certificate.reference,
         "fecha": certificate.context["fecha_informe"],
-        "fichero": name or str(target),
+        "fichero": relative(target),
         "plantilla": certificate.template.name,
         "suavizado_pct": SMOOTHING_PCT,  # VSWR and group delay of the tables and charts
     }
     if folder.is_dir():
-        record.results["certificado"]["figuras"] = inside(folder) or str(folder)
+        record.results["certificado"]["figuras"] = relative(folder)
+    if service is not None and service.folder is not None:
+        version = service.next_version()
+        record.results["certificado"]["version"] = version
+        try:
+            file = target.resolve().relative_to(service.folder.resolve()).as_posix()
+        except ValueError:
+            file = str(target)
+        test = record.folder.resolve().relative_to(service.folder.resolve()).as_posix() if Library._inside(record.folder, service.folder) else record.id
+        issued = report_date or date.today()
+        service.reports.append(ReportVersion(version=version, issued=issued, file=file, test=test))
+        if service.status != "cerrado":
+            service.status = "en_revision"
+        library.save_service(service)
     if name and name not in record.files:
         record.files.append(name)
     library.save_test(record)

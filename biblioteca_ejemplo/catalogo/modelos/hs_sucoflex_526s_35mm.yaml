@@ -7,20 +7,14 @@
 formato: calelektra/modelo@0.3
 id: hs_sucoflex_526s_35mm
 categoria: cable
+grupo: sucoflex_526s
 fabricante: Huber+Suhner
 modelo: SF526S/11PC35/11PC35/2500mm
 descripcion: SUCOFLEX 526S, 50 Ω, 26,5 GHz, conectores 3,5 mm macho, 2,5 m
 campos:
-  rango_frecuencia: [DC, 26.5 GHz]
   conector_a: { familia: 3.5 mm, genero: macho }
   conector_b: { familia: 3.5 mm, genero: macho }
   longitud_m: 2.5
-  tipo_cable: SUCOFLEX 526S
-  impedancia_nominal_ohm: 50
-  k1_atenuacion: 0.229             # dB/m por √GHz
-  k2_atenuacion: 0.0071            # dB/m por GHz
-  unidad_frecuencia_k: GHz
-  longitud_normalizacion_k: 1 m
   vswr_conector_a:
     - { hasta: 18 GHz, valor: 1.12 }
     - { hasta: 26.5 GHz, valor: 1.16 }

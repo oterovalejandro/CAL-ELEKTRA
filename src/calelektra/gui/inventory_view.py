@@ -37,7 +37,7 @@ from calelektra.instruments.factory import driver_description
 from calelektra.uncertainty.engine import UncertaintyCalculationError
 
 COLUMNS = ["ID", "Categoría", "Modelo", "Nº serie", "Rango útil", "Conectores", "Calibración hasta", "Estado"]
-SOURCE_NAMES = {"equipo": "equipo", "modelo": "modelo", "defecto": "por defecto", None: ""}
+SOURCE_NAMES = {"equipo": "equipo", "eut": "EUT", "modelo": "modelo", "grupo": "grupo", "defecto": "por defecto", None: ""}
 
 
 def short_connector(connector: Connector) -> str:

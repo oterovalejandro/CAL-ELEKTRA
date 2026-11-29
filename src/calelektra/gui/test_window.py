@@ -45,7 +45,7 @@ from PySide6.QtWidgets import (
 )
 
 from calelektra.catalog.library import Library, LibraryError
-from calelektra.core.issues import Severity
+from calelektra.core.issues import Issue, Severity
 from calelektra.gui import style
 from calelektra.gui.certificate_dialog import make_certificate
 from calelektra.gui.icons import icon
@@ -84,6 +84,8 @@ from calelektra.procedures.engine import (
     RunListener,
     RunPlan,
     RunResult,
+    SetupMatch,
+    compatible_setups,
     prepare_run,
 )
 from calelektra.procedures.importing import (
@@ -95,13 +97,16 @@ from calelektra.procedures.importing import (
 )
 from calelektra.procedures.model import ProcedureTemplate
 from calelektra.procedures.record import TestRecord
+from calelektra.procedures.repetition import saved_configuration
+from calelektra.services.model import Service
+from calelektra.setups.model import ConfiguredSetup
 from calelektra.procedures.report import certificate_problem
 from calelektra.procedures.specs import VERDICTS
 from calelektra.setups.connections import method_name
 
 
-def default_test_name(procedure: ProcedureTemplate) -> str:
-    return f"{procedure.eut_id or procedure.id} {date.today():%Y-%m-%d}"
+def default_test_name(procedure: ProcedureTemplate, eut_id: str | None = None) -> str:
+    return f"{eut_id or procedure.eut_id or procedure.id} {date.today():%Y-%m-%d}"
 
 
 # ── launch ─────────────────────────────────────────────────────────────────
@@ -110,16 +115,25 @@ class LaunchTestDialog(QDialog):
 
     TITLE = "Lanzar ensayo"
     HEADER = (
-        "Elija la carpeta y la plantilla de ensayo. La plantilla define el hardware setup (y con él las frecuencias), "
-        "el EUT y, por su modelo, las especificaciones. Cada lanzamiento crea un ensayo: el registro de la medida."
+        "Elija el servicio (el EUT y su calibración), la plantilla de ensayo de su grupo y uno de los hardware setups "
+        "compatibles, que da las frecuencias. Cada lanzamiento crea un ensayo en el servicio: el registro de la medida. "
+        "Sin servicio, el ensayo va a la carpeta elegida con el EUT por defecto de la plantilla."
     )
     ACCEPT = ("ejecutar", "Lanzar ensayo")
     EMPTY = "La biblioteca no tiene plantillas de ensayo."
 
-    def __init__(self, library: Library, procedure_id: str | None = None, folder: Path | None = None, parent: QWidget | None = None):
+    def __init__(
+        self,
+        library: Library,
+        procedure_id: str | None = None,
+        folder: Path | None = None,
+        parent: QWidget | None = None,
+        service: str | None = None,
+    ):
         super().__init__(parent)
         self.library = library
         self.plan: RunPlan | None = None
+        self.matches: list[SetupMatch] = []
         self._name_edited = False
         self.setWindowTitle(self.TITLE)
         self.resize(1280, 800)
@@ -145,12 +159,22 @@ class LaunchTestDialog(QDialog):
         left.body.addLayout(folder_buttons)
         left.body.addWidget(style.separator())
         form = QFormLayout()
+        self.service = QComboBox()
+        self.service.addItem(icon("carpeta", style.NEUTRAL.name()), "— Sin servicio: en la carpeta elegida —", None)
+        for item in sorted(library.services.values(), key=lambda s: s.reference):
+            if item.status == "cerrado" and item.reference != service:  # a closed service is opened again from «Servicios»
+                continue
+            eut = library.euts.get(item.eut)
+            text = f"{item.reference} · {eut.name or eut.id if eut else item.eut}"
+            self.service.addItem(icon("ensayos", style.SERVICE.name()), text, item.reference)
+        self.service.setToolTip("El servicio: la calibración de un EUT (su referencia LE) en un mes; el ensayo va a su carpeta")
         self.procedure = QComboBox()
-        for procedure in sorted(library.procedures.values(), key=lambda p: p.name):
-            if self._admits(procedure):
-                self.procedure.addItem(icon("procedimientos", style.PRIMARY.name()), procedure.name, procedure.id)
         self.procedure.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.procedure.setMinimumContentsLength(24)
+        self.setup = QComboBox()
+        self.setup.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.setup.setMinimumContentsLength(24)
+        self.setup.setToolTip("Los hardware setups compatibles con la plantilla y el EUT: conectores, algoritmo y rango de ensayo")
         self.name = QLineEdit()
         self.name.setPlaceholderText("Nombre del ensayo")
         self.operator = QLineEdit()
@@ -158,7 +182,9 @@ class LaunchTestDialog(QDialog):
         self.operator.setText(str(QSettings(*SETTINGS).value("operador", "")))
         self.automatic = QCheckBox("Simulación automática (sin diálogos al operador)")
         self.automatic.setToolTip("Solo con el VNA simulado: el banco simulado conecta los estándares y el EUT sin preguntar.")
+        form.addRow("Servicio", self.service)
         form.addRow("Plantilla de ensayo", self.procedure)
+        form.addRow("Hardware setup", self.setup)
         form.addRow("Nombre del ensayo", self.name)
         form.addRow("Operador", self.operator)
         form.addRow(self.automatic)
@@ -166,7 +192,7 @@ class LaunchTestDialog(QDialog):
         left.body.addLayout(form)
 
         right = QSplitter(Qt.Orientation.Vertical)
-        setup_card = style.Card("Hardware setup de la plantilla", icon_name="setups")
+        setup_card = style.Card("Hardware setup", icon_name="setups")
         self.diagram = SetupDiagramView()
         self.diagram.setMinimumHeight(220)
         setup_card.body.addWidget(self.diagram, 1)
@@ -202,15 +228,89 @@ class LaunchTestDialog(QDialog):
 
         if folder is not None:
             self.folders.select_folder(Path(folder))
-        if procedure_id:
-            self.procedure.setCurrentIndex(max(self.procedure.findData(procedure_id), 0))
+        if service:
+            self.service.setCurrentIndex(max(self.service.findData(service), 0))
+        self._fill_procedures(procedure_id)
+        self.service.currentIndexChanged.connect(lambda _i: self._service_changed())
         self.procedure.currentIndexChanged.connect(lambda _i: self._procedure_changed())
+        self.setup.currentIndexChanged.connect(lambda _i: self._setup_changed())
         self.name.textEdited.connect(self._name_typed)
         self.folders.folder_changed.connect(lambda _f: self._update_status())
-        self._procedure_changed()
+        self._service_changed(initial=True)
 
     def current_procedure(self) -> ProcedureTemplate | None:
         return self.library.procedures.get(self.procedure.currentData())
+
+    def current_service(self) -> Service | None:
+        return self.library.services.get(self.service.currentData() or "")
+
+    def current_eut_id(self) -> str | None:
+        """The EUT of the service or, without a service, the EUT by default of the template."""
+        service = self.current_service()
+        if service is not None:
+            return service.eut
+        procedure = self.current_procedure()
+        return procedure.eut_id if procedure is not None else None
+
+    def current_setup_id(self) -> str | None:
+        return self.setup.currentData()
+
+    def _fill_procedures(self, wanted: str | None = None) -> None:
+        """The templates that the dialog admits; with a service, those of the group of its EUT."""
+        current = wanted or self.procedure.currentData()
+        service = self.current_service()
+        eut = self.library.euts.get(service.eut) if service is not None else None
+        group = self.library.group_of(eut) if eut is not None else None
+        self.procedure.blockSignals(True)
+        self.procedure.clear()
+        for procedure in sorted(self.library.procedures.values(), key=lambda p: p.name):
+            if self._admits(procedure) and (group is None or procedure.group_id == group.id):
+                self.procedure.addItem(icon("procedimientos", style.PRIMARY.name()), procedure.name, procedure.id)
+        self.procedure.setCurrentIndex(max(self.procedure.findData(current), 0) if current else 0)
+        self.procedure.blockSignals(False)
+
+    def _service_changed(self, initial: bool = False) -> None:
+        service = self.current_service()
+        self.folders.setEnabled(service is None)
+        if not initial:
+            self._fill_procedures()
+        self._procedure_changed()
+
+    def _fill_setups(self) -> None:
+        """The hardware setups compatible with the template and the EUT (the preferred one first)."""
+        procedure = self.current_procedure()
+        current = self.setup.currentData()
+        self.matches = compatible_setups(self.library, procedure, self.current_eut_id(), self._day()) if procedure is not None else []
+        self.setup.blockSignals(True)
+        self.setup.clear()
+        for match in self.matches:
+            if not match.compatible:
+                continue
+            text = match.setup.name + (" (preferido)" if match.preferred else "") + (" — con errores" if match.problems else "")
+            color = style.ERROR if match.problems else style.PRIMARY
+            self.setup.addItem(icon("setups", color.name()), text, match.setup.id)
+        if self.setup.count() == 0:
+            self.setup.addItem(icon("error", style.ERROR.name()), "— Ningún hardware setup compatible —", None)
+        index = self.setup.findData(current) if current else -1
+        if index < 0:
+            index = next((i for i in range(self.setup.count()) if self.setup.itemData(i) and not self.setup.itemText(i).endswith("con errores")), 0)
+        self.setup.setCurrentIndex(index)
+        self.setup.blockSignals(False)
+
+    def _setup_changed(self) -> None:
+        self._procedure_changed(refill=False)
+
+    def _day(self) -> date | None:
+        """The day the calibrations of the equipment are checked on (today)."""
+        return None
+
+    def _incompatible_issues(self) -> list[Issue]:
+        """Why the other hardware setups of the algorithm cannot be used with the template and the EUT."""
+        return [
+            Issue(Severity.INFO, "setup.incompatible", f"No compatible: «{m.setup.name}»: {m.reasons[0]}")
+            for m in self.matches
+            if not m.compatible and m.reasons
+        ]
 
     # hooks of the dialogs that launch otherwise (import of measurement files)
     def _admits(self, _procedure: ProcedureTemplate) -> bool:
@@ -223,7 +323,7 @@ class LaunchTestDialog(QDialog):
     def _plan_changed(self) -> None: ...
 
     def _issues(self) -> list:
-        return list(self.plan.issues) if self.plan is not None else []
+        return (list(self.plan.issues) if self.plan is not None else []) + self._incompatible_issues()
 
     def _problem(self) -> str | None:
         return None
@@ -240,24 +340,29 @@ class LaunchTestDialog(QDialog):
             self.issues.addItem(QListWidgetItem(style.severity_icon(self, None), "Todo listo: hardware setup, EUT y especificaciones compatibles"))
 
     def current_folder(self) -> Path | None:
+        service = self.current_service()
+        if service is not None:
+            return service.tests_folder
         return self.folders.current_folder()
 
     def _name_typed(self, _text: str) -> None:
         self._name_edited = True
         self._update_status()
 
-    def _procedure_changed(self) -> None:
+    def _procedure_changed(self, refill: bool = True) -> None:
         procedure = self.current_procedure()
         self.issues.clear()
+        if refill:
+            self._fill_setups()
         if procedure is None:
             self.plan = None
-            self.summary.setText(self.EMPTY)
+            self.summary.setText(self.EMPTY if self.service.currentData() is None else "No hay plantillas de ensayo del grupo del EUT del servicio.")
             self.diagram.scene().clear()
             self._plan_changed()
             self._update_status()
             return
         if not self._name_edited:
-            self.name.setText(default_test_name(procedure))
+            self.name.setText(default_test_name(procedure, self.current_eut_id()))
         self.plan = self._prepare(procedure)
         self.summary.setText(plan_html(self.library, self.plan))
         if self.plan.setup is not None and self.plan.template is not None:
@@ -274,7 +379,7 @@ class LaunchTestDialog(QDialog):
         self._update_status()
 
     def _prepare(self, procedure: ProcedureTemplate) -> RunPlan:
-        return prepare_run(self.library, procedure)
+        return prepare_run(self.library, procedure, self._day(), self.current_setup_id(), self.current_eut_id())
 
     def _update_status(self) -> None:
         folder = self.current_folder()
@@ -484,11 +589,19 @@ class TestWindow(QWidget):
         today: date | None = None,
         imports: dict[str, Path] | None = None,
         measured: datetime | None = None,
+        setup: ConfiguredSetup | str | None = None,
+        eut: str | None = None,
+        service: Service | None = None,
     ):
         super().__init__(parent)
         self.library = library
         self.imports = dict(imports) if imports is not None else None  # measurement files to import, instead of measuring
         self.measured = measured  # start of the imported measurements (None: that of the files)
+        self.setup_choice = setup  # the hardware setup chosen among the compatible ones (or the copy kept by a test)
+        self.eut_choice = eut or (service.eut if service is not None else None)
+        self.service = service
+        self.notices: list[str] = []  # a repetition: newer versions of its template or its setup
+        self.repetition: dict | None = None
         self.procedure = procedure
         self.folder = Path(folder) if folder is not None else (record.folder.parent if record is not None and record.folder else library.tests_folder)
         self.name = name
@@ -719,12 +832,14 @@ class TestWindow(QWidget):
         assert self.procedure is not None
         self.record = None
         self._set_flow(IMPORT_STEPS if self.importing else RUN_STEPS)
-        self.plan = prepare_run(self.library, self.procedure, self._launch_day())
+        self.plan = prepare_run(self.library, self.procedure, self._launch_day(), self.setup_choice, self.eut_choice)
         self.title_label.setText(self.name or self.procedure.name)
         what = f"importación de {len(self.imports or {})} fichero(s) de medida · " if self.importing else ""
         self.subtitle.setText(f"{self.procedure.name} · {what}se guardará en {self.folder}")
         self._set_chips(None)
-        self.plan_label.setText(plan_html(self.library, self.plan))
+        notices = "".join(f"<p style='color:{style.WARNING.name()}'><b>⚠ {html.escape(notice)}</b></p>" for notice in self.notices)
+        service = f"<b>Servicio:</b> {html.escape(self.service.reference)}<br>" if self.service is not None else ""
+        self.plan_label.setText(notices + service + plan_html(self.library, self.plan))
         self._show_diagram()
         self.plots.clear()
         self.plot = self.plots.for_algorithm(self.procedure.algorithm)
@@ -733,6 +848,8 @@ class TestWindow(QWidget):
         self._show_tables(self.procedure.algorithm)
         self.log_view.clear()
         self._reset_steps()
+        for notice in self.notices:
+            self._append_log("aviso", notice)
         for issue in self.plan.issues:
             self._append_log("error" if issue.severity is Severity.ERROR else "aviso", issue.message)
         runnable = self.plan.ok
@@ -818,7 +935,7 @@ class TestWindow(QWidget):
         else:
             self.start_button.setText("Repetir ensayo")
             self.start_button.setToolTip("Lanza otra vez la plantilla en la misma carpeta (un ensayo nuevo)")
-        self.start_button.setEnabled(current is not None)
+        self.start_button.setEnabled(current is not None or template is not None)
         self.stop_button.setEnabled(False)
         self.folder_button.setEnabled(record.folder is not None)
         done = record.folder is not None and record.status != "en_curso"
@@ -871,7 +988,7 @@ class TestWindow(QWidget):
     def _show_diagram(self) -> None:
         plan = self.plan
         if plan is None and self.procedure is not None:
-            plan = prepare_run(self.library, self.procedure, self.today)
+            plan = prepare_run(self.library, self.procedure, self.today, self.setup_choice, self.eut_choice)
         if plan is None or plan.setup is None or plan.template is None:
             self.diagram.scene().clear()
             return
@@ -889,14 +1006,24 @@ class TestWindow(QWidget):
 
     # ── actions ────────────────────────────────────────────────────────────
     def start(self) -> None:
-        """Launch the template (again, after a test: a new test in the same folder), in its current version."""
+        """Launch the template; after a test, repeat it with the same configuration (a new test in the same folder).
+
+        A repetition uses the template and the hardware setup kept by the test, with the same EUT and service; if
+        they have a newer version in the library, it says so.
+        """
         if self.running:
             return
-        self.procedure = self.library.procedures.get(self.template_id or "") or (self.procedure if self.record is None else None)
         if self.record is not None:
-            if self.procedure is None:
-                QMessageBox.warning(self, "Repetir ensayo", "La plantilla de ensayo de este ensayo ya no existe en la biblioteca.")
+            try:
+                day = None if self.record.imported else (self.today or date.today())  # imported: the time of its files
+                configuration = saved_configuration(self.library, self.record, day)
+            except LibraryError as exc:
+                QMessageBox.warning(self, "Repetir ensayo", str(exc))
                 return
+            self.procedure = configuration.procedure
+            self.setup_choice, self.eut_choice = configuration.setup, configuration.eut_id
+            self.service, self.folder, self.notices = configuration.service, configuration.folder, configuration.notices
+            self.repetition = {"ensayo": self.record.id, "avisos": list(self.notices)}
             if self.record.imported:  # the copies of the imported files, with the time of their measurement
                 self.imports, self.measured = import_sources(self.record)
             else:
@@ -931,7 +1058,11 @@ class TestWindow(QWidget):
                 self.operator_name or None,
                 today=self.today,
                 folder=self.folder,
-                name=self.name or default_test_name(self.procedure),
+                name=self.name or default_test_name(self.procedure, self.eut_choice),
+                setup=self.setup_choice,
+                eut=self.eut_choice,
+                service=self.service,
+                repetition=self.repetition,
             )
         else:
             self.runner = ProcedureRunner(
@@ -941,8 +1072,12 @@ class TestWindow(QWidget):
                 listener,
                 self.operator_name or None,
                 folder=self.folder,
-                name=self.name or default_test_name(self.procedure),
+                name=self.name or default_test_name(self.procedure, self.eut_choice),
                 today=self.today,
+                setup=self.setup_choice,
+                eut=self.eut_choice,
+                service=self.service,
+                repetition=self.repetition,
             )
         self.worker.runner = self.runner
         self.thread = QThread(self)

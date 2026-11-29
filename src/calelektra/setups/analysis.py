@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 
 from calelektra.catalog.library import Library
-from calelektra.catalog.model import Equipment
+from calelektra.catalog.model import Equipment, Eut
 from calelektra.core.frequency import CoverageResult, FrequencyRange, RangeContribution, analyze_coverage
 from calelektra.core.issues import Issue, Severity, has_errors
 from calelektra.core.touchstone import TouchstoneError
@@ -174,7 +174,7 @@ class _Analyzer:
             if "vna" not in role.categories:
                 continue
             for equipment_id in self.setup.ids_for(key):
-                vna = self.library.equipment.get(equipment_id)
+                vna = self.library.unit(equipment_id)
                 max_points = self.library.field(vna, "puntos_max") if vna is not None else None
                 if max_points and plan.points > int(max_points):
                     self.result.add(
@@ -230,7 +230,7 @@ class _Analyzer:
                 for role_key in roles:
                     role = self.template.roles[role_key]
                     ids = self.setup.ids_for(role_key, segment if role.per_segment else None)
-                    choices.append([(role_key, self.library.equipment[i]) for i in ids if i in self.library.equipment])
+                    choices.append([(role_key, unit) for unit in (self.library.unit(i) for i in ids) if unit is not None])
                 if not all(choices):
                     continue  # a role is not assigned: reported elsewhere (or optional)
                 required_range = segment.range if segment is not None else self.setup.required_range
@@ -381,7 +381,7 @@ class _Analyzer:
 
     def _check_equipment(self, key: str, role: Role, equipment_id: str) -> None:
         label = role.display(key)
-        equipment = self.library.equipment.get(equipment_id)
+        equipment = self.library.unit(equipment_id)
 
         def add(severity: Severity, code: str, message: str) -> None:
             self.result.add(Issue(severity, code, message, role=key, equipment_id=equipment_id))
@@ -389,18 +389,17 @@ class _Analyzer:
         if equipment is None:
             add(Severity.ERROR, "equipo.inexistente", f"El equipo «{equipment_id}» asignado a «{label}» no existe en el inventario")
             return
-        model = self.library.model_of(equipment)
         category = self.library.category_of(equipment)
-        if model is None or category is None:
+        if category is None or (self.library.model_of(equipment) is None and not isinstance(equipment, Eut)):
             add(Severity.ERROR, "equipo.sin_modelo", f"«{equipment_id}»: su modelo o categoría no están en el catálogo")
             return
-        if model.category not in role.categories:
+        if category.id not in role.categories:
             add(
                 Severity.ERROR,
                 "equipo.categoria",
                 f"«{equipment_id}» es de categoría «{category.name}», pero «{label}» requiere: {', '.join(role.categories)}",
             )
-        if equipment.status != "en_servicio":
+        if equipment.status is not None and equipment.status != "en_servicio":
             add(Severity.ERROR, "equipo.estado", f"«{equipment_id}» no está en servicio ({equipment.status.replace('_', ' ')})")
         if not role.is_dut:
             self._check_calibration(equipment, category.requires_calibration, add)
@@ -469,7 +468,7 @@ class _Analyzer:
         contributions = []
         for key, role in self.template.roles.items():
             for equipment_id in self.setup.ids_for(key, segment if role.per_segment else None):
-                equipment = self.library.equipment.get(equipment_id)
+                equipment = self.library.unit(equipment_id)
                 category = self.library.category_of(equipment) if equipment else None
                 if equipment is None or category is None:
                     continue

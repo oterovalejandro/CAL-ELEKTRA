@@ -18,7 +18,7 @@ def test_setup_without_dut_is_valid(library):
 
 
 def test_vna_only_cable_setup_is_valid_and_uses_uosm(library):
-    analysis = analyze_setup(setup_with_dut(library, "cable_vna_292", "CAB-DUT-0002"), library, TODAY)
+    analysis = analyze_setup(setup_with_dut(library, "cable_vna_292", "LE9101.002"), library, TODAY)
     assert analysis.ok and analysis.covered
     assert analysis.calibration.method == "UOSM"  # both VNA ports are male: the planes cannot be mated
     assert analysis.calibration.ports == (1, 2)
@@ -30,14 +30,14 @@ def test_vna_only_cable_setup_is_valid_and_uses_uosm(library):
 
 
 def test_insertable_planes_give_tosm(library):
-    analysis = analyze_setup(setup_with_dut(library, "componente_292_tosm", "CAB-DUT-0003"), library, TODAY)
+    analysis = analyze_setup(setup_with_dut(library, "componente_292_tosm", "LE9101.003"), library, TODAY)
     assert analysis.ok and analysis.calibration.method == "TOSM"
 
 
 def test_wrong_connectors_and_kit_are_errors(library):
     kit_only = analyze_setup(library.setups["cable_vna_N_alarma"], library, TODAY)
     assert not kit_only.ok and not any(i.code == "conexion.conectores" for i in kit_only.issues)
-    analysis = analyze_setup(setup_with_dut(library, "cable_vna_N_alarma", "CAB-DUT-0001"), library, TODAY)
+    analysis = analyze_setup(setup_with_dut(library, "cable_vna_N_alarma", "LE9101.001"), library, TODAY)
     assert not analysis.ok
     connector_errors = [i for i in analysis.issues if i.code == "conexion.conectores" and i.severity is Severity.ERROR]
     assert len(connector_errors) == 2 and "familias incompatibles" in connector_errors[0].message

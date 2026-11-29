@@ -1,0 +1,11 @@
+# Cables coaxiales genéricos con conectores N 50 Ω: el conector limita el rango a 18 GHz.
+formato: calelektra/grupo@0.3
+id: cable_coaxial_n
+nombre: Cable coaxial N 50 Ω
+categoria: cable
+criterio: conector
+descripcion: Cables coaxiales genéricos con conectores N; el conector limita el rango a 18 GHz.
+conectores: [N]
+campos:
+  rango_frecuencia: [DC, 18 GHz]
+  impedancia_nominal_ohm: 50

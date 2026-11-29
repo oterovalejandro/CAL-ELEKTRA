@@ -26,6 +26,7 @@ from calelektra.gui.field_form import FieldEditor
 from calelektra.gui.frequency_input import completed, install_frequency_completion
 from calelektra.gui.main_window import SECTIONS, MainWindow
 from calelektra.gui.plots import ResultPlots, SParameterDialog, SParameterPlot, VnaCheckDialog
+from calelektra.gui.services_view import EutDialog
 from calelektra.gui.setup_editor import SetupEditor
 from calelektra.gui.template_widgets import TraceEditor
 from calelektra.gui.test_window import LaunchTestDialog, TestWindow
@@ -154,7 +155,7 @@ def test_new_setup_save_and_reload(window, qapp, library_copy):
     renew_calibration(window.library, "KIT-N-01")  # the example kit expires on 2026-11-05; the editor checks today
     setup = ConfiguredSetup(id="nuevo_cable", name="Nuevo cable", template="camino_rf_2p_s", required_range=FrequencyRange(10e6, 18e9))
     editor = window.open_new_setup(setup)
-    editor.setup.assignments.update({"vna": "VNA-01", "kit_cal": "KIT-N-01", "dut": "CAB-DUT-0001"})
+    editor.setup.assignments.update({"vna": "VNA-01", "kit_cal": "KIT-N-01", "dut": "LE9101.001"})
     editor.refresh()
     assert not editor.analysis.ok  # empty paths: the planes are the 2,92 mm ports of the VNA, not N
     # the path of each port, from the VNA: a measurement cable 2,92 mm – N
@@ -224,14 +225,14 @@ def test_new_equipment_from_category_fields(window, qapp, library_copy):
 
 
 def test_equipment_dialog_validates_fields(window, qapp):
-    dialog = EquipmentDialog(window.library, window.library.equipment["CAB-DUT-0002"], window)
+    dialog = EquipmentDialog(window.library, window.library.euts["LE9101.002"], window)
     dialog.form.editors["longitud_m"].edit.setText("larga")
     with pytest.raises(Exception, match="Longitud"):
         dialog.build()
     dialog.form.editors["longitud_m"].edit.setText("0,75")
     dialog.s_reference.setText("no aplica")
     equipment = dialog.build()
-    assert equipment.values["longitud_m"] == 0.75 and equipment.id == "CAB-DUT-0002"
+    assert equipment.values["longitud_m"] == 0.75 and equipment.id == "LE9101.002"
     vna = EquipmentDialog(window.library, window.library.equipment["VNA-01"], window)
     assert vna.tabs.isTabVisible(vna.connection_tab_index) and vna.simulated.isChecked()
     assert set(vna.form.editors) == {"conector_puertos", "opciones_instaladas"}  # model-level fields stay in the model
@@ -300,27 +301,30 @@ def test_model_specifications_are_edited_in_the_catalogue(window, qapp, library_
 def test_template_calls_a_setup_and_defines_the_eut(window, qapp, library_copy):
     view = window.procedures_view
     window.show_section("procedimientos")
-    view.reload(select="cable_CAB-DUT-0002")
+    view.reload(select="cable_292_mascara")
     editor = view.editor
-    assert editor.setup.currentData() == "cable_vna_292" and editor.eut.currentData() == "CAB-DUT-0002"
-    assert "dut" in editor.diagram.nodes and "CAB-DUT-0002" in " ".join(editor.diagram.nodes["dut"].spec.lines)
+    assert editor.setup.currentData() == "cable_vna_292" and editor.eut.currentData() == "LE9101.002"
+    assert "dut" in editor.diagram.nodes and "LE9101.002" in " ".join(editor.diagram.nodes["dut"].spec.lines)
     assert editor.specs.table.rowCount() == 2 and editor.specs.read_only  # specifications of the model of the EUT
     assert editor.plan.ok and "800 puntos" in editor.check_summary.text()
     setups = {editor.setup.itemData(i) for i in range(editor.setup.count())}
     assert "componente_292_tosm" in setups and "lisn_impedancia_VNA-BF" not in setups  # setups for 2 ports
     editor.setup.setCurrentIndex(editor.setup.findData("cable_vna_N_alarma"))
-    editor.eut.setCurrentIndex(editor.eut.findData("CAB-DUT-0001"))
+    assert editor.eut.findData("LE9101.001") < 0  # the EUT of the group of the template only
+    editor.group.setCurrentIndex(editor.group.findData("cable_coaxial_n"))
+    editor.eut.setCurrentIndex(editor.eut.findData("LE9101.001"))
     editor.refresh_check()
     assert not editor.plan.ok and "familias incompatibles" in " ".join(i.message for i in editor.plan.issues)
     assert view.dirty and not view.action_launch.isEnabled()
+    editor.group.setCurrentIndex(editor.group.findData("cable_coaxial_292"))
     editor.setup.setCurrentIndex(editor.setup.findData("cable_vna_292"))
-    editor.eut.setCurrentIndex(editor.eut.findData("CAB-DUT-0002"))
+    editor.eut.setCurrentIndex(editor.eut.findData("LE9101.002"))
     editor.traces.per_trace.setChecked(True)
     editor.traces.ifbw.setText("300 Hz")  # IFBW and averaging: those of all the traces
     editor.traces.table.item(0, 2).setText("2")  # smoothing of S21: columns Todas, S11, S21, S12, S22
     assert view.save()
-    data = yaml.safe_load((library_copy / "procedimientos/cable_CAB-DUT-0002.yaml").read_text(encoding="utf-8"))
-    assert data["hardware_setup"] == "cable_vna_292" and data["eut"] == "CAB-DUT-0002"
+    data = yaml.safe_load((library_copy / "procedimientos/cable_292_mascara.yaml").read_text(encoding="utf-8"))
+    assert data["hardware_setup"] == "cable_vna_292" and data["eut"] == "LE9101.002" and data["grupo"] == "cable_coaxial_292"
     assert data["barrido"]["ifbw"] == "300 Hz" and data["barrido"]["trazas"]["S21"] == {"suavizado_pct": 2.0} and "modo" not in data["barrido"]
     # a double click on the diagram opens the hardware setup in its own tab
     QTest.mouseDClick(editor.diagram.viewport(), Qt.MouseButton.LeftButton)
@@ -394,7 +398,7 @@ def test_new_template_from_a_setup(window, qapp):
     view = window.procedures_view
     assert window.current_section() == "procedimientos" and view.is_new
     assert view.editor.algorithm.currentData() == "vna_1_puerto" and view.editor.setup.currentData() == "lisn_impedancia_VNA-BF"
-    view.editor.eut.setCurrentIndex(view.editor.eut.findData("LISN-0001"))
+    view.editor.eut.setCurrentIndex(view.editor.eut.findData("LE9201.001"))
     view.editor.refresh_check()
     assert view.editor.plan.ok
     assert "EUT en PR1" in view.editor.check_summary.text() and "Camino P1:</b> P1 (N 50 Ω hembra) → CAB-PT-BF-01" in view.editor.check_summary.text()
@@ -404,7 +408,7 @@ def test_template_editor_for_coupler_pairs_and_eut_ports(window, qapp):
     renew_calibration(window.library, "KIT-N-01")
     view = window.procedures_view
     window.show_section("procedimientos")
-    view.reload(select="acoplador_ACP-0001")
+    view.reload(select="acoplador_2_18ghz_20db")
     editor = view.editor
     assert editor.algorithm.currentData() == "vna_acoplador" and editor.setup.currentData() == "acoplador_N_18G"
     assert editor.pair_values() == [("In", "Out"), ("In", "Coupl. Fwd"), ("Out", "Coupl. Fwd")]
@@ -416,7 +420,7 @@ def test_template_editor_for_coupler_pairs_and_eut_ports(window, qapp):
     assert ("In", "Coupl. Rev") in template.measured_pairs() and len(template.measured_pairs()) == 4
     view._set_dirty(False)  # discard the change
 
-    view.reload(select="cable_CAB-DUT-0003")
+    view.reload(select="cable_292_insertable")
     editor = view.editor
     assert editor.ports_row.isVisibleTo(editor) and not editor.pairs.isVisibleTo(editor)
     assert editor.eut_port_values() == [] and editor.build().eut_ports == []  # the order of its category: A on PR1, B on PR2
@@ -435,14 +439,19 @@ def _choose(combo: QComboBox, data) -> None:
 
 def test_launch_dialog_precheck(window, qapp):
     library = window.library
-    broken = library.procedures["cable_CAB-DUT-0002"].model_copy(deep=True, update={"id": "roto", "setup_id": "cable_vna_N_alarma", "eut_id": "CAB-DUT-0001"})
+    broken = library.procedures["cable_292_mascara"].model_copy(deep=True, update={"id": "roto", "setup_id": "cable_vna_N_alarma", "eut_id": "LE9101.001"})
     library.procedures["roto"] = broken
     dialog = LaunchTestDialog(library, "roto", parent=window)
     assert dialog.plan is not None and not dialog.plan.ok and not dialog.accept_button.isEnabled()
-    assert "familias incompatibles" in " ".join(i.message for i in dialog.plan.issues)
-    _choose(dialog.procedure, "cable_CAB-DUT-0002")
+    assert "es del grupo «Cable coaxial N 50 Ω» y la plantilla de ensayo es del grupo" in " ".join(i.message for i in dialog.plan.issues)
+    # only the setups compatible with the template and its EUT are offered; the check says why the others are not
+    offered = [dialog.setup.itemData(i) for i in range(dialog.setup.count())]
+    assert "cable_vna_N_alarma" not in offered and "cable_N_18G" in offered
+    listed = [dialog.issues.item(i).text() for i in range(dialog.issues.count())]
+    assert any(text.startswith("No compatible: «") and "familias incompatibles" in text for text in listed)
+    _choose(dialog.procedure, "cable_292_mascara")
     assert dialog.plan.ok and dialog.accept_button.isEnabled() and dialog.automatic.isEnabled()
-    assert dialog.name.text().startswith("CAB-DUT-0002 ")
+    assert dialog.name.text().startswith("LE9101.002 ")
     assert "dut" in dialog.diagram.nodes and "800 puntos" in dialog.summary.text()
 
 
@@ -459,7 +468,7 @@ def test_launch_and_run_automatic_test(window, qapp, library_copy, monkeypatch):
 
     monkeypatch.setattr(test_window_module.LaunchTestDialog, "exec", accept)
     window.show_section("ensayos")
-    test = window.launch_test("cable_CAB-DUT-0002")
+    test = window.launch_test("cable_292_mascara")
     wait_for(lambda: not test.running)
     record = test.record
     assert record.status == "completado" and record.verdict == "PASA" and record.folder == folder / "Cable_cliente_2001"
@@ -481,7 +490,7 @@ def test_test_with_operator_dialogs(window, qapp, monkeypatch):
     library = window.library
     monkeypatch.setattr(test_window_module.PromptDialog, "show", answer)
     test = window._add_test_window(
-        TestWindow(library, library.procedures["lisn_LISN-0001"], library.tests_folder, "LISN 1", "prueba", today=E5061B_VALID_DAY)
+        TestWindow(library, library.procedures["lisn_cispr16"], library.tests_folder, "LISN 1", "prueba", today=E5061B_VALID_DAY)
     )
     assert test.badge.text() == "Listo para lanzar"
     test.start()
@@ -571,7 +580,7 @@ def test_stop_while_the_operator_is_asked(window, qapp, monkeypatch):
     open_dialogs = []
     monkeypatch.setattr(test_window_module.PromptDialog, "show", lambda dialog: open_dialogs.append(dialog))  # nobody answers
     test = window._add_test_window(
-        TestWindow(library, library.procedures["lisn_LISN-0001"], library.tests_folder, "LISN 2", "prueba", today=E5061B_VALID_DAY)
+        TestWindow(library, library.procedures["lisn_cispr16"], library.tests_folder, "LISN 2", "prueba", today=E5061B_VALID_DAY)
     )
     test.start()
     wait_for(lambda: bool(open_dialogs))
@@ -586,7 +595,7 @@ def test_stop_while_the_operator_is_asked(window, qapp, monkeypatch):
 
 def test_tests_explorer_and_finished_test(window, qapp):
     library = window.library
-    result = ProcedureRunner(library, library.procedures["cable_CAB-DUT-0003"], folder=library.tests_folder / "2026", name="Cable largo", seed=3).run()
+    result = ProcedureRunner(library, library.procedures["cable_292_insertable"], folder=library.tests_folder / "2026", name="Cable largo", seed=3).run()
     record = result.record
     assert record.verdict == "FALLA"
     view = window.tests_view
@@ -635,7 +644,7 @@ def close_messages(widget) -> list[str]:
 def test_uncertainty_bands_in_the_test_window_and_explorer(window, qapp, tmp_path):
     library = window.library
     test = window._add_test_window(
-        TestWindow(library, library.procedures["cable_CAB-DUT-0002"], library.tests_folder, "Cable con U", "prueba", automatic=True)
+        TestWindow(library, library.procedures["cable_292_mascara"], library.tests_folder, "Cable con U", "prueba", automatic=True)
     )
     assert not test.conditions_button.isEnabled() and not test.save_button.isEnabled()
     test.start()
@@ -680,7 +689,7 @@ def test_uncertainty_bands_in_the_test_window_and_explorer(window, qapp, tmp_pat
 
 def test_explorer_loads_the_conditions_of_a_pending_test(window, qapp, tmp_path):
     library = window.library
-    record = ProcedureRunner(library, library.procedures["cable_CAB-DUT-0002"], seed=3).run().record
+    record = ProcedureRunner(library, library.procedures["cable_292_mascara"], seed=3).run().record
     opened = window.open_test_folder(record.folder)
     window.show_section("ensayos")
     view = window.tests_view
@@ -706,14 +715,14 @@ def test_explorer_loads_the_conditions_of_a_pending_test(window, qapp, tmp_path)
 
 def test_launch_dialog_and_template_uncertainty(window, qapp):
     library = window.library
-    dialog = LaunchTestDialog(library, "cable_CAB-DUT-0002", library.tests_folder, parent=window)
+    dialog = LaunchTestDialog(library, "cable_292_mascara", library.tests_folder, parent=window)
     assert "Incertidumbre</b> (k=2)" in dialog.summary.text()
     assert not hasattr(dialog, "record_temperature")  # the temperature comes from the TPH probe, not from the operator
     dialog.close()
 
     window.show_section("procedimientos")
     view = window.procedures_view
-    view.reload(select="cable_CAB-DUT-0002")
+    view.reload(select="cable_292_mascara")
     editor = view.editor
     assert editor.uncertainty.isChecked() and editor.coverage.value() == 2.0
     assert "sonda TPH" in editor.temperature_stability.toolTip()
@@ -730,7 +739,7 @@ def test_vna_dialog_keeps_its_uncertainty_file(window, qapp):
     assert dialog.uncertainty_file.text().endswith("VNA_ZNB43_101683_uncertainties_calculation.yaml")
     assert "VNA-ZNB43-101683-UNC-08-2026" in dialog.uncertainty_info.text() and "vence 2028-04-21" in dialog.uncertainty_info.text()
     assert dialog.build().uncertainty_file == library.equipment["VNA-01"].uncertainty_file
-    cable = EquipmentDialog(library, library.equipment["CAB-DUT-0002"], window)
+    cable = EquipmentDialog(library, library.euts["LE9101.002"], window)
     assert not cable.calibration_form.isRowVisible(cable.uncertainty_row)
     assert cable.build().uncertainty_file is None
 
@@ -739,7 +748,7 @@ def test_transmission_and_coupler_tests_in_the_window(window, qapp):
     library = window.library
     renew_calibration(library, "KIT-N-01")
     transmission = window._add_test_window(
-        TestWindow(library, library.procedures["transmision_CAB-DUT-0001"], library.tests_folder, "Pérdidas", "prueba", automatic=True)
+        TestWindow(library, library.procedures["transmision_coaxial_n"], library.tests_folder, "Pérdidas", "prueba", automatic=True)
     )
     transmission.start()
     wait_for(lambda: not transmission.running)
@@ -751,7 +760,7 @@ def test_transmission_and_coupler_tests_in_the_window(window, qapp):
     assert rows["Calibración"] == "normalización de transmisión · through ADP-NN-01" and rows["Medida"].endswith("_S21.csv (A en P1, B en P2)")
 
     coupler = window._add_test_window(
-        TestWindow(library, library.procedures["acoplador_ACP-0001"], library.tests_folder, "Acoplador", "prueba", automatic=True)
+        TestWindow(library, library.procedures["acoplador_2_18ghz_20db"], library.tests_folder, "Acoplador", "prueba", automatic=True)
     )
     coupler.start()
     wait_for(lambda: not coupler.running)
@@ -833,53 +842,56 @@ def test_equipment_already_used_in_the_setup_is_not_offered(window, qapp):
     # the EUT of a test template cannot be an equipment of its setup
     window.show_section("procedimientos")
     view = window.procedures_view
-    view.reload(select="cable_CAB-DUT-0001")
+    view.reload(select="cable_coaxial_n")
     euts = {view.editor.eut.itemData(i) for i in range(view.editor.eut.count())}
-    assert "CAB-DUT-0001" in euts and not euts & {"CAB-PT-N-01", "CAB-PT-N-02"}
+    assert "LE9101.001" in euts and not euts & {"CAB-PT-N-01", "CAB-PT-N-02"}
 
 
 def test_open_test_windows_follow_the_edits_of_the_library(window, qapp):
     library = window.library
     launch = window._add_test_window(
-        TestWindow(library, library.procedures["cable_CAB-DUT-0002"], library.tests_folder, "Cable", "prueba", automatic=True)
+        TestWindow(library, library.procedures["cable_292_mascara"], library.tests_folder, "Cable", "prueba", automatic=True)
     )
     assert launch.plan.ok and launch.start_button.isEnabled()
-    # the EUT is edited in the inventory: the launch that is open is checked again
-    dialog = EquipmentDialog(library, library.equipment["CAB-DUT-0002"], window)
-    dialog.status.setCurrentIndex(dialog.status.findData("fuera_de_servicio"))
+    # the EUT is edited (now of another group): the launch that is open is checked again
+    dialog = EutDialog(library, library.euts["LE9101.002"], window)
+    dialog.group.setCurrentIndex(dialog.group.findData("cable_coaxial_n"))
     dialog._save()
-    window.inventory._after_change("CAB-DUT-0002")
+    window._library_changed()
     process(qapp)
     assert not launch.plan.ok and not launch.start_button.isEnabled() and launch.badge.text() == "No ejecutable"
-    assert any("no está en servicio" in i.message for i in launch.plan.issues)
-    dialog = EquipmentDialog(library, library.equipment["CAB-DUT-0002"], window)
-    dialog.status.setCurrentIndex(dialog.status.findData("en_servicio"))
+    assert any("es del grupo «Cable coaxial N 50 Ω»" in i.message for i in launch.plan.issues)
+    dialog = EutDialog(library, library.euts["LE9101.002"], window)
+    dialog.group.setCurrentIndex(dialog.group.findData("cable_coaxial_292"))
+    dialog.model.setCurrentIndex(dialog.model.findData("cable_coaxial_292_hh"))
     dialog._save()
-    window.inventory._after_change("CAB-DUT-0002")
+    window._library_changed()
     process(qapp)
     assert launch.plan.ok and launch.start_button.isEnabled()
 
-    # after a run, «Repetir» uses the current version of the template
+    # after a run, «Repetir» uses the template and the setup kept by the test, and says that there is a new version
     launch.start()
     wait_for(lambda: not launch.running)
     assert launch.record.status == "completado"
-    edited = library.procedures["cable_CAB-DUT-0002"].model_copy(deep=True, update={"version": "2.0"})
-    edited.set_source_path(library.procedures["cable_CAB-DUT-0002"].source_path)
+    edited = library.procedures["cable_292_mascara"].model_copy(deep=True, update={"version": "2.0"})
+    edited.set_source_path(library.procedures["cable_292_mascara"].source_path)
     library.save_procedure(edited)
     library.reload()
     window._library_changed()
-    assert launch.procedure is library.procedures["cable_CAB-DUT-0002"] and launch.procedure.version == "2.0"
     assert launch.record.template["version"] == "1.0"  # the record keeps the template as it was launched
+    first = launch.record
     launch.start()
     wait_for(lambda: not launch.running)
-    assert launch.record.template["version"] == "2.0"
+    assert launch.record.folder != first.folder and launch.record.template["version"] == "1.0"
+    assert launch.notices == ["Hay una versión nueva de la plantilla de ensayo «Cable 2,92 mm: máscara S2P de su modelo» (v2.0): se repite con la guardada en el ensayo (v1.0)"]
+    assert "Hay una versión nueva" in launch.log_view.toPlainText()
 
 
 def test_cable_specification_by_formula_in_the_editor_and_the_test(window, qapp):
     library = window.library
     window.show_section("procedimientos")
     view = window.procedures_view
-    view.reload(select="cable_CAB-DUT-0004")
+    view.reload(select="cable_292_formula")
     editor = view.editor
     assert editor.cable_box.isVisibleTo(editor) and "0.26·√f + 0.00091·f" in editor.cable_info.text()
     assert "cable ensamblado 1.324" in editor.cable_info.text()
@@ -887,11 +899,11 @@ def test_cable_specification_by_formula_in_the_editor_and_the_test(window, qapp)
     editor.vswr_tolerance.setValue(editor.vswr_tolerance.minimum())  # «— (sin tolerancia)»
     assert editor.build().cable_tolerances.vswr_pct is None and editor.build().cable_tolerances.insertion_loss_db == 0.5
     view._set_dirty(False)
-    view.reload(select="cable_CAB-DUT-0002")
+    view.reload(select="cable_292_mascara")
     assert "no tiene especificación por fórmula" in editor.cable_info.text() and not editor.cable_tolerance_values()
 
     test = window._add_test_window(
-        TestWindow(library, library.procedures["cable_CAB-DUT-0004"], library.tests_folder, "Cable por fórmula", "prueba", automatic=True)
+        TestWindow(library, library.procedures["cable_292_formula"], library.tests_folder, "Cable por fórmula", "prueba", automatic=True)
     )
     assert "Especificación por fórmula" in test.plan_label.text() and "VSWR ≤ 1.457" in test.plan_label.text()
     test.start()

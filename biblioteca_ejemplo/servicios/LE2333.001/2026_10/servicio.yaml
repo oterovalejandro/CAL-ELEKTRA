@@ -1,0 +1,14 @@
+# Servicio del certificado de ejemplo del laboratorio: la calibración de octubre de 2026 del cable LE2333.001.
+formato: calelektra/servicio@0.3
+referencia: LE2333.001_2026_10
+eut: LE2333.001
+periodo: '2026_10'
+estado: abierto
+apertura: '2026-10-19'
+portada:
+  referencia: LE2333.001
+  referencia_documento: LE2333.001_2026_10
+  denominacion: Cable Sucoflex 526s 3.5mm-3.5mm
+  fabricante: Huber+Suhner
+  modelo: SF526S/11PC35/11PC35/2500mm
+  numero_serie: '682138001'

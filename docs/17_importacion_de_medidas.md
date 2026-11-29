@@ -144,7 +144,7 @@ su SHA-256.
 from calelektra.procedures.importing import ImportRunner, assign_files
 
 files = {"DUT": Path("LE2333.001_medida.s2p")}                       # o {"In-Out": …, "In-Coupl. Fwd": …}
-result = ImportRunner(library, library.procedures["cable_CAB-DUT-0006"], files,
+result = ImportRunner(library, library.procedures["cable_sucoflex_526s"], files,
                       measured=datetime(2026, 9, 15, 13, 47), folder=carpeta, name="LE2333.001").run()
 result.record          # el ensayo, como el de una medida
 ```

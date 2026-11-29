@@ -76,7 +76,7 @@ def test_reader_finds_the_header_and_converts_units(tmp_path):
 
 
 def run_cable(library):
-    return ProcedureRunner(library, library.procedures["cable_CAB-DUT-0002"], AutoOperator(), today=TODAY, seed=2).run()
+    return ProcedureRunner(library, library.procedures["cable_292_mascara"], AutoOperator(), today=TODAY, seed=2).run()
 
 
 def test_uncertainty_is_pending_until_the_conditions_are_loaded(library, tmp_path):
@@ -136,7 +136,7 @@ def test_temperature_outside_the_reference_range_adds_its_component(library, tmp
 
 def test_lisn_recalculation_checks_the_calibration_on_the_day_of_the_test(library, tmp_path):
     renew_calibration(library, "VNA-BF-01")
-    record = ProcedureRunner(library, library.procedures["lisn_LISN-0001"], AutoOperator(), today=E5061B_VALID_DAY, seed=1).run().record
+    record = ProcedureRunner(library, library.procedures["lisn_cispr16"], AutoOperator(), today=E5061B_VALID_DAY, seed=1).run().record
     assert is_pending(record) and record.uncertainty["dia_comprobacion"] == "2026-07-15"
     warnings = record.uncertainty.get("avisos")
     load_ambient_conditions(library, record, tph_workbook(tmp_path / "tph.xlsx", record.started, record.finished))
@@ -166,8 +166,8 @@ def test_package_keeps_all_the_information_of_the_test(library, tmp_path):
         s2p = package.read(f"{root}/{s2p_name}").decode("utf-8")
     assert f"Inicio: {record.started:%Y-%m-%d %H:%M:%S}" in summary and f"Fin: {record.finished:%Y-%m-%d %H:%M:%S}" in summary
     assert "PENDIENTES: no se ha cargado el fichero de la sonda TPH" in summary and "Estado: PENDIENTE" in summary
-    assert setup["setup"]["id"] == record.setup["id"] and {e["id"] for e in setup["equipos"]} >= {"VNA-01", "CAB-DUT-0002"}
-    assert template["id"] == "cable_CAB-DUT-0002" and template["hardware_setup"] == record.setup["id"]
+    assert setup["setup"]["id"] == record.setup["id"] and {e["id"] for e in setup["equipos"]} >= {"VNA-01", "LE9101.002"}
+    assert template["id"] == "cable_292_mascara" and template["hardware_setup"] == record.setup["id"]
     # the traces as measured: the display smoothing of the template (S11, S22: 1 %) is not applied
     assert template["barrido"]["trazas"]["S11"]["suavizado_pct"] == 1
     path = tmp_path / "medida.s2p"
@@ -189,4 +189,4 @@ def test_package_of_a_test_without_snapshots(library, tmp_path):
     with zipfile.ZipFile(save_test_package(record, tmp_path / "antiguo.zip")) as package:
         template = yaml.safe_load(io.BytesIO(package.read(f"{record.id}/{TEMPLATE_SNAPSHOT}")))
         setup = yaml.safe_load(io.BytesIO(package.read(f"{record.id}/{SETUP_SNAPSHOT}")))
-    assert template["id"] == "cable_CAB-DUT-0002" and setup["setup"]["id"] == record.setup["id"]
+    assert template["id"] == "cable_292_mascara" and setup["setup"]["id"] == record.setup["id"]

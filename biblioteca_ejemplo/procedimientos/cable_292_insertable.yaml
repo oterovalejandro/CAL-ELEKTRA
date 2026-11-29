@@ -1,17 +1,18 @@
-# Plantilla de ensayo: calibración del cable 2,92 mm insertable CAB-DUT-0003
+# Plantilla de ensayo del grupo (EUT por defecto: el cable 2,92 mm insertable LE9101.003)
 # con el setup de cables de medida (TOSM). Su modelo tiene la máscara de 1 m y
 # el cable mide 1,2 m: es el ejemplo de FALLA.
 formato: calelektra/procedimiento@0.3
-id: cable_CAB-DUT-0003
-nombre: Calibración cable 2,92 mm insertable CAB-DUT-0003 (CLIENTE-3001)
+id: cable_292_insertable
+nombre: Cable 2,92 mm insertable (TOSM en los cables de medida)
 version: "1.0"
 estado: borrador
 descripcion: >
   Calibración TOSM en el extremo de los cables de medida, medida de los
   parámetros S del cable insertable y pasa / falla frente a su modelo.
 algoritmo: vna_2_puertos
-hardware_setup: componente_292_tosm
-eut: CAB-DUT-0003
+grupo: cable_coaxial_292                 # plantilla del grupo: los EUT de este grupo
+hardware_setup: componente_292_tosm   # setup preferido (al lanzar se elige entre los compatibles)
+eut: LE9101.003                # EUT por defecto (para probar la plantilla sin servicio)
 barrido:
   potencia_dbm: -10
   ifbw: 1 kHz

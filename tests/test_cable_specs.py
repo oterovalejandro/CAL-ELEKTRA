@@ -133,7 +133,7 @@ def test_evaluation_inside_the_nominal_range_and_record():
 
 
 def test_cable_test_by_formula(library):
-    template = library.procedures["cable_CAB-DUT-0004"]
+    template = library.procedures["cable_292_formula"]
     assert template.cable_tolerances == CableTolerances(perdidas_insercion_db=0.5, vswr_pct=10)
     plan = prepare_run(library, template, TODAY)
     assert plan.ok and plan.cable_spec is not None and plan.cable_spec.length_m == 1.5
@@ -186,7 +186,7 @@ def test_nominal_delay_from_the_datasheet():
 
 
 def test_sucoflex_from_its_datasheet(library):
-    template = library.procedures["cable_CAB-DUT-0005"]
+    template = library.procedures["cable_sucoflex_118"]
     renew_calibration(library, "KIT-N-01")
     plan = prepare_run(library, template, TODAY)
     assert plan.ok and plan.cable_delay.nominal_ns == pytest.approx(12.9)
@@ -200,7 +200,7 @@ def test_sucoflex_from_its_datasheet(library):
     assert delay["nominal_ns"] == 12.9 and delay["diferencia_ns"] == pytest.approx(0.096, abs=1e-3)
     assert [r.details for r in operator.requests if r.step == "medida"] == [["Radio de curvatura mínimo del cable: 70 mm al moverlo, 50 mm fijo"]]
     # the delay of the N cable measured on the same list (10 MHz, then 100 MHz steps) is no longer aliased
-    record = ProcedureRunner(library, library.procedures["cable_CAB-DUT-0001"], AutoOperator(), today=TODAY, seed=1).run().record
+    record = ProcedureRunner(library, library.procedures["cable_coaxial_n"], AutoOperator(), today=TODAY, seed=1).run().record
     assert record.results["retardo_ns"] == pytest.approx(2.0 / (0.7 * 299792458) * 1e9, abs=1e-3)
 
 
@@ -208,5 +208,5 @@ def test_impedance_of_the_cable_against_the_vna(library):
     model = library.models["hs_sucoflex_118_a"]
     model.values["impedancia_nominal_ohm"] = 75.0
     library.save_model(model)
-    plan = prepare_run(library, library.procedures["cable_CAB-DUT-0005"], TODAY)
+    plan = prepare_run(library, library.procedures["cable_sucoflex_118"], TODAY)
     assert any(i.code == "ensayo.impedancia" and "75 Ω" in i.message and "50 Ω" in i.message for i in plan.issues)

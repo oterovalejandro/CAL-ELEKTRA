@@ -10,10 +10,10 @@ def test_example_library_loads_cleanly(library: Library):
     assert {"vna", "cable_medida", "antena", "posicionador"} <= set(library.categories)
     assert "rs_znb43" in library.models
     assert set(library.templates) == {"camino_rf_2p_s", "camino_rf_2p_s21", "impedancia_1p", "acoplador_4p", "sac_nsa", "sac_svswr"}
-    assert {"cable_CAB-DUT-0002", "cable_CAB-DUT-0003", "cable_CAB-DUT-0001", "lisn_LISN-0001"} <= set(library.procedures)
-    assert {"transmision_CAB-DUT-0001", "acoplador_ACP-0001"} <= set(library.procedures)
-    assert library.procedures["cable_CAB-DUT-0002"].setup_id == "cable_vna_292"  # a test template calls a hardware setup…
-    assert library.procedures["cable_CAB-DUT-0002"].eut_id == "CAB-DUT-0002"  # … and defines the EUT
+    assert {"cable_292_mascara", "cable_292_insertable", "cable_coaxial_n", "lisn_cispr16"} <= set(library.procedures)
+    assert {"transmision_coaxial_n", "acoplador_2_18ghz_20db"} <= set(library.procedures)
+    assert library.procedures["cable_292_mascara"].setup_id == "cable_vna_292"  # a test template calls a hardware setup…
+    assert library.procedures["cable_292_mascara"].eut_id == "LE9101.002"  # … and defines the EUT
     assert library.tests() == []
 
 

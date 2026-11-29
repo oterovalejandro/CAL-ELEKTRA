@@ -21,6 +21,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_serializer, field_validator, model_validator
 
 from calelektra.catalog.model import LEGACY_COUPLER_PORTS
+from calelektra.core.fields import FrequencyRangeField
 from calelektra.core.units import format_frequency, parse_frequency
 
 ALGORITHMS = {
@@ -219,8 +220,14 @@ class ProcedureTemplate(BaseModel):
     status: str | None = Field(default=None, alias="estado")
     description: str | None = Field(default=None, alias="descripcion")
     algorithm: Literal["vna_2_puertos", "vna_transmision", "vna_1_puerto", "vna_acoplador"] = Field(alias="algoritmo")
-    setup_id: str | None = Field(default=None, alias="hardware_setup")  # configured setup: bench and frequencies
-    eut_id: str | None = Field(default=None, alias="eut")  # equipment to calibrate; its model gives the specifications
+    group_id: str | None = Field(default=None, alias="grupo")  # the group of its EUT (catalogo/grupos/)
+    # frequencies of the test: those of the hardware setup, reduced to this range (never widened)
+    test_range: FrequencyRangeField | None = Field(default=None, alias="rango_ensayo")
+    # acceptance criteria of a directional coupler: tolerance of the coupling, directivity, IL, isolation, RL
+    coupler_criteria: dict[str, float] = Field(default_factory=dict, alias="criterios_acoplador")
+    # preferred hardware setup (the one chosen by default among those compatible) and EUT by default
+    setup_id: str | None = Field(default=None, alias="hardware_setup")
+    eut_id: str | None = Field(default=None, alias="eut")
     # ports of the EUT on P1, P2… (empty: the order of its category, e.g. A, B of a cable)
     eut_ports: list[str] = Field(default_factory=list, alias="puertos_eut")
     # directional coupler: port pairs measured, (port on P1, port on P2); empty: In–Out, In–Coupl. Fwd, Out–Coupl. Fwd

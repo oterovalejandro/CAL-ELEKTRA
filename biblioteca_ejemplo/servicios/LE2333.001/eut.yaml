@@ -1,0 +1,9 @@
+# EUT del certificado de ejemplo del laboratorio LE2333.001_2026_10.
+formato: calelektra/eut@0.3
+referencia: LE2333.001
+denominacion: Cable Sucoflex 526s 3.5mm-3.5mm
+fabricante: Huber+Suhner
+modelo: SF526S/11PC35/11PC35/2500mm
+numero_serie: '682138001'
+grupo: sucoflex_526s
+modelo_catalogo: hs_sucoflex_526s_35mm

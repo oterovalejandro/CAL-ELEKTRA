@@ -52,10 +52,14 @@ class TestFolderTree(QTreeWidget):
         current = Path(select) if select is not None else self.current_folder()
         self.blockSignals(True)
         self.clear()
-        for index, root in enumerate(self.library.test_roots()):
-            external = index > 0
-            name = "Ensayos de la biblioteca" if not external else root.name or str(root)
-            item = self._item(root, name, "biblioteca" if not external else "carpeta_externa")
+        for root in self.library.test_roots():
+            if root == self.library.tests_folder:
+                name, icon_name = "Ensayos de la biblioteca", "biblioteca"
+            elif root == self.library.services_folder:
+                name, icon_name = "Servicios (por referencia LE)", "ensayos"
+            else:
+                name, icon_name = root.name or str(root), "carpeta_externa"
+            item = self._item(root, name, icon_name)
             if not root.is_dir():
                 item.setForeground(0, style.ERROR)
                 item.setToolTip(0, f"{root}\nNo se encuentra la carpeta")
@@ -103,7 +107,7 @@ class TestFolderTree(QTreeWidget):
             self.setCurrentItem(item)
 
     def is_external_root(self, folder: Path | None) -> bool:
-        return folder is not None and Path(folder) in self.library.test_roots()[1:]
+        return folder is not None and Path(folder) in self.library.test_roots()[2:]
 
     # ── actions ────────────────────────────────────────────────────────────
     def create_folder(self) -> Path | None:

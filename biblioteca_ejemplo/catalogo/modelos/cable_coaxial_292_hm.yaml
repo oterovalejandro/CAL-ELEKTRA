@@ -1,9 +1,10 @@
 # Modelo de EUT de ejemplo: cable 2,92 mm hembra–macho (insertable) de 1 m.
-# Máscara SINTÉTICA de 1 m. El cable de ejemplo CAB-DUT-0003 mide 1,2 m y no
+# Máscara SINTÉTICA de 1 m. El cable de ejemplo LE9101.003 mide 1,2 m y no
 # la cumple: es el ejemplo de FALLA.
 formato: calelektra/modelo@0.3
 id: cable_coaxial_292_hm
 categoria: cable
+grupo: cable_coaxial_292
 fabricante: Genérico
 modelo: Cable coaxial 2,92 mm (h) – 2,92 mm (m), 40 GHz, 1 m (insertable)
 campos:

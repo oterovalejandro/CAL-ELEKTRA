@@ -35,6 +35,7 @@ from calelektra.gui.icons import icon
 from calelektra.gui.import_measurements import ImportMeasurementsDialog
 from calelektra.gui.inventory_view import InventoryView
 from calelektra.gui.procedures_view import ProceduresView
+from calelektra.gui.services_view import ServicesView
 from calelektra.gui.setup_editor import SetupEditor
 from calelektra.gui.setups_view import SetupsView
 from calelektra.gui.sparam_viewer import FILE_FILTER as SPARAM_FILTER
@@ -42,13 +43,13 @@ from calelektra.gui.sparam_viewer import SParamViewer
 from calelektra.gui.test_window import LaunchTestDialog, TestWindow
 from calelektra.gui.tests_view import TestsView
 from calelektra.instruments.factory import is_simulated
-from calelektra.procedures.importing import import_sources
 from calelektra.procedures.record import TestRecord
 from calelektra.setups.model import ConfiguredSetup
 
 RAIL_ICON_SIZE = 44  # the icon of the application on the rail
 SECTIONS = [
     ("inicio", "Inicio", "inicio"),
+    ("servicios", "Servicios", "certificado"),
     ("ensayos", "Ensayos", "ensayos"),
     ("procedimientos", "Plantillas\nde ensayo", "procedimientos"),
     ("setups", "Hardware\nsetups", "setups"),
@@ -65,6 +66,7 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(1100, 700)
 
         self.home = HomeView(library)
+        self.services_view = ServicesView(library)
         self.tests_view = TestsView(library)
         self.procedures_view = ProceduresView(library)
         self.setups_view = SetupsView(library)
@@ -72,6 +74,7 @@ class MainWindow(QMainWindow):
         self.catalog = CatalogView(library)
         self.pages: dict[str, QWidget] = {
             "inicio": self.home,
+            "servicios": self.services_view,
             "ensayos": self.tests_view,
             "procedimientos": self.procedures_view,
             "setups": self.setups_view,
@@ -257,6 +260,11 @@ class MainWindow(QMainWindow):
         self.procedures_view.edit_model.connect(self.edit_model)
         self.procedures_view.open_setup.connect(self.open_setup)
         self.procedures_view.procedures_changed.connect(lambda: self._library_changed(skip=self.procedures_view))
+        self.services_view.launch_test.connect(lambda reference: self.launch_test(service=reference))
+        self.services_view.import_test.connect(lambda reference: self.import_measurements(service=reference))
+        self.services_view.open_test.connect(self.open_test_folder)
+        self.services_view.repeat_test.connect(self.repeat_test)
+        self.services_view.services_changed.connect(lambda: self._library_changed(skip=self.services_view))
         self.tests_view.launch_test.connect(lambda folder: self.launch_test(folder=folder))
         self.tests_view.import_test.connect(lambda folder: self.import_measurements(folder=folder))
         self.tests_view.open_test.connect(self.open_test_folder)
@@ -341,8 +349,8 @@ class MainWindow(QMainWindow):
         if index >= 0:
             self.workspace.setTabText(index, self._editor_title(editor))
 
-    def launch_test(self, procedure_id: str | None = None, folder: Path | None = None) -> TestWindow | None:
-        """Launch a test template in a folder: the run creates the test (the record of the measurement)."""
+    def launch_test(self, procedure_id: str | None = None, folder: Path | None = None, service: str | None = None) -> TestWindow | None:
+        """Launch a test template in a service (or in a folder): the run creates the test (the record of the measurement)."""
         if not self.library.procedures:
             QMessageBox.information(self, "Lanzar ensayo", "La biblioteca no tiene plantillas de ensayo.")
             return None
@@ -350,7 +358,10 @@ class MainWindow(QMainWindow):
             folder = self.tests_view.folders.current_folder()
         if procedure_id is None and self.current_section() == "procedimientos":
             procedure_id = self.procedures_view._current_id()
-        dialog = LaunchTestDialog(self.library, procedure_id, folder, parent=self)
+        if service is None and self.current_section() == "servicios":
+            current = self.services_view.current_service()
+            service = current.reference if current is not None and current.status != "cerrado" else None
+        dialog = LaunchTestDialog(self.library, procedure_id, folder, parent=self, service=service)
         if not dialog.exec():
             return None
         procedure = dialog.current_procedure()
@@ -364,6 +375,9 @@ class MainWindow(QMainWindow):
                 dialog.name.text().strip(),
                 dialog.operator.text().strip(),
                 dialog.automatic.isChecked(),
+                setup=dialog.current_setup_id(),
+                eut=dialog.current_eut_id(),
+                service=dialog.current_service(),
             )
         )
         window.start()
@@ -375,13 +389,17 @@ class MainWindow(QMainWindow):
         folder: Path | None = None,
         files: dict[str, Path] | None = None,
         measured: datetime | None = None,
+        service: str | None = None,
     ) -> TestWindow | None:
-        """Import measurement files with a test template: the import creates the test and post-processes them."""
+        """Import measurement files with a test template (in a service): the import creates the test and post-processes them."""
         if folder is None and self.current_section() == "ensayos":
             folder = self.tests_view.folders.current_folder()
         if procedure_id is None and self.current_section() == "procedimientos":
             procedure_id = self.procedures_view._current_id()
-        dialog = ImportMeasurementsDialog(self.library, procedure_id, folder, parent=self, files=files, measured=measured)
+        if service is None and self.current_section() == "servicios":
+            current = self.services_view.current_service()
+            service = current.reference if current is not None and current.status != "cerrado" else None
+        dialog = ImportMeasurementsDialog(self.library, procedure_id, folder, parent=self, files=files, measured=measured, service=service)
         if dialog.procedure.count() == 0:
             QMessageBox.information(self, "Importar medidas", dialog.EMPTY)
             return None
@@ -399,6 +417,9 @@ class MainWindow(QMainWindow):
                 dialog.operator.text().strip(),
                 imports=dialog.imports(),
                 measured=dialog.measured(),
+                setup=dialog.current_setup_id(),
+                eut=dialog.current_eut_id(),
+                service=dialog.current_service(),
             )
         )
         window.start()
@@ -427,19 +448,19 @@ class MainWindow(QMainWindow):
         return self.open_test_record(record)
 
     def repeat_test(self, folder: str | Path) -> TestWindow | None:
-        """Launch the template of a test again, in the same folder."""
+        """Repeat a test with the same configuration (its kept template and hardware setup, its EUT and service).
+
+        An imported test is imported again from the copies of its files. If the template or the setup have a newer
+        version, the window says so (the repetition uses the kept one).
+        """
         try:
             record = self.library.load_test(Path(folder))
         except LibraryError as exc:
             QMessageBox.warning(self, "Repetir ensayo", str(exc))
             return None
-        if (record.template_id or "") not in self.library.procedures:
-            QMessageBox.warning(self, "Repetir ensayo", f"La plantilla «{record.template_id}» ya no existe en la biblioteca.")
-            return None
-        if record.imported:  # the copies of its files, with the time of their measurement
-            files, measured = import_sources(record)
-            return self.import_measurements(record.template_id, record.folder.parent if record.folder else None, files, measured)
-        return self.launch_test(record.template_id, record.folder.parent if record.folder else None)
+        window = self.open_test_record(record)
+        window.start()
+        return window
 
     def new_template(self, setup_id: str) -> None:
         """New test template that calls a hardware setup."""
@@ -463,6 +484,7 @@ class MainWindow(QMainWindow):
     def _tests_changed(self, folder: str) -> None:
         self.tests_view.folders.reload()
         self.tests_view.reload(select=folder)
+        self.services_view.reload()
         self.home.reload()
 
     def _record_changed(self, folder: str) -> None:
@@ -471,6 +493,7 @@ class MainWindow(QMainWindow):
             if window.record is not None and window.record.folder == Path(folder) and window is not self.sender():
                 window.reload_record()
         self.tests_view.reload(select=folder)
+        self.services_view.reload()  # a certificate issues a version of the report of the service
         self.home.reload()
 
     def show_test(self, folder: str) -> None:

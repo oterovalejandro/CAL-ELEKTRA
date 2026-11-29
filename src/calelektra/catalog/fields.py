@@ -56,7 +56,9 @@ TYPE_NAMES = {
     "familia_conector": "familia de conector",
     "fecha": "fecha",
 }
-LEVEL_NAMES = {"modelo": "modelo", "equipo": "equipo", "ambos": "modelo o equipo"}
+# ``modelo``: the group or the model; ``equipo``: each unit (an equipment of the inventory or an EUT); ``ambos``: any of them.
+# An EUT may also give its own value of a model field (its own nominal values: ``eut`` below).
+LEVEL_NAMES = {"modelo": "grupo o modelo", "equipo": "unidad", "ambos": "grupo, modelo o unidad"}
 
 
 class FieldError(ValueError):
@@ -79,6 +81,11 @@ class FieldSpec(BaseModel):
     description: str | None = Field(default=None, alias="descripcion")
 
     def allowed_in(self, where: str) -> bool:
+        """Can the value be given at this level: ``grupo`` (as a model), ``modelo``, ``equipo`` or ``eut`` (any field)?"""
+        if where == "eut":
+            return True
+        if where == "grupo":
+            where = "modelo"
         return self.level == "ambos" or self.level == where
 
 
@@ -219,7 +226,7 @@ class ResolvedField:
     key: str
     spec: FieldSpec
     value: Any
-    source: str | None  # "equipo" | "modelo" | "defecto" | None
+    source: str | None  # "equipo" | "eut" | "modelo" | "grupo" | "defecto" | None
 
     @property
     def text(self) -> str:
@@ -227,14 +234,26 @@ class ResolvedField:
 
 
 def resolve(
-    specs: dict[str, FieldSpec], model_values: dict[str, Any], equipment_values: dict[str, Any] | None = None
+    specs: dict[str, FieldSpec],
+    model_values: dict[str, Any],
+    equipment_values: dict[str, Any] | None = None,
+    group_values: dict[str, Any] | None = None,
 ) -> dict[str, ResolvedField]:
-    """Effective value of every field: equipment (if allowed) → model (if allowed) → default."""
-    equipment_values = equipment_values or {}
+    """Effective value of every field: equipment (if allowed) → model (if allowed) → group → default."""
+    return resolve_layers(specs, [("equipo", equipment_values), ("modelo", model_values), ("grupo", group_values)])
+
+
+def resolve_layers(specs: dict[str, FieldSpec], layers: list[tuple[str, dict[str, Any] | None]]) -> dict[str, ResolvedField]:
+    """Effective value of every field: the first layer that gives it (where its level allows it), then the default.
+
+    Layers: ``equipo`` (a unit of the inventory), ``eut`` (an equipment under calibration: any field), ``modelo``
+    and ``grupo``; the source of each value is the name of its layer (or ``defecto``).
+    """
     resolved: dict[str, ResolvedField] = {}
     for key, spec in specs.items():
         value, source = None, None
-        for where, values in (("equipo", equipment_values), ("modelo", model_values)):
+        for where, values in layers:
+            values = values or {}
             if key in values and values[key] is not None and spec.allowed_in(where):
                 try:
                     value, source = coerce(spec, values[key]), where
@@ -266,7 +285,7 @@ def validate_values(
             add(Severity.WARNING, "campo.desconocido", f"el campo «{key}» no está definido en la categoría")
             continue
         if not spec.allowed_in(where):
-            other = "equipo" if where == "modelo" else "modelo"
+            other = "equipo" if where in ("modelo", "grupo") else "modelo"
             add(Severity.WARNING, "campo.nivel", f"«{spec.label}» se define en el {other}, no en el {where}; se ignora")
             continue
         try:

@@ -179,10 +179,10 @@ def test_spec_file_validation():
 
 
 def test_specifications_belong_to_the_model_of_the_eut(library, tmp_path):
-    specs = library.specifications_of(library.equipment["CAB-DUT-0002"])
+    specs = library.specifications_of(library.euts["LE9101.002"])
     assert [spec.name for spec, _ in specs] == ["Pérdidas de inserción máximas", "Pérdidas de retorno mínimas"]
     assert all(path == (library.root / "catalogo/especificaciones/cable_292_0m5_mascara.s2p").resolve() for _, path in specs)
-    assert library.specifications_of(library.equipment["LISN-0001"]) == []
+    assert library.specifications_of(library.euts["LE9201.001"]) == []
     source = tmp_path / "nueva.s2p"
     write_touchstone(source, Touchstone(2, np.array([1e9, 2e9]), np.full((2, 2, 2), 0.5 + 0j)))
     reference = library.copy_spec_file(source)
@@ -197,22 +197,22 @@ def test_specifications_belong_to_the_model_of_the_eut(library, tmp_path):
 
 # ── tests: records of launched templates ───────────────────────────────────
 def test_test_folders_and_external_roots(library, tmp_path):
-    procedure = library.procedures["cable_CAB-DUT-0001"]
+    procedure = library.procedures["cable_coaxial_n"]
     first = library.new_test_record(library.tests_folder / "2026" / "cliente A", "Cable 1", procedure, "ana")
     second = library.new_test_record(library.tests_folder / "2026" / "cliente A", "Cable 1", procedure, "ana")
     assert first.folder.name == "Cable_1" and second.folder.name == "Cable_1_2" and first.status == "en_curso"
-    assert library.load_test(first.folder).template["eut"] == "CAB-DUT-0001"
+    assert library.load_test(first.folder).template["eut"] == "LE9101.001"
     assert library.test_folders(library.tests_folder) == [library.tests_folder / "2026"]
     assert library.new_test_id(tmp_path, "Cable 2,92 mm nº 3 — Verificación") == "Cable_2_92_mm_no_3_Verificacion"
     external = tmp_path / "red" / "ensayos"
     external.mkdir(parents=True)
     library.add_test_root(external)
-    assert library.test_roots() == [library.tests_folder, external.resolve()]
+    assert library.test_roots() == [library.tests_folder, library.services_folder, external.resolve()]
     third = library.new_test_record(external, "Cable externo", procedure)
     assert {t.folder for t in library.tests()} == {first.folder, second.folder, third.folder}
     assert [t.folder for t in library.tests(external)] == [third.folder]
     library.remove_test_root(external)
-    assert library.test_roots() == [library.tests_folder]
+    assert library.test_roots() == [library.tests_folder, library.services_folder]
     library.delete_test(second)
     assert not second.folder.exists()
     with pytest.raises(LibraryError):
@@ -220,10 +220,10 @@ def test_test_folders_and_external_roots(library, tmp_path):
 
 
 def test_setups_and_equipment_used_by_templates_are_protected(library):
-    assert library.templates_using(setup_id="cable_vna_292") == ["cable_CAB-DUT-0002", "cable_CAB-DUT-0004"]
-    assert library.templates_using(equipment_id="LISN-0001") == ["lisn_LISN-0001"]
+    assert library.templates_using(setup_id="cable_vna_292") == ["cable_292_formula", "cable_292_mascara"]
+    assert library.templates_using(equipment_id="LE9201.001") == ["lisn_cispr16"]
     with pytest.raises(LibraryError, match="plantillas de ensayo"):
         library.delete_setup("cable_vna_292")
     with pytest.raises(LibraryError, match="EUT"):
-        library.delete_equipment("CAB-DUT-0003")
+        library.delete_equipment("LE9101.003")
     assert "cable_vna_292" in library.setups

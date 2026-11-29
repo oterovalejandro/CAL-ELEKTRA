@@ -291,7 +291,7 @@ def test_the_kit_in_the_library(library):
     assert "975" not in issues["patron.danado"].message and "OPEN -M-" in issues["patron.danado"].message
     # in a setup: planes N female need male standards
     library.setups["cable_N_18G"].assignments["kit_cal"] = "KIT-N-02"
-    analysis = analyze_setup(setup_with_dut(library, "cable_N_18G", "CAB-DUT-0001"), library, TODAY)
+    analysis = analyze_setup(setup_with_dut(library, "cable_N_18G", "LE9101.001"), library, TODAY)
     messages = [i.message for i in analysis.issues if i.severity is Severity.ERROR]
     assert any("necesita estándares macho" in m and "KIT-N-02" in m for m in messages)
     assert "patron.danado" in {i.code for i in analysis.issues if i.severity is Severity.WARNING}

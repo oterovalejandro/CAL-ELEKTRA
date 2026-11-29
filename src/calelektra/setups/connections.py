@@ -119,7 +119,7 @@ def resolve_endpoint(
 ) -> ResolvedEndpoint:
     role = template.roles.get(endpoint.role)
     ids = setup.ids_for(endpoint.role, segment if role is not None and role.per_segment else None)
-    equipment = library.equipment.get(ids[0]) if ids else None
+    equipment = library.unit(ids[0]) if ids else None
     if equipment is None:
         return ResolvedEndpoint(endpoint, None, None, False)
     if endpoint.port is None:
@@ -256,7 +256,7 @@ def _design_normalization(
     a, b = first.connector, second.connector
     through_role = template.vna_calibration.get("through")
     through_ids = setup.ids_for(through_role, segment) if through_role else []
-    through = library.equipment.get(through_ids[0]) if through_ids else None
+    through = library.unit(through_ids[0]) if through_ids else None
     design.method, design.through = "normalizacion", through
     if through is not None:
         design.reason = (
@@ -295,7 +295,7 @@ def design_calibration(
     allowed = [m for m in (template.vna_calibration.get("metodos") or []) if m in PORT_CALIBRATION_METHODS]
     planes = reference_planes(template, setup, library, segment)
     vna_ids = setup.ids_for("vna")
-    vna = library.equipment.get(vna_ids[0]) if vna_ids else None
+    vna = library.unit(vna_ids[0]) if vna_ids else None
     if not allowed:
         reason = "La plantilla no calibra los puertos del VNA"
         if template.vna_calibration.get("metodos"):
@@ -358,7 +358,7 @@ def design_calibration(
 
     kit_role = template.vna_calibration.get("kit")
     kit_ids = setup.ids_for(kit_role) if kit_role else []
-    kit = library.equipment.get(kit_ids[0]) if kit_ids else None
+    kit = library.unit(kit_ids[0]) if kit_ids else None
     if kit is None:
         families = sorted({FAMILIES[c.family] for c in design.connectors.values()})
         add(

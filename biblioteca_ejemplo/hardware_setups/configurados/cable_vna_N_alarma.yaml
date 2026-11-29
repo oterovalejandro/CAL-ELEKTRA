@@ -1,6 +1,6 @@
 # Ejemplo con ALARMA de conectores: sin cables en los caminos los planos son los
 # puertos 2,92 mm macho del ZNB43 y el kit N no sirve para ellos. Un cable N
-# (p. ej. CAB-DUT-0001, N macho–macho) tampoco se podría conectar: la
+# (p. ej. LE9101.001, N macho–macho) tampoco se podría conectar: la
 # comprobación de la plantilla de ensayo lo indica. Para cables N, use un setup
 # con cables de medida N en los caminos (cable_N_18G).
 formato: calelektra/setup@0.4

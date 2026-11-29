@@ -168,8 +168,7 @@ class ResolvedPath:
             item: dict[str, Any] = {"posicion": element.index, "id": element.equipment_id}
             equipment = element.equipment
             if equipment is not None:
-                model = library.model_of(equipment)
-                item["modelo"] = model.display_name if model else equipment.model_id
+                item["modelo"] = library.identity_of(equipment)[2]
                 item["categoria"] = element.category
                 if equipment.serial_number:
                     item["numero_serie"] = equipment.serial_number
@@ -211,7 +210,7 @@ def resolve_paths(template: SetupTemplate, setup: ConfiguredSetup, library: Libr
     """The paths of the template filled with the equipment of the setup."""
     vna_role = vna_role_of(template)
     vna_ids = setup.ids_for(vna_role) if vna_role else []
-    vna = library.equipment.get(vna_ids[0]) if vna_ids else None
+    vna = library.unit(vna_ids[0]) if vna_ids else None
     paths = []
     for key, definition in template.paths.items():
         port = definition.port_number(key)
@@ -230,7 +229,7 @@ def _resolve_element(
     path: ResolvedPath, index: int, equipment_id: str, reversed_: bool, previous: Connector | None, library: Library
 ) -> PathElement:
     role = element_role(path.key, index)
-    equipment = library.equipment.get(equipment_id)
+    equipment = library.unit(equipment_id)
     element = PathElement(index, role, equipment_id, equipment, None, None, None, None, None)
     if equipment is None:
         return element  # reported by the role checks
@@ -333,7 +332,7 @@ def expand(
     paths = resolve_paths(template, setup, library)
     dut_role = dut_role_of(template)
     dut_ids = setup.ids_for(dut_role) if dut_role else []
-    dut = library.equipment.get(dut_ids[0]) if dut_ids else None
+    dut = library.unit(dut_ids[0]) if dut_ids else None
     ports = list(dut_ports) if dut_ports else default_dut_ports(library, dut)
     roles: dict[str, Role] = {}
     vna_role = vna_role_of(template)

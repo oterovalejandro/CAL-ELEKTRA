@@ -1,11 +1,19 @@
-"""Equipment catalogue: categories → models → equipment (physical units).
+"""Equipment catalogue: categories → groups → models → units.
 
 YAML keys are Spanish (they are the lab-facing data format); Python attribute
 names are English and map to the YAML keys through aliases.
 
 Each category declares its typed fields (``campos``, see ``catalog/fields.py``).
-Models hold the values common to a model; equipment holds its own values and,
-where the field level allows it, overrides the model.
+A group gathers the models that share what matters to a hardware setup and to
+the acceptance criteria (a family of cables, the LISN of a standard, the
+directional couplers of a range and a coupling): its values are common to
+them. Models hold the values common to a model; a unit holds its own values
+and, where the field level allows it, overrides the model and the group.
+
+Units are of two kinds: the equipment of the inventory (``Equipment``: the
+bench of the laboratory) and the equipment under calibration (``Eut``: it is
+identified by its LE reference, belongs to a group and may have its own
+nominal values; it never enters the inventory, see ``services/``).
 
 The S-parameter specifications of a model (``especificaciones_s``: S2P/S1P
 files and how to compare a measurement with them) give the pass / fail of
@@ -24,7 +32,7 @@ from typing import Any, Literal
 
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, PrivateAttr, field_validator, model_validator
 
-from calelektra.catalog.fields import FieldSpec, ResolvedField, resolve
+from calelektra.catalog.fields import FieldSpec, ResolvedField, resolve_layers
 from calelektra.kits.model import KitStandard, UnitStandard
 
 FORMAT_PREFIX = "calelektra/"
@@ -170,10 +178,50 @@ def _values_field() -> Any:
     )
 
 
+class EquipmentGroup(CatalogItem):
+    """Models that share what matters to a hardware setup and to the acceptance criteria.
+
+    Cables by family (SUCOFLEX 118), LISN by standard, directional couplers by range and coupling. Its values
+    (``campos``) are those of the model level, common to its models and EUT; ``conectores`` are the connector
+    families of its units (the hardware setups that can calibrate them).
+    """
+
+    format: str = Field(default=f"calelektra/grupo@{FORMAT_VERSION}", alias="formato")
+    id: str
+    name: str = Field(alias="nombre")
+    category: str = Field(alias="categoria")
+    criterion: str | None = Field(default=None, alias="criterio")  # what defines it: familia, norma, rango y acoplamiento…
+    description: str | None = Field(default=None, alias="descripcion")
+    connectors: list[str] = Field(default_factory=list, alias="conectores")
+    values: dict[str, Any] = _values_field()
+    s_specifications: list[SpecFile] = Field(default_factory=list, alias="especificaciones_s")  # common pass / fail
+    documents: list[Any] = Field(default_factory=list, alias="documentos")
+
+    @field_validator("connectors", mode="before")
+    @classmethod
+    def _families(cls, value: Any) -> Any:
+        from calelektra.core.connectors import ConnectorError, family_key
+
+        if isinstance(value, str):
+            value = [value]
+        families = []
+        for item in value or []:
+            try:
+                families.append(family_key(str(item)))
+            except ConnectorError as exc:
+                raise ValueError(str(exc)) from exc
+        return families
+
+    @property
+    def display_name(self) -> str:
+        return self.name
+
+
 class EquipmentModel(CatalogItem):
     format: str = Field(default=f"calelektra/modelo@{FORMAT_VERSION}", alias="formato")
     id: str
     category: str = Field(alias="categoria")
+    group_id: str | None = Field(default=None, alias="grupo")  # the group it belongs to (catalogo/grupos/)
     manufacturer: str = Field(alias="fabricante")
     designation: str = Field(alias="modelo")
     variant: str | None = Field(default=None, alias="variante")
@@ -274,8 +322,58 @@ class Equipment(CatalogItem):
         return bool(self.connection and self.connection.simulated)
 
 
-def resolved_fields(category: Category, model: EquipmentModel, equipment: Equipment | None = None) -> dict[str, ResolvedField]:
-    return resolve(category.fields, model.values, equipment.values if equipment else None)
+class Eut(Equipment):
+    """An equipment under calibration: its identification (that of the first page of the report) and its own data.
+
+    Identified by its LE reference (the folder of its services, ``servicios/<LE>/eut.yaml``); it belongs to a
+    group and, optionally, to a model of the catalogue. Its own values (``campos``) may give any field: its
+    connectors, its length and, if it has them, its own nominal values; ``tolerancias_cable`` and the values of the
+    acceptance criteria of a coupler given here replace those of the test template.
+    """
+
+    format: str = Field(default=f"calelektra/eut@{FORMAT_VERSION}", alias="formato")
+    id: str = Field(alias="referencia")  # LE reference of the EUT (LEXXXX.NNN), written by the operator
+    model_id: str | None = Field(default=None, alias="modelo_catalogo")  # optional model of the catalogue
+    reference: str | None = Field(default=None, exclude=True)  # = id (its LE reference)
+    status: str | None = Field(default=None, exclude=True)
+    manufacturer: str | None = Field(default=None, alias="fabricante")
+    designation: str | None = Field(default=None, alias="modelo")  # as on the first page of the report
+    group_id: str = Field(alias="grupo")
+    cable_tolerances: dict[str, Any] | None = Field(default=None, alias="tolerancias_cable")  # own tolerances
+    s_specifications: list[SpecFile] = Field(default_factory=list, alias="especificaciones_s")  # own pass / fail files
+
+    @model_validator(mode="after")
+    def _reference(self) -> "Eut":
+        self.reference = self.id
+        return self
+
+    @property
+    def folder(self) -> Path | None:
+        return self.source_path.parent if self.source_path else None
+
+    def identification(self) -> dict[str, str]:
+        """The data of the first page of the report."""
+        return {
+            "referencia": self.id,
+            "denominacion": self.name or "",
+            "fabricante": self.manufacturer or "",
+            "modelo": self.designation or "",
+            "numero_serie": self.serial_number or "",
+        }
+
+    def to_yaml_dict(self) -> dict[str, Any]:
+        data = super().to_yaml_dict()
+        for key in ("especificaciones_s", "patrones", "parametros_s"):  # left out when empty
+            if not data.get(key):
+                data.pop(key, None)
+        return data
+
+
+def resolved_fields(
+    category: Category, model: EquipmentModel | None, equipment: Equipment | None = None, group: EquipmentGroup | None = None
+) -> dict[str, ResolvedField]:
+    unit = ("eut" if isinstance(equipment, Eut) else "equipo", equipment.values if equipment else None)
+    return resolve_layers(category.fields, [unit, ("modelo", model.values if model else None), ("grupo", group.values if group else None)])
 
 
 def parse_format(value: Any) -> tuple[str, str] | None:
@@ -292,7 +390,9 @@ __all__ = [
     "Category",
     "ConnectionSettings",
     "Equipment",
+    "EquipmentGroup",
     "EquipmentModel",
+    "Eut",
     "FieldSpec",
     "PortDef",
     "PortTemplate",

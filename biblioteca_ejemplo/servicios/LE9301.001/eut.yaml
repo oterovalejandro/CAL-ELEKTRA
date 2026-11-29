@@ -1,0 +1,9 @@
+# Acoplador direccional de un cliente (ejemplo).
+formato: calelektra/eut@0.3
+referencia: LE9301.001
+denominacion: Acoplador direccional 20 dB
+fabricante: Genérico
+modelo: Acoplador direccional 20 dB, 2 – 18 GHz
+numero_serie: 'CLIENTE-9001'
+grupo: acoplador_2_18ghz_20db
+modelo_catalogo: acoplador_n_20db

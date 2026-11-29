@@ -102,7 +102,7 @@ def test_library_keeps_the_uncertainty_file_of_each_vna(library):
 
 
 def test_cable_test_with_uncertainty(library):
-    result = ProcedureRunner(library, library.procedures["cable_CAB-DUT-0002"], AutoOperator(), today=TODAY, seed=2).run()
+    result = ProcedureRunner(library, library.procedures["cable_292_mascara"], AutoOperator(), today=TODAY, seed=2).run()
     record = result.record
     assert record.status == "completado"
     # without the ambient conditions of the test the uncertainty is provisional: no temperature component
@@ -129,7 +129,7 @@ def test_cable_test_with_uncertainty(library):
 
 
 def test_uncertainty_off_or_without_file(library):
-    template = library.procedures["cable_CAB-DUT-0002"].model_copy(deep=True)
+    template = library.procedures["cable_292_mascara"].model_copy(deep=True)
     template.uncertainty.active = False
     record = ProcedureRunner(library, template, AutoOperator(), today=TODAY, seed=2).run().record
     assert next(s for s in record.steps if s.key == "incertidumbre").status == "omitido"
@@ -137,14 +137,14 @@ def test_uncertainty_off_or_without_file(library):
 
     vna = library.equipment["VNA-01"]
     vna.uncertainty_file = None
-    plan = prepare_run(library, library.procedures["cable_CAB-DUT-0002"], TODAY)
+    plan = prepare_run(library, library.procedures["cable_292_mascara"], TODAY)
     assert any("no tiene fichero de incertidumbres" in i.message for i in plan.issues if i.severity is Severity.WARNING)
 
 
 def test_expired_e5061b_blocks_the_lisn_test_and_its_file_gives_the_uncertainty(library):
-    plan = prepare_run(library, library.procedures["lisn_LISN-0001"], TODAY)
+    plan = prepare_run(library, library.procedures["lisn_cispr16"], TODAY)
     assert any("VNA-BF-01" in i.message and "caducó" in i.message for i in plan.issues if i.severity is Severity.ERROR)
-    result = ProcedureRunner(library, library.procedures["lisn_LISN-0001"], AutoOperator(), today=E5061B_VALID_DAY, seed=1).run()
+    result = ProcedureRunner(library, library.procedures["lisn_cispr16"], AutoOperator(), today=E5061B_VALID_DAY, seed=1).run()
     record = result.record
     assert record.status == "completado"
     assert record.uncertainty["vna"].startswith("VNA-BF-01 — Keysight E5061B nº MY49408336")

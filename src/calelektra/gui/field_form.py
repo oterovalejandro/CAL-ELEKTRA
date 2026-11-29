@@ -120,14 +120,15 @@ class FieldEditor(QWidget):
 
     changed = Signal()
 
-    def __init__(self, spec: FieldSpec, inherited: str | None = None, parent: QWidget | None = None):
+    def __init__(self, spec: FieldSpec, inherited: str | None = None, parent: QWidget | None = None, origin: str = "modelo"):
         super().__init__(parent)
         self.spec = spec
+        self.inherited_text = inherited  # the value it inherits (from ``origin``), shown as its hint
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(6)
         kind = spec.type
-        hint = f"modelo: {inherited}" if inherited else ""
+        hint = f"{origin}: {inherited}" if inherited else ""
         self.widgets: list[QWidget] = []
         if kind in ("booleano", "opcion"):
             self.combo = QComboBox()
@@ -324,8 +325,15 @@ def describe(spec: FieldSpec) -> str:
     return "\n".join(parts)
 
 
+INHERITED_FROM = {"modelo": "modelo", "grupo": "grupo", "defecto": "por defecto"}  # where an inherited value comes from
+
+
 class FieldForm(QWidget):
-    """All the fields of a category that can be set at one level (``modelo`` or ``equipo``)."""
+    """All the fields of a category that can be set at one level (``grupo``, ``modelo``, ``equipo`` or ``eut``).
+
+    A unit (``equipo``) or an EUT (``eut``) shows what it inherits (from its model and its group) as the hint of
+    the fields it leaves empty; an EUT must give a required field that nothing gives it.
+    """
 
     changed = Signal()
 
@@ -352,13 +360,17 @@ class FieldForm(QWidget):
                 form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
                 groups[spec.group] = form
                 layout.addWidget(box)
-            inherited_text = None
-            if inherited and key in inherited and inherited[key].value is not None and where == "equipo":
+            inherited_text, origin = None, "modelo"
+            if inherited and key in inherited and inherited[key].value is not None and where in ("equipo", "eut"):
                 inherited_text = inherited[key].text
-            editor = FieldEditor(spec, inherited_text)
+                origin = INHERITED_FROM.get(inherited[key].source or "", "modelo")
+            editor = FieldEditor(spec, inherited_text, origin=origin)
             editor.set_value((values or {}).get(key))
             editor.changed.connect(self.changed.emit)
-            required = spec.required and (spec.level == where or (spec.level == "ambos" and not inherited_text))
+            if where == "eut":
+                required = spec.required and not inherited_text
+            else:
+                required = spec.required and (spec.level == where or (spec.level == "ambos" and not inherited_text))
             label = QLabel(spec.label + (" *" if required else ""))
             label.setToolTip(describe(spec))
             editor.setToolTip(describe(spec))

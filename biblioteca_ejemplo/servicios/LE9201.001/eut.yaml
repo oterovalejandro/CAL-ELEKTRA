@@ -1,0 +1,9 @@
+# LISN de un cliente (ejemplo).
+formato: calelektra/eut@0.3
+referencia: LE9201.001
+denominacion: LISN V-AMN de 2 líneas
+fabricante: Genérico
+modelo: LISN V-AMN de 2 líneas
+numero_serie: 'CLIENTE-5678'
+grupo: lisn_cispr16_50uh
+modelo_catalogo: lisn_2_lineas

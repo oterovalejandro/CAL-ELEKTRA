@@ -3,8 +3,9 @@
 Folder layout under the library root::
 
     catalogo/categorias/*.yaml          categories (typed fields, ports)
+    catalogo/grupos/*.yaml              groups of models (cable families, LISN standards, couplers by range)
     catalogo/modelos/*.yaml             equipment models
-    catalogo/equipos/*.yaml             physical equipment (inventory)
+    catalogo/equipos/*.yaml             physical equipment of the laboratory (inventory)
     catalogo/especificaciones/          specification files of the models: S2P/S1P for pass / fail
                                         (``especificaciones_s``) and datasheet/uncertainty YAML (stored)
     catalogo/datos_s/*.sNp              S-parameter files referenced by equipment
@@ -14,10 +15,11 @@ Folder layout under the library root::
     hardware_setups/plantillas/*.yaml   generic hardware setup templates
     hardware_setups/configurados/*.yaml configured setups (equipment and frequency points)
     hardware_setups/listas/*.csv        frequency lists of the setups
-    procedimientos/*.yaml               test templates (hardware setup + EUT + how to measure)
-    ensayos/[carpetas/]<id>/ensayo.yaml tests: records of the templates launched in folders chosen by
-                                        the user, with their files (ensayos/carpetas.yaml lists test
-                                        folders outside the library)
+    procedimientos/*.yaml               test templates (a group + acceptance criteria + how to measure)
+    servicios/<LE>/eut.yaml             equipment under calibration (outside the inventory), by LE reference
+    servicios/<LE>/<AAAA_MM>/           its services: servicio.yaml, ensayos/, certificado/ (``services/``)
+    ensayos/[carpetas/]<id>/ensayo.yaml tests outside the services, in folders chosen by the user, with
+                                        their files (ensayos/carpetas.yaml lists test folders outside the library)
 """
 
 from __future__ import annotations
@@ -36,7 +38,18 @@ import yaml
 from pydantic import BaseModel, ValidationError
 
 from calelektra.catalog.fields import ResolvedField, missing_required, validate_values
-from calelektra.catalog.model import Category, Equipment, EquipmentModel, PortDef, SpecFile, parse_format, resolved_fields
+from calelektra.catalog.model import (
+    Calibration,
+    Category,
+    Equipment,
+    EquipmentGroup,
+    EquipmentModel,
+    Eut,
+    PortDef,
+    SpecFile,
+    parse_format,
+    resolved_fields,
+)
 from calelektra.core.connectors import GENDERS, Connector
 from calelektra.core.frequency import FrequencyRange, intersect_all
 from calelektra.core.issues import Issue, Severity
@@ -60,11 +73,20 @@ from calelektra.procedures.record import RECORD_FILE, TestRecord
 from calelektra.sdata.files import load_sparam_data
 from calelektra.sdata.model import SParamData
 from calelektra.sdata.unclib import SDataError
+from calelektra.services.model import (
+    EUT_FILE,
+    SERVICE_FILE,
+    SERVICES_FOLDER,
+    Service,
+    document_reference,
+    period_of,
+)
 from calelektra.setups.model import SETUP_FORMAT_VERSION, ConfiguredSetup, SetupTemplate
 from calelektra.uncertainty.engine import UncertaintyCalculationError, UncertaintyEngine
 
 FOLDERS = {
     "categoria": Path("catalogo/categorias"),
+    "grupo": Path("catalogo/grupos"),
     "modelo": Path("catalogo/modelos"),
     "equipo": Path("catalogo/equipos"),
     "especificaciones": Path("catalogo/especificaciones"),
@@ -83,6 +105,18 @@ TEST_ROOTS_FILE = "carpetas.yaml"  # external test folders (inside ensayos/)
 MIN_FORMAT_VERSIONS = {"plantilla_setup": SETUP_FORMAT_VERSION, "setup": SETUP_FORMAT_VERSION}
 
 T = TypeVar("T", bound=BaseModel)
+INTERVAL_MONTHS = {"mensual": 1, "trimestral": 3, "semestral": 6, "anual": 12, "bienal": 24, "trienal": 36}
+
+
+def _add_months(day: date, months: int) -> date:
+    month = day.month - 1 + months
+    year, month = day.year + month // 12, month % 12 + 1
+    for last in (31, 30, 29, 28):
+        try:
+            return day.replace(year=year, month=month, day=min(day.day, last))
+        except ValueError:
+            continue
+    return day
 
 
 @dataclass
@@ -125,8 +159,11 @@ class Library:
     def __init__(self, root: str | Path):
         self.root = Path(root)
         self.categories: dict[str, Category] = {}
+        self.groups: dict[str, EquipmentGroup] = {}
         self.models: dict[str, EquipmentModel] = {}
-        self.equipment: dict[str, Equipment] = {}
+        self.equipment: dict[str, Equipment] = {}  # the inventory: the equipment of the laboratory
+        self.euts: dict[str, Eut] = {}  # equipment under calibration, by LE reference (servicios/)
+        self.services: dict[str, Service] = {}  # by the reference of their document
         self.templates: dict[str, SetupTemplate] = {}
         self.setups: dict[str, ConfiguredSetup] = {}
         self.procedures: dict[str, ProcedureTemplate] = {}
@@ -151,8 +188,10 @@ class Library:
         self._uncertainty_cache.clear()
         self._standard_cache.clear()
         self.categories = self._load_kind("categoria", Category)
+        self.groups = self._load_kind("grupo", EquipmentGroup)
         self.models = self._load_kind("modelo", EquipmentModel)
         self.equipment = self._load_kind("equipo", Equipment)
+        self._load_services()
         self.templates = self._load_kind("plantilla_setup", SetupTemplate)
         self.setups = self._load_kind("setup", ConfiguredSetup)
         self.procedures = self._load_kind("procedimiento", ProcedureTemplate)
@@ -161,6 +200,50 @@ class Library:
 
     def _issue(self, severity: Severity, code: str, message: str, path: Path | None = None, **kw: Any) -> None:
         self.load_issues.append(Issue(severity, code, message, source=str(path) if path else None, **kw))
+
+    def _load_services(self) -> None:
+        """The EUT (``servicios/<LE>/eut.yaml``) and their services (``servicios/<LE>/<AAAA_MM>/servicio.yaml``)."""
+        self.euts, self.services = {}, {}
+        folder = self.services_folder
+        if not folder.is_dir():
+            return
+        for path in sorted(folder.glob(f"*/{EUT_FILE}")):
+            eut = self._load_file(path, "eut", Eut)
+            if eut is None:
+                continue
+            if eut.id in self.euts or eut.id in self.equipment:
+                self._issue(Severity.ERROR, "id.duplicado", f"{path}: la referencia «{eut.id}» está repetida", path)
+                continue
+            if path.parent.name != eut.id:
+                self._issue(Severity.WARNING, "eut.carpeta", f"{path}: la carpeta «{path.parent.name}» no es la referencia «{eut.id}» del EUT", path)
+            self.euts[eut.id] = eut
+        for path in sorted(folder.glob(f"*/*/{SERVICE_FILE}")):
+            service = self._load_file(path, "servicio", Service)
+            if service is None:
+                continue
+            if service.reference in self.services:
+                self._issue(Severity.ERROR, "id.duplicado", f"{path}: el servicio «{service.reference}» está repetido", path)
+                continue
+            self.services[service.reference] = service
+
+    def _load_file(self, path: Path, kind: str, cls: type[T]) -> T | None:
+        try:
+            data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        except (OSError, yaml.YAMLError) as exc:
+            self._issue(Severity.ERROR, "yaml.ilegible", f"{path.name}: no se puede leer el YAML ({exc})", path)
+            return None
+        fmt = parse_format(data.get("formato") if isinstance(data, dict) else None)
+        if fmt is None or fmt[0] != kind:
+            self._issue(Severity.ERROR, "yaml.formato", f"{path}: se esperaba 'formato: calelektra/{kind}@…'", path)
+            return None
+        try:
+            item = cls.model_validate(data)
+        except (ValidationError, UnitError, ValueError) as exc:
+            detail = validation_message(exc) if isinstance(exc, ValidationError) else str(exc)
+            self._issue(Severity.ERROR, "yaml.invalido", f"{path}: {detail}", path)
+            return None
+        item.set_source_path(path)  # type: ignore[attr-defined]
+        return item
 
     def _load_kind(self, kind: str, cls: type[T]) -> dict[str, T]:
         items: dict[str, T] = {}
@@ -208,7 +291,24 @@ class Library:
         return items
 
     def _cross_check(self) -> None:
+        for group in self.groups.values():
+            category = self.categories.get(group.category)
+            if category is None:
+                self._issue(Severity.ERROR, "grupo.categoria", f"Grupo «{group.id}»: la categoría «{group.category}» no existe", group.source_path)
+                continue
+            self.load_issues.extend(validate_values(category.fields, group.values, "grupo", f"Grupo «{group.id}»", str(group.source_path)))
         for model in self.models.values():
+            group = self.groups.get(model.group_id) if model.group_id else None
+            if model.group_id and group is None:
+                self._issue(Severity.ERROR, "modelo.grupo", f"Modelo «{model.id}»: el grupo «{model.group_id}» no existe", model.source_path)
+            elif group is not None and group.category != model.category:
+                self._issue(
+                    Severity.ERROR,
+                    "modelo.grupo",
+                    f"Modelo «{model.id}»: el grupo «{group.id}» es de la categoría «{group.category}», no de «{model.category}»",
+                    model.source_path,
+                )
+                group = None
             category = self.categories.get(model.category)
             if category is None:
                 self._issue(
@@ -222,7 +322,7 @@ class Library:
             self.load_issues.extend(
                 validate_values(category.fields, model.values, "modelo", owner, str(model.source_path))
             )
-            resolved = resolved_fields(category, model)
+            resolved = resolved_fields(category, model, group=group)
             self.load_issues.extend(missing_required(category.fields, resolved, owner, ("modelo",)))
             for resolved in self.kit_standards(model):
                 path = resolved.data_path()
@@ -257,7 +357,7 @@ class Library:
             if category is not None:
                 owner = f"Equipo «{eq.id}»"
                 self.load_issues.extend(validate_values(category.fields, eq.values, "equipo", owner, str(eq.source_path)))
-                resolved = resolved_fields(category, model, eq)
+                resolved = resolved_fields(category, model, eq, self.group_of(eq))
                 self.load_issues.extend(missing_required(category.fields, resolved, owner, ("equipo", "ambos")))
             if eq.s_parameters is not None and not self.s_parameter_path(eq).is_file():
                 self._issue(
@@ -279,6 +379,25 @@ class Library:
             if eq.uncertainty_file:
                 for severity, message in self.uncertainty_problems(eq):
                     self._issue(severity, "equipo.incertidumbre", f"Equipo «{eq.id}»: {message}", eq.source_path, equipment_id=eq.id)
+        for eut in self.euts.values():
+            owner = f"EUT «{eut.id}»"
+            group = self.groups.get(eut.group_id)
+            if group is None:
+                self._issue(Severity.ERROR, "eut.grupo", f"{owner}: el grupo «{eut.group_id}» no existe", eut.source_path, equipment_id=eut.id)
+                continue
+            model = self.models.get(eut.model_id) if eut.model_id else None
+            if eut.model_id and model is None:
+                self._issue(Severity.ERROR, "eut.modelo", f"{owner}: el modelo «{eut.model_id}» no existe", eut.source_path, equipment_id=eut.id)
+            elif model is not None and model.group_id != group.id:
+                self._issue(Severity.WARNING, "eut.modelo", f"{owner}: el modelo «{model.id}» no es del grupo «{group.id}»", eut.source_path, equipment_id=eut.id)
+            category = self.categories.get(group.category)
+            if category is not None:
+                self.load_issues.extend(validate_values(category.fields, eut.values, "eut", owner, str(eut.source_path)))
+                resolved = resolved_fields(category, model, eut, group)
+                self.load_issues.extend(missing_required(category.fields, resolved, owner, ("equipo", "ambos")))
+        for service in self.services.values():
+            if service.eut not in self.euts:
+                self._issue(Severity.ERROR, "servicio.eut", f"Servicio «{service.reference}»: el EUT «{service.eut}» no existe", service.source_path)
         for template in self.templates.values():
             if template.extends and template.extends not in self.templates:
                 self._issue(
@@ -328,36 +447,77 @@ class Library:
                     f"Plantilla de ensayo «{procedure.id}»: el hardware setup «{procedure.setup_id}» no existe",
                     procedure.source_path,
                 )
-            if procedure.eut_id and procedure.eut_id not in self.equipment:
+            if procedure.eut_id and self.unit(procedure.eut_id) is None:
                 self._issue(
                     Severity.WARNING,
                     "procedimiento.eut",
-                    f"Plantilla de ensayo «{procedure.id}»: el EUT «{procedure.eut_id}» no existe en el inventario",
+                    f"Plantilla de ensayo «{procedure.id}»: el EUT por defecto «{procedure.eut_id}» no existe",
+                    procedure.source_path,
+                )
+            if procedure.group_id and procedure.group_id not in self.groups:
+                self._issue(
+                    Severity.ERROR,
+                    "procedimiento.grupo",
+                    f"Plantilla de ensayo «{procedure.id}»: el grupo «{procedure.group_id}» no existe",
                     procedure.source_path,
                 )
 
     # ── queries ────────────────────────────────────────────────────────────
+    def unit(self, unit_id: str | None) -> Equipment | None:
+        """An equipment of the inventory or an EUT (by its LE reference)."""
+        if not unit_id:
+            return None
+        return self.equipment.get(unit_id) or self.euts.get(unit_id)
+
     def model_of(self, equipment: Equipment) -> EquipmentModel | None:
-        return self.models.get(equipment.model_id)
+        return self.models.get(equipment.model_id) if equipment.model_id else None
+
+    def group_of(self, item: Equipment | EquipmentModel) -> EquipmentGroup | None:
+        """The group of a model, of an equipment (that of its model) or of an EUT (its own)."""
+        if isinstance(item, Eut):
+            return self.groups.get(item.group_id)
+        model = item if isinstance(item, EquipmentModel) else self.model_of(item)
+        return self.groups.get(model.group_id) if model is not None and model.group_id else None
 
     def category_of(self, equipment: Equipment) -> Category | None:
-        model = self.model_of(equipment)
-        return self.categories.get(model.category) if model else None
+        category_id = self.category_id_of(equipment)
+        return self.categories.get(category_id) if category_id else None
 
     def category_id_of(self, equipment: Equipment) -> str | None:
         model = self.model_of(equipment)
-        return model.category if model else None
+        if model is not None:
+            return model.category
+        group = self.group_of(equipment)
+        return group.category if group else None
+
+    def identity_of(self, equipment: Equipment) -> tuple[str, str, str]:
+        """Manufacturer, model and the name to show: those of an EUT as identified, otherwise its model's."""
+        model = self.model_of(equipment)
+        if isinstance(equipment, Eut):
+            manufacturer = equipment.manufacturer or (model.manufacturer if model else "")
+            designation = equipment.designation or (model.designation if model else "")
+            group = self.group_of(equipment)
+            shown = " ".join(part for part in (manufacturer, designation) if part) or (group.name if group else equipment.id)
+            return manufacturer, designation, shown
+        if model is None:
+            return "", "", equipment.model_id or ""
+        return model.manufacturer, model.designation, model.display_name
 
     def equipment_in_categories(self, categories: list[str]) -> list[Equipment]:
         return [eq for eq in self.equipment.values() if self.category_id_of(eq) in categories]
 
     def fields_of(self, equipment: Equipment) -> dict[str, ResolvedField]:
-        """Effective field values of an equipment (equipment → model → default)."""
+        """Effective field values of an equipment (the unit → its model → its group → default)."""
         model = self.model_of(equipment)
         category = self.category_of(equipment)
-        if model is None or category is None:
+        if category is None or (model is None and not isinstance(equipment, Eut)):
             return {}
-        return resolved_fields(category, model, equipment)
+        return resolved_fields(category, model, equipment, self.group_of(equipment))
+
+    def model_fields(self, model: EquipmentModel) -> dict[str, ResolvedField]:
+        """Effective field values of a model (the model → its group → default)."""
+        category = self.categories.get(model.category)
+        return resolved_fields(category, model, group=self.group_of(model)) if category else {}
 
     def field(self, equipment: Equipment, key: str, default: Any = None) -> Any:
         resolved = self.fields_of(equipment).get(key)
@@ -389,16 +549,24 @@ class Library:
             resolved = child.merged_over(resolved)
         return resolved
 
+    def models_of_group(self, group_id: str) -> list[EquipmentModel]:
+        return sorted((m for m in self.models.values() if m.group_id == group_id), key=lambda m: m.display_name)
+
+    def euts_of_group(self, group_id: str) -> list[Eut]:
+        return sorted((e for e in self.euts.values() if e.group_id == group_id), key=lambda e: e.id)
+
     def references_to(self, equipment_id: str) -> list[str]:
         """Configured setups that use an equipment (in a role or in a path)."""
         return [setup.id for setup in self.setups.values() if equipment_id in setup.equipment_ids()]
 
-    def templates_using(self, setup_id: str | None = None, equipment_id: str | None = None) -> list[str]:
-        """Test templates that call a hardware setup or calibrate an equipment (EUT)."""
+    def templates_using(self, setup_id: str | None = None, equipment_id: str | None = None, group_id: str | None = None) -> list[str]:
+        """Test templates that prefer a hardware setup, calibrate an equipment by default (EUT) or are of a group."""
         return sorted(
             p.id
             for p in self.procedures.values()
-            if (setup_id is not None and p.setup_id == setup_id) or (equipment_id is not None and p.eut_id == equipment_id)
+            if (setup_id is not None and p.setup_id == setup_id)
+            or (equipment_id is not None and p.eut_id == equipment_id)
+            or (group_id is not None and p.group_id == group_id)
         )
 
     # ── frequency lists of the setups, specifications of the models ────────
@@ -419,12 +587,13 @@ class Library:
             shutil.copy2(source, target)
         return str(Path("..") / "listas" / Path(source).name)
 
-    def spec_path(self, model: EquipmentModel, spec: SpecFile | str) -> Path:
-        """Path of a specification file of a model (relative to the model YAML)."""
+    def spec_path(self, model: EquipmentModel | EquipmentGroup | Eut, spec: SpecFile | str) -> Path:
+        """Path of a specification file of a model, a group or an EUT (relative to its YAML)."""
         path = Path(spec.file if isinstance(spec, SpecFile) else spec)
         if path.is_absolute():
             return path
-        base = model.source_path.parent if model.source_path else self.root / FOLDERS["modelo"]
+        folder = FOLDERS["grupo"] if isinstance(model, EquipmentGroup) else FOLDERS["modelo"]
+        base = model.source_path.parent if model.source_path else self.root / folder
         return (base / path).resolve()
 
     def copy_spec_file(self, source: Path) -> str:
@@ -437,11 +606,13 @@ class Library:
         return str(Path("..") / "especificaciones" / Path(source).name)
 
     def specifications_of(self, equipment: Equipment) -> list[tuple[SpecFile, Path]]:
-        """S-parameter specifications of the model of an equipment, with their files."""
-        model = self.model_of(equipment)
-        if model is None:
-            return []
-        return [(spec, self.spec_path(model, spec)) for spec in model.s_specifications]
+        """S-parameter specifications of an equipment, with their files: those of the EUT, else its model's, else its group's."""
+        owners: list[Any] = [equipment] if isinstance(equipment, Eut) else []
+        owners += [self.model_of(equipment), self.group_of(equipment)]
+        for owner in owners:
+            if owner is not None and owner.s_specifications:
+                return [(spec, self.spec_path(owner, spec)) for spec in owner.s_specifications]
+        return []
 
     # ── S-parameters and frequency ranges ──────────────────────────────────
     def s_parameter_path(self, equipment: Equipment) -> Path:
@@ -721,11 +892,13 @@ class Library:
         result = EquipmentRange(range=None)
         ranges: list[FrequencyRange] = []
         model = self.model_of(equipment)
+        group = self.group_of(equipment)
         category = self.category_of(equipment)
         spec = category.fields.get("rango_frecuencia") if category else None
         for owner, values, label in (
+            ("grupo", group.values if group else {}, f"Grupo {group.name}" if group else ""),
             ("modelo", model.values if model else {}, f"Modelo {model.display_name}" if model else ""),
-            ("equipo", equipment.values, f"Equipo {equipment.id}"),
+            ("eut" if isinstance(equipment, Eut) else "equipo", equipment.values, f"{'EUT' if isinstance(equipment, Eut) else 'Equipo'} {equipment.id}"),
         ):
             raw = values.get("rango_frecuencia")
             if raw is None or (spec is not None and not spec.allowed_in(owner)):
@@ -770,10 +943,19 @@ class Library:
         return current or (self.root / FOLDERS[kind] / f"{item_id}.yaml")
 
     def save_equipment(self, equipment: Equipment) -> Path:
+        if isinstance(equipment, Eut):
+            return self.save_eut(equipment)
         path = self._target_path("equipo", equipment.id, equipment.source_path)
         dump_yaml(equipment.to_yaml_dict(), path, header="Equipo del inventario — editado con CAL-ELEKTRA")
         equipment.set_source_path(path)
         self.equipment[equipment.id] = equipment
+        return path
+
+    def save_group(self, group: EquipmentGroup) -> Path:
+        path = self._target_path("grupo", group.id, group.source_path)
+        dump_yaml(group.to_yaml_dict(), path, header="Grupo de modelos — editado con CAL-ELEKTRA")
+        group.set_source_path(path)
+        self.groups[group.id] = group
         return path
 
     def save_model(self, model: EquipmentModel) -> Path:
@@ -865,6 +1047,101 @@ class Library:
         return self.root / TESTS_FOLDER
 
     @property
+    def services_folder(self) -> Path:
+        return self.root / SERVICES_FOLDER
+
+    # ── services: the EUT and their calibrations ───────────────────────────
+    def services_of(self, eut_id: str) -> list[Service]:
+        """The services of an EUT, the most recent first (its history)."""
+        return sorted((s for s in self.services.values() if s.eut == eut_id), key=lambda s: s.period, reverse=True)
+
+    def eut_folder(self, eut_id: str) -> Path:
+        return self.services_folder / eut_id
+
+    def save_eut(self, eut: Eut) -> Path:
+        """``servicios/<LE>/eut.yaml``; a new EUT cannot take the reference of another one or of an inventory equipment."""
+        current = self.euts.get(eut.id)
+        if current is not None and current is not eut and current.source_path != eut.source_path:
+            raise LibraryError(f"Ya existe el EUT «{eut.id}»")
+        if eut.id in self.equipment:
+            raise LibraryError(f"«{eut.id}» es un equipo del inventario")
+        path = eut.source_path or self.eut_folder(eut.id) / EUT_FILE
+        dump_yaml(eut.to_yaml_dict(), path, header=f"EUT {eut.id}: equipo bajo calibración (fuera del inventario) — CAL-ELEKTRA")
+        eut.set_source_path(path)
+        self.euts[eut.id] = eut
+        return path
+
+    def open_service(self, eut: Eut, day: date | None = None) -> Service:
+        """The service of the EUT in the month of ``day`` (today): the existing one, or a new one.
+
+        A second calibration in the same month is not another service: its tests go to the same folder and the
+        report is issued again as a new version (a closed service is opened again).
+        """
+        day = day or date.today()
+        period = period_of(day)
+        reference = document_reference(eut.id, period)
+        if reference in self.services:
+            service = self.services[reference]
+            if service.status == "cerrado":
+                service.status, service.closed = "abierto", None
+                self.save_service(service)
+            return service
+        cover = {"referencia": eut.id, "referencia_documento": reference, **{k: v for k, v in eut.identification().items() if k != "referencia"}}
+        service = Service(reference=reference, eut=eut.id, period=period, opened=day, cover=cover)
+        self.save_service(service, path=self.eut_folder(eut.id) / period / SERVICE_FILE)
+        return service
+
+    def save_service(self, service: Service, path: Path | None = None) -> Path:
+        target = path or service.source_path or self.eut_folder(service.eut) / service.period / SERVICE_FILE
+        dump_yaml(service.to_yaml_dict(), target, header=f"Servicio {service.reference} — CAL-ELEKTRA")
+        service.set_source_path(target)
+        self.services[service.reference] = service
+        return target
+
+    def service_of_record(self, record: TestRecord) -> Service | None:
+        """The service of a test: the one it names (``servicio``) or the one whose folder holds it."""
+        reference = getattr(record, "service", None) or (record.model_extra or {}).get("servicio")
+        if reference and reference in self.services:
+            return self.services[reference]
+        if record.folder is not None:
+            for service in self.services.values():
+                if service.folder is not None and self._inside(record.folder, service.folder):
+                    return service
+        return None
+
+    def tests_of_service(self, service: Service) -> list[TestRecord]:
+        return self.tests(service.tests_folder) if service.tests_folder is not None else []
+
+    def close_service(self, service: Service, day: date | None = None) -> Equipment | None:
+        """Close a service. An own equipment (an equipment of the inventory with the LE reference of the EUT) gets its
+        new calibration: the reference of the document, its date and the next one by the interval of the template.
+        Returns that equipment (``None`` for an equipment of a customer)."""
+        day = day or date.today()
+        service.status, service.closed = "cerrado", day
+        self.save_service(service)
+        eut = self.euts.get(service.eut)
+        twin = self.inventory_twin(eut) if eut is not None else None
+        if twin is None:
+            return None
+        report = service.last_report
+        issued = report.issued if report is not None else day
+        months = None
+        for record in self.tests_of_service(service):
+            template = record.launched_template()
+            if template is not None and template.report.interval:
+                months = INTERVAL_MONTHS.get(template.report.interval.strip().lower())
+                break
+        due = _add_months(issued, months) if months else (twin.calibration.due if twin.calibration else None)
+        laboratory = twin.calibration.laboratory if twin.calibration else None
+        twin.calibration = Calibration(certificate=service.report_name(report.version) if report else service.reference, laboratory=laboratory, issued=issued, due=due)
+        self.save_equipment(twin)
+        return twin
+
+    def inventory_twin(self, eut: Eut) -> Equipment | None:
+        """The equipment of the inventory with the LE reference of an EUT (an own equipment calibrated by the laboratory)."""
+        return next((e for e in self.equipment.values() if e.reference and e.reference == eut.id), None)
+
+    @property
     def procedures_folder(self) -> Path:
         return self.root / FOLDERS["procedimiento"]
 
@@ -873,8 +1150,11 @@ class Library:
         return self.tests_folder / TEST_ROOTS_FILE
 
     def test_roots(self) -> list[Path]:
-        """Folders that contain tests: ``ensayos/`` of the library and the external folders added by the user."""
-        roots = [self.tests_folder]
+        """Folders that contain tests: ``ensayos/`` and ``servicios/`` of the library and the external folders added by the user."""
+        return [self.tests_folder, self.services_folder] + self._external_roots()
+
+    def _external_roots(self) -> list[Path]:
+        roots: list[Path] = []
         path = self._external_roots_file()
         if path.is_file():
             try:
@@ -883,21 +1163,21 @@ class Library:
                 data = {}
             for item in data.get("externas", []) or []:
                 folder = Path(item)
-                if folder not in roots:
+                if folder not in roots and folder not in (self.tests_folder, self.services_folder):
                     roots.append(folder)
         return roots
 
     def add_test_root(self, folder: Path) -> None:
         folder = Path(folder).resolve()
-        external = [p for p in self.test_roots()[1:] if p != folder]
-        if folder == self.tests_folder.resolve() or self._inside(folder, self.tests_folder):
+        external = [p for p in self._external_roots() if p != folder]
+        if any(folder == base.resolve() or self._inside(folder, base) for base in (self.tests_folder, self.services_folder)):
             return
         external.append(folder)
         dump_yaml({"formato": "calelektra/carpetas_ensayos@0.3", "externas": [str(p) for p in external]}, self._external_roots_file(),
                   header="Carpetas de ensayos externas a la biblioteca")
 
     def remove_test_root(self, folder: Path) -> None:
-        external = [p for p in self.test_roots()[1:] if Path(p).resolve() != Path(folder).resolve()]
+        external = [p for p in self._external_roots() if Path(p).resolve() != Path(folder).resolve()]
         dump_yaml({"formato": "calelektra/carpetas_ensayos@0.3", "externas": [str(p) for p in external]}, self._external_roots_file(),
                   header="Carpetas de ensayos externas a la biblioteca")
 

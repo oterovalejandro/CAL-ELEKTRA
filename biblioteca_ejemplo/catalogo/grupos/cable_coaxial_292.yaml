@@ -1,0 +1,11 @@
+# Cables coaxiales genéricos con conectores 2,92 mm (K): hasta 40 GHz.
+formato: calelektra/grupo@0.3
+id: cable_coaxial_292
+nombre: Cable coaxial 2,92 mm (K)
+categoria: cable
+criterio: conector
+descripcion: Cables coaxiales genéricos con conectores 2,92 mm (K), hasta 40 GHz.
+conectores: [2.92 mm]
+campos:
+  rango_frecuencia: [DC, 40 GHz]
+  impedancia_nominal_ohm: 50

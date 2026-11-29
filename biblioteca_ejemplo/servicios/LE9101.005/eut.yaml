@@ -1,0 +1,11 @@
+# La familia SUCOFLEX 118 da la atenuación nominal (K1, K2), el retardo nominal (4,3 ns/m) y el radio de curvatura que se recuerda al conectarlo.
+formato: calelektra/eut@0.3
+referencia: LE9101.005
+denominacion: Cable SUCOFLEX 118 N macho – N macho
+fabricante: HUBER+SUHNER
+modelo: SUCOFLEX_118_A
+numero_serie: 'CLIENTE-5001'
+grupo: sucoflex_118
+modelo_catalogo: hs_sucoflex_118_a
+campos:
+  longitud_m: 3.0

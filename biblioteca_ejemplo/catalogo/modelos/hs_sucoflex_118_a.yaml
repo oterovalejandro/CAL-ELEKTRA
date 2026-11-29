@@ -1,38 +1,18 @@
-# HUBER+SUHNER SUCOFLEX_118_A: cable de alta flexibilidad, 50 Ω, 18 GHz, 85 °C,
-# ø13,2 mm, cubierta PUR y armadura de acero. Datos de su hoja de datos
-# (PRELIMINARY DATA SHEET, documento PIM-P44906 de 02/10/2026).
-#   - La atenuación típica de la hoja, a·√f + b·f con f en GHz y en dB/m
-#     (a = 0,15, b = 0,0071), es la especificación por fórmula: K1 = a, K2 = b.
-#   - Un modelo de cable lleva sus conectores y su VSWR: el mismo cable con
-#     otros conectores es otro modelo. Este es el conjunto con conectores N
-#     macho (grupo U98). La hoja del cable no da el VSWR de los conectores:
-#     sin él no se evalúan las pérdidas de retorno.
+# HUBER+SUHNER SUCOFLEX_118_A con conectores N macho (grupo de conectores U98), de la familia
+# SUCOFLEX 118 (grupo sucoflex_118 del catálogo, que da la atenuación nominal K1, K2, el retardo,
+# la impedancia y el radio de curvatura de su hoja de datos).
+#   - Un modelo de cable lleva sus conectores y su VSWR: el mismo cable con otros conectores es
+#     otro modelo de la misma familia. La hoja del cable no da el VSWR de los conectores: sin él no
+#     se evalúan las pérdidas de retorno.
 formato: calelektra/modelo@0.3
 id: hs_sucoflex_118_a
 categoria: cable
+grupo: sucoflex_118
 fabricante: HUBER+SUHNER
 modelo: SUCOFLEX_118_A
 variante: N macho – N macho
 descripcion: Cable de alta flexibilidad, 50 Ω, 18 GHz, 85 °C, ø13,2 mm, cubierta PUR, conectores N macho
 campos:
-  rango_frecuencia: [DC, 18 GHz]
-  tipo_cable: alta flexibilidad; conductor central de cobre plateado, dieléctrico PTFE, armadura de acero, cubierta PUR
-  k1_atenuacion: 0.15              # a de la hoja: dB/m por √GHz
-  k2_atenuacion: 0.0071            # b de la hoja: dB/m por GHz
-  unidad_frecuencia_k: GHz
-  longitud_normalizacion_k: 1 m
-  impedancia_nominal_ohm: 50
-  tolerancia_impedancia_ohm: 1
-  retardo_ns_m: 4.3
-  velocidad_propagacion_pct: 77
-  capacidad_pf_m: 87
-  apantallamiento_db: 90           # de 1 GHz a 18 GHz
-  potencia_cw_1ghz_w: 1000         # a 40 °C de ambiente; P(f) = 1000 W / √f[GHz]
-  diametro_mm: 13.2
-  radio_curvatura_estatico_mm: 50
-  radio_curvatura_dinamico_mm: 70
-  peso_g_m: 215
-  temperatura_operacion_c: [-40, 85]
   grupo_conectores: U98
   conector_a: { familia: N, genero: macho }
   conector_b: { familia: N, genero: macho }

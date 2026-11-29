@@ -69,7 +69,9 @@ Las gráficas de parámetros S tienen una unidad más: **«Retardo de grupo (ns)
 - **Diálogo:**
   - **Referencia:** la «Ref.» del encabezado y el título del documento. Por defecto es `<referencia del EUT>_<año>_<mes>` del ensayo, por ejemplo `LE2333.001_2026_10`, como el título de la plantilla del laboratorio.
   - **Fecha del informe:** por defecto, hoy.
-  - **Fichero:** por defecto, `<carpeta del ensayo>/certificado/<referencia>.docx`.
+  - **Fichero:** por defecto, `<carpeta del ensayo>/certificado/<referencia>.docx`. En un ensayo de un servicio (0.14), la referencia
+    es la del servicio, la portada sale del servicio y el fichero va a `certificado/` del servicio, con su versión: `<referencia>.docx`,
+    `<referencia>_v2.docx`… (ver [`18_grupos_eut_y_servicios.md`](18_grupos_eut_y_servicios.md) §9).
   - **Avisos:** lo que falta en los datos (§3.6).
   - **«Cargar el Excel de la sonda TPH…»**, si el ensayo aún no tiene las condiciones ambientales. Las condiciones se calculan del mismo .xlsx con el que se completa la incertidumbre: el mínimo y el máximo de las lecturas que cubren el ensayo. Al cargarlo se recalcula la incertidumbre y se actualizan los datos del certificado.
 - **Gráficas:** se dibujan al generar el certificado y quedan también como PNG en `<referencia>_figuras/`, junto al .docx (§4).
@@ -103,7 +105,7 @@ Cambios respecto al original:
 Lo que el certificado necesita y el ensayo no dice:
 
 ```yaml
-# procedimientos/cable_CAB-DUT-0006.yaml (extracto)
+# procedimientos/cable_sucoflex_526s.yaml (extracto)
 informe:
   procedimiento: ATN-Q-IO-22-164
   intervalo: Bienal
@@ -218,9 +220,9 @@ Es el cable del certificado de ejemplo del laboratorio:
 | Pieza | Fichero |
 |---|---|
 | Modelo | `catalogo/modelos/hs_sucoflex_526s_35mm.yaml`: SF526S/11PC35/11PC35/2500mm, conectores 3,5 mm macho; a = 0,229 y b = 0,0071 dB/m con f en GHz; VSWR de los conectores 1,12 hasta 18 GHz y 1,16 hasta 26,5 GHz |
-| EUT | `catalogo/equipos/CAB-DUT-0006.yaml`: referencia LE2333.001, nº de serie 682138001 |
+| EUT | `servicios/LE2333.001/eut.yaml`: referencia LE2333.001, nº de serie 682138001 |
 | Setup | `hardware_setups/configurados/cable_35_nmd.yaml`: ZNB43 (LE1941.000) con el cable de puerto NMD (LE1941.002) en P1 y la transición NMD en P2; kit ZN-Z229 (LE1941.001); 10 MHz – 26,5 GHz con paso de 10 MHz |
-| Plantilla de ensayo | `procedimientos/cable_CAB-DUT-0006.yaml`: +1 dB y +5 % sobre el cable ensamblado; `informe` con ATN-Q-IO-22-164, Bienal, 21 frecuencias y la sonda TPH-01 (OMEGA iBTHX-W, LE1689.000) |
+| Plantilla de ensayo | `procedimientos/cable_sucoflex_526s.yaml`: +1 dB y +5 % sobre el cable ensamblado; `informe` con ATN-Q-IO-22-164, Bienal, 21 frecuencias y la sonda TPH-01 (OMEGA iBTHX-W, LE1689.000) |
 | Plantilla de Word | `informes/certificado_cable.docx` |
 
 - **Resultado:** con el VNA simulado el ensayo **PASA** y el certificado sale como el del laboratorio, con los datos de la simulación.

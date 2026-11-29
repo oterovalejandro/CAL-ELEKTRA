@@ -1,11 +1,11 @@
-# Plantilla de ensayo: impedancia en el terminal EUT de la LISN LISN-0001 con el
+# Plantilla de ensayo: impedancia en el terminal EUT de la LISN LE9201.001 con el
 # hardware setup «Medida de impedancia — Reflexión en 1 puerto»
 # (lisn_impedancia_VNA-BF: VNA de baja frecuencia; camino P1 = cable de medida N
 # + adaptador N – terminales de la LISN). El setup da las frecuencias
 # (9 kHz – 30 MHz, logarítmico, 201 puntos).
 formato: calelektra/procedimiento@0.3
-id: lisn_LISN-0001
-nombre: Impedancia de la LISN LISN-0001 (terminal EUT) → .s1p
+id: lisn_cispr16
+nombre: Impedancia de LISN CISPR 16-1-2 (terminal EUT) → .s1p
 version: "1.0"
 estado: borrador
 descripcion: >
@@ -13,8 +13,9 @@ descripcion: >
   medida de la reflexión en el terminal EUT, impedancia y exportación a .s1p
   y CSV.
 algoritmo: vna_1_puerto
-hardware_setup: lisn_impedancia_VNA-BF
-eut: LISN-0001
+grupo: lisn_cispr16_50uh                 # plantilla del grupo: los EUT de este grupo
+hardware_setup: lisn_impedancia_VNA-BF   # setup preferido (al lanzar se elige entre los compatibles)
+eut: LE9201.001                # EUT por defecto (para probar la plantilla sin servicio)
 puertos_eut: [EUT]
 barrido:
   potencia_dbm: -10

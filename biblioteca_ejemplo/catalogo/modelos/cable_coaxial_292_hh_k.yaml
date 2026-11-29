@@ -6,6 +6,7 @@
 formato: calelektra/modelo@0.3
 id: cable_coaxial_292_hh_k
 categoria: cable
+grupo: cable_coaxial_292
 fabricante: Genérico
 modelo: Cable coaxial 2,92 mm (h) – 2,92 mm (h), 40 GHz, flexible (especificación por fórmula)
 campos:

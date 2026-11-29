@@ -224,7 +224,7 @@ def test_formats_and_texts_of_the_certificate():
 
 
 def run_example(library: Library, tmp_path: Path):
-    record = ProcedureRunner(library, library.procedures["cable_CAB-DUT-0006"], AutoOperator(), today=TODAY, seed=1).run().record
+    record = ProcedureRunner(library, library.procedures["cable_sucoflex_526s"], AutoOperator(), today=TODAY, seed=1).run().record
     load_ambient_conditions(library, record, tph_workbook(tmp_path / "tph.xlsx", record.started, record.finished))
     return record
 
@@ -246,7 +246,7 @@ def test_certificate_of_the_example_cable(library, tmp_path):
     assert path == record.folder / "certificado" / f"{reference}.docx" and path.is_file()
     context = certificate.context
     assert context["eut"] == {
-        "id": "CAB-DUT-0006",
+        "id": "LE2333.001",
         "referencia": "LE2333.001",
         "instrumento": "Cable Sucoflex 526s 3.5mm-3.5mm",
         "fabricante": "Huber+Suhner",
@@ -326,7 +326,7 @@ def test_certificate_from_the_test_window(qapp, library, tmp_path):
     assert "Abrir" in [button.text() for button in boxes[0].buttons()]
     for box in boxes:
         box.close()
-    other = TestWindow(library, library.procedures["cable_CAB-DUT-0002"], library.tests_folder, "Cable", "prueba", today=TODAY)
+    other = TestWindow(library, library.procedures["cable_292_mascara"], library.tests_folder, "Cable", "prueba", today=TODAY)
     assert not other.certificate_button.isEnabled()  # nothing measured yet
     for test in (window, other):
         test.close()
@@ -349,7 +349,7 @@ def test_tables_fwd_and_rev_in_the_test_window(qapp, library, tmp_path):
     assert "21 frecuencias igualmente espaciadas de 10 MHz a 26,5 GHz" in view.note.text()
     text = view.text()  # «Copiar tablas»: tab-separated, the headers on one line
     assert text.startswith("Fwd\nFrecuencia\tVSWR puerto 1\tIncertidumbre VSWR") and "\n\nRev\n" in text
-    other = TestWindow(library, library.procedures["lisn_LISN-0001"], library.tests_folder, "LISN", "prueba", today=TODAY)
+    other = TestWindow(library, library.procedures["lisn_cispr16"], library.tests_folder, "LISN", "prueba", today=TODAY)
     assert not other.tabs.isTabVisible(other.tabs.indexOf(other.report_tables))  # only in the 2-port tests
     for test in (window, other):
         test.close()
@@ -374,11 +374,11 @@ def test_certificate_settings_in_the_template_editor(qapp, library):
     window = MainWindow(library)
     window.show_section("procedimientos")
     view = window.procedures_view
-    view.reload(select="cable_CAB-DUT-0006")
+    view.reload(select="cable_sucoflex_526s")
     editor = view.editor
     assert editor.report_card.isVisibleTo(editor) and editor.report_sensor.currentData() == "TPH-01"
     assert (editor.report_procedure.text(), editor.report_interval.text(), editor.report_rows.text()) == ("ATN-Q-IO-22-164", "Bienal", "21")
-    assert editor.build().report == library.procedures["cable_CAB-DUT-0006"].report  # saving from the editor keeps it
+    assert editor.build().report == library.procedures["cable_sucoflex_526s"].report  # saving from the editor keeps it
     assert "1 %" in editor.report_smoothing.text()  # always as the laboratory: not a setting
     editor.report_rows.setText("10 MHz; 1 GHz; 26,5 GHz")
     assert editor.build().report.frequencies == ["10 MHz", "1 GHz", "26,5 GHz"]
@@ -388,7 +388,7 @@ def test_certificate_settings_in_the_template_editor(qapp, library):
     with pytest.raises(ValueError, match="no es una frecuencia"):
         editor.build()
     view._set_dirty(False)
-    view.reload(select="lisn_LISN-0001")
+    view.reload(select="lisn_cispr16")
     assert not editor.report_card.isVisibleTo(editor)
     window.close()
 
@@ -416,7 +416,7 @@ def test_bands_entered_in_a_table(qapp):
 
 
 def test_certificate_dialog_loads_the_workbook_of_the_probe(qapp, library, tmp_path):
-    record = ProcedureRunner(library, library.procedures["cable_CAB-DUT-0006"], AutoOperator(), today=TODAY, seed=1).run().record
+    record = ProcedureRunner(library, library.procedures["cable_sucoflex_526s"], AutoOperator(), today=TODAY, seed=1).run().record
     dialog = CertificateDialog(library, record)
     assert dialog.conditions_button.isVisibleTo(dialog) and "condiciones ambientales" in dialog.warnings.text()
     assert dialog.load_conditions(tph_workbook(tmp_path / "tph.xlsx", record.started, record.finished))
@@ -431,7 +431,7 @@ def test_vswr_tolerance_choice_in_the_template_editor(qapp, library):
     window = MainWindow(library)
     window.show_section("procedimientos")
     view = window.procedures_view
-    view.reload(select="cable_CAB-DUT-0006")
+    view.reload(select="cable_sucoflex_526s")
     editor = view.editor
     assert editor.vswr_on.currentData() == "cable" and editor.build().cable_tolerances.vswr_on == "cable"
     assert "vswr_sobre" not in editor.build().to_yaml_dict()["tolerancias_cable"]  # the default is not written

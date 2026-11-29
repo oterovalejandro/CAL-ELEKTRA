@@ -9,3 +9,6 @@ dist/
 
 # ensayos ejecutados sobre la biblioteca de ejemplo (datos de ejecución)
 biblioteca_ejemplo/ensayos/
+# ensayos y certificados de los servicios de la biblioteca de ejemplo (datos de ejecución)
+biblioteca_ejemplo/servicios/*/*/ensayos/
+biblioteca_ejemplo/servicios/*/*/certificado/

@@ -60,7 +60,7 @@ campos:
 | Sobre qué se aplica la del VSWR | `tolerancias_cable.vswr_sobre` | `cable` (por defecto, el cable ensamblado) o `conectores` (cada conector, antes de sumar) |
 
 ```yaml
-# procedimientos/cable_CAB-DUT-0004.yaml (extracto)
+# procedimientos/cable_292_formula.yaml (extracto)
 tolerancias_cable:
   perdidas_insercion_db: 0.5   # IL máx. = A(f) + 0,5 dB
   vswr_pct: 10                 # VSWR máx. = VSWR del cable · 1,10
@@ -165,14 +165,14 @@ La comprobación previa avisa de lo que no se puede evaluar, y el resto se eval�
 | Pieza | Fichero |
 |---|---|
 | Modelo | `catalogo/modelos/cable_coaxial_292_hh_k.yaml`: cable 2,92 mm (h) – (h) flexible; K1 = 0,26, K2 = 0,00091 dB/100 ft con f en MHz; conectores de VSWR 1,15 |
-| Unidad | `catalogo/equipos/CAB-DUT-0004.yaml`: 1,5 m |
-| Plantilla | `procedimientos/cable_CAB-DUT-0004.yaml`: setup «Cables 2,92 mm — solo VNA (ZNB43)»; +0,5 dB y +10 % |
+| Unidad | `servicios/LE9101.004/eut.yaml`: 1,5 m |
+| Plantilla | `procedimientos/cable_292_formula.yaml`: setup «Cables 2,92 mm — solo VNA (ZNB43)»; +0,5 dB y +10 % |
 
 Con el VNA simulado el ensayo **PASA**:
 - pérdidas de inserción con un margen mínimo de +0,49 dB a 39,9 GHz;
 - pérdidas de retorno con +1,39 dB a 40 GHz.
 
-El cable del certificado de ejemplo del laboratorio, con el VSWR por bandas, está en [`13_certificado_de_cables.md`](13_certificado_de_cables.md): `CAB-DUT-0006` (SUCOFLEX 526S, LE2333.001).
+El cable del certificado de ejemplo del laboratorio, con el VSWR por bandas, está en [`13_certificado_de_cables.md`](13_certificado_de_cables.md): `LE2333.001` (SUCOFLEX 526S).
 
 Sin tolerancias **FALLA**, porque la pérdida medida queda unas centésimas por encima de A(f). Los tests lo comprueban.
 
@@ -295,8 +295,8 @@ Así, el SUCOFLEX_118_A simulado se propaga al 77 % (4,332 ns/m), un poco más l
 | Pieza | Fichero |
 |---|---|
 | Modelo | `catalogo/modelos/hs_sucoflex_118_a.yaml`: hasta 18 GHz, 50 ± 1 Ω, 4,3 ns/m, 77 %, 87 pF/m, apantallamiento de 90 dB, 1000 W a 1 GHz, ø13,2 mm, curvatura mínima de 50 mm fijo y 70 mm en movimiento, 215 g/m, de −40 °C a +85 °C, conectores N macho (grupo U98); K1 = 0,15 y K2 = 0,0071 dB/m con f en GHz |
-| Unidad | `catalogo/equipos/CAB-DUT-0005.yaml`: 3 m |
-| Plantilla | `procedimientos/cable_CAB-DUT-0005.yaml`: setup «Cables N hasta 18 GHz (lista de frecuencias)»; IL máx. = A(f) + 0,3 dB |
+| Unidad | `servicios/LE9101.005/eut.yaml`: 3 m |
+| Plantilla | `procedimientos/cable_sucoflex_118.yaml`: setup «Cables N hasta 18 GHz (lista de frecuencias)»; IL máx. = A(f) + 0,3 dB |
 
 La fórmula reproduce la tabla de atenuación de la hoja: A = 0,157 dB/m a 1 GHz y 0,764 dB/m a 18 GHz.
 

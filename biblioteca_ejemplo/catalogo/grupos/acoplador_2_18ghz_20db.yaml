@@ -1,0 +1,11 @@
+# Acopladores direccionales de 2 a 18 GHz y 20 dB de acoplamiento nominal.
+formato: calelektra/grupo@0.3
+id: acoplador_2_18ghz_20db
+nombre: Acoplador direccional 2 – 18 GHz, 20 dB
+categoria: acoplador
+criterio: rango y acoplamiento
+descripcion: Acopladores direccionales de 4 puertos de 2 a 18 GHz y 20 dB de acoplamiento nominal.
+conectores: [N]
+campos:
+  rango_frecuencia: [2 GHz, 18 GHz]
+  acoplamiento_nominal_db: 20

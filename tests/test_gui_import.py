@@ -50,8 +50,8 @@ def rows(table) -> list[list[str]]:
 
 
 def test_the_import_dialog(qapp, library, tmp_path):
-    files = measured_files(library, "acoplador_ACP-0001")
-    dialog = ImportMeasurementsDialog(library, "acoplador_ACP-0001", library.tests_folder, measured=MEASURED)
+    files = measured_files(library, "acoplador_2_18ghz_20db")
+    dialog = ImportMeasurementsDialog(library, "acoplador_2_18ghz_20db", library.tests_folder, measured=MEASURED)
     importable = sorted(p.name for p in library.procedures.values() if p.algorithm in IMPORT_ALGORITHMS)
     assert sorted(dialog.procedure.itemText(i) for i in range(dialog.procedure.count())) == importable
     assert not dialog.automatic.isVisibleTo(dialog) and dialog.accept_button.text() == "Importar medidas"
@@ -85,7 +85,7 @@ def test_the_import_dialog(qapp, library, tmp_path):
     other = tmp_path / "medida.s2p"
     other.write_bytes(files["In-Coupl. Fwd"].read_bytes())
     assert dialog.add_files([other]) == {"In-Coupl. Fwd": other}
-    dialog.procedure.setCurrentIndex(dialog.procedure.findData("cable_CAB-DUT-0001"))
+    dialog.procedure.setCurrentIndex(dialog.procedure.findData("cable_coaxial_n"))
     assert [row[0] for row in rows(dialog.table)] == ["Medida del EUT"] and dialog.imports() == {}
     dialog.add_files([files["In-Out"]])
     assert dialog.imports() == {"DUT": files["In-Out"]}
@@ -93,8 +93,8 @@ def test_the_import_dialog(qapp, library, tmp_path):
 
 
 def test_importing_in_the_test_window(qapp, library):
-    files = measured_files(library, "cable_CAB-DUT-0001")
-    procedure = library.procedures["cable_CAB-DUT-0001"]
+    files = measured_files(library, "cable_coaxial_n")
+    procedure = library.procedures["cable_coaxial_n"]
     window = TestWindow(library, procedure, library.tests_folder, "Cable importado", "prueba", imports=files, measured=MEASURED)
     steps = [window.steps.item(i).text() for i in range(window.steps.count())]
     assert steps == [STEPS[key] for key in IMPORT_STEPS] and window.start_button.text() == "Importar y postprocesar"
@@ -139,12 +139,12 @@ def test_the_import_actions(qapp, library):
     assert window.tests_view.action_import in window.tests_view.ribbon_actions()
     view = window.procedures_view
     assert view.action_import in view.ribbon_actions()
-    view.reload("lisn_LISN-0001")
+    view.reload("lisn_cispr16")
     view._update_actions()
     assert view.action_import.isEnabled()
     opened = []
     window.import_measurements = lambda **kwargs: opened.append(kwargs)  # the dialog is modal: only the call
     view.action_import.trigger()
     window.tests_view.action_import.trigger()
-    assert opened[0] == {"procedure_id": "lisn_LISN-0001"} and list(opened[1]) == ["folder"]
+    assert opened[0] == {"procedure_id": "lisn_cispr16"} and list(opened[1]) == ["folder"]
     window.close()

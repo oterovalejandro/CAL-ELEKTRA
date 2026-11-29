@@ -4,8 +4,8 @@
 #   - VSWR máximo = VSWR del cable ensamblado (reflexiones de los conectores sumadas) + 5 %;
 #   - certificado con 21 frecuencias de 10 MHz a 26,5 GHz.
 formato: calelektra/procedimiento@0.3
-id: cable_CAB-DUT-0006
-nombre: Calibración cable SUCOFLEX 526S LE2333.001 (certificado)
+id: cable_sucoflex_526s
+nombre: Cables SUCOFLEX 526S (certificado)
 version: "1.0"
 estado: borrador
 descripcion: >
@@ -13,8 +13,9 @@ descripcion: >
   parámetros S del cable, pasa / falla frente a su especificación por fórmula y
   certificado de calibración con la plantilla de Word del laboratorio.
 algoritmo: vna_2_puertos
-hardware_setup: cable_35_nmd
-eut: CAB-DUT-0006
+grupo: sucoflex_526s                 # plantilla del grupo: los EUT de este grupo
+hardware_setup: cable_35_nmd   # setup preferido (al lanzar se elige entre los compatibles)
+eut: LE2333.001                # EUT por defecto (para probar la plantilla sin servicio)
 barrido:
   potencia_dbm: -10
   ifbw: 1 kHz

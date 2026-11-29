@@ -3,6 +3,7 @@
 formato: calelektra/modelo@0.3
 id: cable_coaxial_n
 categoria: cable
+grupo: cable_coaxial_n
 fabricante: Genérico
 modelo: Cable coaxial N (m) – N (m), 2 m
 campos:

@@ -1,0 +1,18 @@
+# Familia HUBER+SUHNER SUCOFLEX 526S: 50 Ω, hasta 26,5 GHz. La atenuación nominal por metro es la
+# de la familia (a = 0,229 dB/m por √GHz, b = 0,0071 dB/m por GHz); cada modelo da sus conectores,
+# su longitud y el VSWR de sus conectores.
+formato: calelektra/grupo@0.3
+id: sucoflex_526s
+nombre: SUCOFLEX 526S
+categoria: cable
+criterio: familia
+descripcion: Familia de cables HUBER+SUHNER SUCOFLEX 526S (50 Ω, hasta 26,5 GHz).
+conectores: [3.5 mm, SMA, N]
+campos:
+  rango_frecuencia: [DC, 26.5 GHz]
+  tipo_cable: SUCOFLEX 526S
+  impedancia_nominal_ohm: 50
+  k1_atenuacion: 0.229             # dB/m por √GHz
+  k2_atenuacion: 0.0071            # dB/m por GHz
+  unidad_frecuencia_k: GHz
+  longitud_normalizacion_k: 1 m
