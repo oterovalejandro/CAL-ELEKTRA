@@ -856,6 +856,7 @@ def test_open_test_windows_follow_the_edits_of_the_library(window, qapp):
     # the EUT is edited (now of another group): the launch that is open is checked again
     dialog = EutDialog(library, library.euts["LE9101.002"], window)
     dialog.group.setCurrentIndex(dialog.group.findData("cable_coaxial_n"))
+    dialog.model.setCurrentIndex(dialog.model.findData("cable_coaxial_n"))  # it gives its connectors
     dialog._save()
     window._library_changed()
     process(qapp)
