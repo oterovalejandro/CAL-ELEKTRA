@@ -89,32 +89,40 @@ def test_the_eut_dialog(qapp, library):
     dialog.group.setCurrentIndex(dialog.group.findData("sucoflex_118"))
     # without a model, the EUT gives its connectors; the group gives what the family shares
     assert dialog.form.editors["rango_frecuencia"].inherited_text == "DC – 18 GHz"
-    with pytest.raises(FieldError, match="Conector extremo A, Conector extremo B"):
+    with pytest.raises(FieldError, match="Longitud, Conector extremo A, Conector extremo B"):
         dialog.build()
     dialog.model.setCurrentIndex(dialog.model.findData("hs_sucoflex_118_a"))
     assert dialog.form.editors["conector_a"].inherited_text is not None
     assert dialog.tolerances_card.isVisibleTo(dialog)
+    with pytest.raises(FieldError, match="Longitud"):  # the only thing of the specification that is of each cable
+        dialog.build()
+    dialog.form.editors["longitud_m"].set_value(3)
+    dialog.form.changed.emit()
+    assert "Atenuación nominal a 1 GHz:</b> 0.471 dB" in dialog.nominal.text.text() and "12.900 ns" in dialog.nominal.text.text()
     dialog.il_tolerance.setValue(0.2)
+    dialog.tolerances.delay_tolerance.setValue(0.5)
+    dialog.tolerances.delay_unit.set_value("ns/ud")
     eut = dialog.build()
     assert (eut.id, eut.group_id, eut.model_id, eut.serial_number) == ("LE7777.001", "sucoflex_118", "hs_sucoflex_118_a", "SN-77")
-    assert eut.cable_tolerances == {"perdidas_insercion_db": 0.2}
+    assert eut.cable_tolerances == {"perdidas_insercion_db": 0.2, "retardo_grupo": 0.5, "retardo_grupo_unidad": "ns/ud"}
+    assert eut.values == {"longitud_m": 3.0}
     dialog._save()
     assert dialog.saved_id == "LE7777.001" and (library.services_folder / "LE7777.001" / "eut.yaml").is_file()
     reloaded = Library.load(library.root)
-    assert reloaded.euts["LE7777.001"].cable_tolerances == {"perdidas_insercion_db": 0.2} and "LE7777.001" not in reloaded.equipment
+    assert reloaded.euts["LE7777.001"].cable_tolerances == {"perdidas_insercion_db": 0.2, "retardo_grupo": 0.5, "retardo_grupo_unidad": "ns/ud"} and "LE7777.001" not in reloaded.equipment
     # an existing reference cannot be used again; editing keeps it
     other = EutDialog(reloaded)
     other.reference.setText("LE2333.001")
     assert "Ya existe «LE2333.001»" in other.reference_note.text()
     edit = EutDialog(reloaded, reloaded.euts["LE7777.001"])
-    assert edit.reference.isReadOnly() and edit.model.currentData() == "hs_sucoflex_118_a" and edit.il_tolerance.value() == pytest.approx(0.2)
+    assert edit.reference.isReadOnly() and edit.model.currentData() == "hs_sucoflex_118_a" and edit.il_tolerance.value() == pytest.approx(0.2) and edit.tolerances.delay_unit.value() == "ns/ud"
 
 
 def test_groups_in_the_catalog_view(qapp, library):
     view = CatalogView(library)
     dialog = GroupDialog(library, library.groups["sucoflex_118"])
     data = dialog.build()
-    assert data.id == "sucoflex_118" and data.connectors == ["N", "SMA", "3.5 mm"] and data.category == "cable"
+    assert data.id == "sucoflex_118" and data.connectors == ["N", "SMA", "3.5 mm"] and data.category == "cable_coaxial"
     view.close()
 
 

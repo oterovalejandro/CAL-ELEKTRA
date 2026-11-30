@@ -176,7 +176,7 @@ def simulated_dut(library, equipment, line_index: int = 0) -> tuple[int, Callabl
         if data.n_ports == 2:
             return 2, touchstone_model(data)
     seed = sum(map(ord, equipment.id)) % 997
-    if category in ("cable", "cable_medida", "path"):
+    if category in ("cable_coaxial", "cable", "cable_medida", "path"):
         length = float(library.field(equipment, "longitud_m", 1.0) or 1.0)
         # the cable propagates at the velocity of its datasheet, or with its nominal delay
         if velocity_pct := library.field(equipment, "velocidad_propagacion_pct"):

@@ -1,0 +1,157 @@
+# Cable coaxial (desde 0.15): los cables de medida de los hardware setups y los cables que se
+# calibran son la misma categoría. Un cable del inventario necesita sus datos S calibrados solo
+# para estar en un setup (no al guardarlo ni cuando es el EUT de un ensayo).
+#
+# Cada dato se pregunta en un solo sitio:
+#   - grupo (la familia: SUCOFLEX 118…): hoja de datos y especificación de atenuación;
+#   - modelo (un conjunto de la familia): conectores y su VSWR; el rango, para reducir el del grupo;
+#   - cable concreto (equipo del inventario o EUT): su longitud.
+# Las tolerancias (pérdida de inserción, VSWR, retardo de grupo) son criterios de la plantilla de
+# ensayo (tolerancias_cable) o propias del EUT. docs/19_cable_coaxial.md
+formato: calelektra/categoria@0.3
+id: cable_coaxial
+nombre: Cable coaxial
+clase: pasivo
+rf: true
+requiere_datos_s: true          # para usarlo en un hardware setup
+puertos_datos_s: 2
+requiere_grupo: true            # todo modelo de cable va en un grupo (su familia)
+sustituye_a: [cable, cable_medida]
+# campos de antes de 0.15 que ya no se usan: se leen sin error y no se vuelven a escribir
+campos_obsoletos: [tolerancia_impedancia_ohm, capacidad_pf_m, apantallamiento_db, vswr_max, perdidas_insercion_max_db]
+puertos:
+  - { nombre: A, conector: conector_a }
+  - { nombre: B, conector: conector_b }
+campos:
+  # ── cable concreto (lo primero que pide su formulario) ────────────────────────────────────────────────────
+  longitud_m:
+    etiqueta: Longitud
+    tipo: numero
+    unidad: m
+    minimo: 0
+    nivel: equipo
+    obligatorio: true
+    grupo: Cable
+    descripcion: La de cada cable. Con ella salen la atenuación y el retardo nominales.
+  rango_frecuencia:
+    etiqueta: Rango de frecuencia
+    tipo: rango_frecuencia
+    nivel: modelo
+    obligatorio: true
+    grupo: Identificación
+    descripcion: El de la familia (grupo). Un modelo solo puede reducirlo (p. ej. por sus conectores).
+  # ── hoja de datos (grupo) ─────────────────────────────────────────────
+  tipo_cable: { etiqueta: Tipo de cable, tipo: texto, nivel: grupo, grupo: Hoja de datos }
+  impedancia_nominal_ohm: { etiqueta: Impedancia nominal, tipo: numero, unidad: Ω, nivel: grupo, grupo: Hoja de datos }
+  retardo_ns_m:
+    etiqueta: Retardo nominal
+    tipo: numero
+    unidad: ns/m
+    minimo: 0
+    nivel: grupo
+    grupo: Hoja de datos
+    descripcion: >-
+      Retardo de la señal por metro. Se escribe el retardo o la velocidad de propagación: el otro se
+      calcula (τ = 3,3356 ns/m · 100 / v). Con la longitud del cable da el retardo nominal τ₀.
+  velocidad_propagacion_pct:
+    etiqueta: Velocidad de propagación
+    tipo: numero
+    unidad: "%"
+    minimo: 0
+    maximo: 100
+    nivel: grupo
+    grupo: Hoja de datos
+    descripcion: "Respecto a la de la luz. Se escribe esta o el retardo nominal: la otra se calcula."
+  radio_curvatura_estatico_mm: { etiqueta: Radio de curvatura mínimo (fijo), tipo: numero, unidad: mm, nivel: grupo, grupo: Hoja de datos }
+  radio_curvatura_dinamico_mm:
+    etiqueta: Radio de curvatura mínimo (en movimiento)
+    tipo: numero
+    unidad: mm
+    nivel: grupo
+    grupo: Hoja de datos
+    descripcion: Se recuerda al operador cuando conecta el cable en el ensayo.
+  # ── más datos de la hoja (grupo, opcionales) ──────────────────────────
+  diametro_mm: { etiqueta: Diámetro exterior, tipo: numero, unidad: mm, nivel: grupo, grupo: Más datos de la hoja }
+  peso_g_m: { etiqueta: Peso, tipo: numero, unidad: g/m, nivel: grupo, grupo: Más datos de la hoja }
+  potencia_cw_1ghz_w:
+    etiqueta: Potencia CW máxima a 1 GHz
+    tipo: numero
+    unidad: W
+    nivel: grupo
+    grupo: Más datos de la hoja
+    descripcion: "Como en las hojas de datos: P(f) = P(1 GHz) / √f[GHz]."
+  temperatura_operacion_c: { etiqueta: Temperatura de operación, tipo: rango_numero, unidad: °C, nivel: grupo, grupo: Más datos de la hoja }
+  grupo_conectores:
+    etiqueta: Conectores del fabricante
+    tipo: texto
+    nivel: grupo
+    grupo: Más datos de la hoja
+    descripcion: Conectores que admite el cable según su fabricante (p. ej. U98 de HUBER+SUHNER).
+  estable_en_fase: { etiqueta: Estable en fase, tipo: booleano, nivel: grupo, grupo: Más datos de la hoja }
+  estabilidad_amplitud_db: { etiqueta: Estabilidad de amplitud (±), tipo: numero, unidad: dB, nivel: grupo, grupo: Más datos de la hoja }
+  estabilidad_fase_grados: { etiqueta: Estabilidad de fase (±), tipo: numero, unidad: °, nivel: grupo, grupo: Más datos de la hoja }
+  # ── especificación de atenuación (grupo): por fórmula o por tabla de bandas ──
+  tipo_especificacion:
+    etiqueta: La atenuación se da
+    tipo: opcion
+    opciones: [formula, tabla]
+    nivel: grupo
+    grupo: Especificación
+    descripcion: >-
+      «formula»: A = K1·√f + K2·f; «tabla»: un valor máximo por banda de frecuencia, en escalón. Las dos
+      en dB por la longitud de «Atenuación en dB por».
+  longitud_normalizacion_k:
+    etiqueta: Atenuación en dB por
+    tipo: opcion
+    opciones: [1 m, 100 m, 1 ft, 100 ft, 1 in]
+    nivel: grupo
+    grupo: Especificación
+    descripcion: Longitud a la que se refieren la fórmula y la tabla (la del cable es su campo «Longitud»).
+  k1_atenuacion:
+    etiqueta: K1 (término en √f)
+    tipo: numero
+    unidad: dB
+    nivel: grupo
+    grupo: Especificación
+    descripcion: "Atenuación nominal A = K1·√f + K2·f, en dB por la longitud de referencia, con f en la unidad indicada."
+  k2_atenuacion: { etiqueta: K2 (término en f), tipo: numero, unidad: dB, nivel: grupo, grupo: Especificación }
+  unidad_frecuencia_k: { etiqueta: Unidad de f en K1 y K2, tipo: opcion, opciones: [Hz, kHz, MHz, GHz], nivel: grupo, grupo: Especificación }
+  atenuacion_bandas:
+    etiqueta: Atenuación máxima por bandas
+    tipo: numero_bandas
+    unidad: dB
+    minimo: 0
+    nivel: grupo
+    grupo: Especificación
+    descripcion: >-
+      Un valor por banda de frecuencia (hasta qué frecuencia llega y su atenuación máxima), en escalón,
+      en dB por la longitud de «Atenuación en dB por».
+  atenuacion_db_m_1ghz:
+    etiqueta: Atenuación típica a 1 GHz
+    tipo: numero
+    unidad: dB/m
+    nivel: modelo
+    grupo: Especificación
+    en_formulario: false
+    descripcion: Dato interno de la simulación de los ejemplos, sin especificación (no se pide en los formularios).
+  # ── modelo: el conjunto ───────────────────────────────────────────────
+  conector_a: { etiqueta: Conector extremo A, tipo: conector, nivel: modelo, obligatorio: true, grupo: Conectores }
+  conector_b: { etiqueta: Conector extremo B, tipo: conector, nivel: modelo, obligatorio: true, grupo: Conectores }
+  vswr_conector_a:
+    etiqueta: VSWR del conector A
+    tipo: numero_bandas
+    minimo: 1
+    nivel: modelo
+    grupo: Conectores
+    descripcion: >-
+      VSWR máximo declarado del conector: un valor o uno por banda de frecuencia, como en la hoja de
+      datos (p. ej. 1,12 hasta 18 GHz; 1,16 hasta 26,5 GHz; botón «Bandas…»).
+  vswr_conector_b:
+    etiqueta: VSWR del conector B
+    tipo: numero_bandas
+    minimo: 1
+    nivel: modelo
+    grupo: Conectores
+    descripcion: >-
+      Si no se indica, el del conector A. VSWR del cable ensamblado = suma lineal de las reflexiones de los
+      dos conectores; la tolerancia de la plantilla de ensayo se aplica sobre él.

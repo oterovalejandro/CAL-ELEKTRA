@@ -8,7 +8,7 @@ may have no upper frequency (up to any frequency).
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QDialog,
@@ -36,26 +36,19 @@ def _value_text(value: float) -> str:
     return f"{value:g}".replace(".", ",")
 
 
-class BandsDialog(QDialog):
-    """Table of the bands of a field: «Desde» (computed), «Hasta» and the value."""
+class BandsTable(QWidget):
+    """The table of the bands of a field («Desde» computed, «Hasta», value) with its buttons."""
 
-    def __init__(self, spec: FieldSpec, bands: BandValues | None = None, parent: QWidget | None = None):
+    changed = Signal()
+
+    def __init__(self, spec: FieldSpec, bands: BandValues | None = None, parent: QWidget | None = None, value_title: str | None = None):
         super().__init__(parent)
         self.spec = spec
-        self.result_bands: BandValues | None = bands
-        self.setWindowTitle(f"{spec.label}: valores por bandas")
-        self.resize(560, 420)
         layout = QVBoxLayout(self)
-        layout.addWidget(
-            style.PageHeader(
-                spec.label,
-                "Una fila por banda: hasta qué frecuencia llega (incluida) y su valor. Cada banda empieza donde acaba la "
-                "anterior; la última puede quedar sin «Hasta» (vale para cualquier frecuencia más alta).",
-            )
-        )
+        layout.setContentsMargins(0, 0, 0, 0)
         unit = f" ({spec.unit})" if spec.unit else ""
         self.table = QTableWidget(0, 3)
-        self.table.setHorizontalHeaderLabels(["Desde", "Hasta (frecuencia)", f"Valor{unit}"])
+        self.table.setHorizontalHeaderLabels(["Desde", "Hasta (frecuencia)", value_title or f"Valor{unit}"])
         self.table.setItemDelegateForColumn(UP_TO, FrequencyDelegate(self.table))
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         self.table.verticalHeader().setVisible(False)
@@ -70,21 +63,13 @@ class BandsDialog(QDialog):
         buttons.addWidget(remove)
         buttons.addStretch(1)
         layout.addLayout(buttons)
-        self.error = QLabel()
-        self.error.setWordWrap(True)
-        self.error.setStyleSheet(f"color: {style.ERROR.name()};")
-        layout.addWidget(self.error)
-        actions = QHBoxLayout()
-        actions.addStretch(1)
-        cancel = QPushButton("Cancelar")
-        cancel.clicked.connect(self.reject)
-        accept = QPushButton("Aceptar")
-        accept.setObjectName("primary")
-        accept.setDefault(True)
-        accept.clicked.connect(self.accept)
-        actions.addWidget(cancel)
-        actions.addWidget(accept)
-        layout.addLayout(actions)
+        self.load(bands)
+
+    def set_value_title(self, title: str) -> None:
+        self.table.setHorizontalHeaderItem(VALUE, QTableWidgetItem(title))
+
+    def load(self, bands: BandValues | None) -> None:
+        self.table.setRowCount(0)
         for upper, value in bands.bands if bands is not None else []:
             self.add_band(format_frequency(upper) if upper is not None else "", _value_text(value))
         if not self.table.rowCount():
@@ -103,15 +88,18 @@ class BandsDialog(QDialog):
         self.table.setItem(row, VALUE, QTableWidgetItem(value))
         self.table.blockSignals(False)
         self._update_starts()
+        self.changed.emit()
 
     def remove_band(self) -> None:
         row = self.table.currentRow()
         self.table.removeRow(row if row >= 0 else self.table.rowCount() - 1)
         self._update_starts()
+        self.changed.emit()
 
     def _cell_changed(self, _row: int, column: int) -> None:
         if column == UP_TO:
             self._update_starts()
+        self.changed.emit()
 
     def _update_starts(self) -> None:
         self.table.blockSignals(True)
@@ -139,6 +127,47 @@ class BandsDialog(QDialog):
         if any(not row["valor"] for row in rows):
             raise FieldError("cada banda necesita su valor")
         return coerce(self.spec, rows)
+
+
+class BandsDialog(QDialog):
+    """Table of the bands of a field: «Desde» (computed), «Hasta» and the value."""
+
+    def __init__(self, spec: FieldSpec, bands: BandValues | None = None, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.spec = spec
+        self.result_bands: BandValues | None = bands
+        self.setWindowTitle(f"{spec.label}: valores por bandas")
+        self.resize(560, 420)
+        layout = QVBoxLayout(self)
+        layout.addWidget(
+            style.PageHeader(
+                spec.label,
+                "Una fila por banda: hasta qué frecuencia llega (incluida) y su valor. Cada banda empieza donde acaba la "
+                "anterior; la última puede quedar sin «Hasta» (vale para cualquier frecuencia más alta).",
+            )
+        )
+        self.bands_table = BandsTable(spec, bands, self)
+        self.table = self.bands_table.table
+        self.add_band = self.bands_table.add_band
+        self.remove_band = self.bands_table.remove_band
+        self.rows = self.bands_table.rows
+        self.bands = self.bands_table.bands
+        layout.addWidget(self.bands_table, 1)
+        self.error = QLabel()
+        self.error.setWordWrap(True)
+        self.error.setStyleSheet(f"color: {style.ERROR.name()};")
+        layout.addWidget(self.error)
+        actions = QHBoxLayout()
+        actions.addStretch(1)
+        cancel = QPushButton("Cancelar")
+        cancel.clicked.connect(self.reject)
+        accept = QPushButton("Aceptar")
+        accept.setObjectName("primary")
+        accept.setDefault(True)
+        accept.clicked.connect(self.accept)
+        actions.addWidget(cancel)
+        actions.addWidget(accept)
+        layout.addLayout(actions)
 
     def accept(self) -> None:
         try:

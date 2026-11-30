@@ -3,7 +3,7 @@
 # pasa / falla de cada cable de este modelo al calibrarlo.
 formato: calelektra/modelo@0.3
 id: cable_coaxial_292_hh
-categoria: cable
+categoria: cable_coaxial
 grupo: cable_coaxial_292
 fabricante: Genérico
 modelo: Cable coaxial 2,92 mm (h) – 2,92 mm (h), 40 GHz, 0,5 m
@@ -11,7 +11,6 @@ campos:
   rango_frecuencia: [DC, 40 GHz]
   conector_a: { familia: 2.92 mm, genero: hembra }
   conector_b: { familia: 2.92 mm, genero: hembra }
-  longitud_m: 0.5
   tipo_cable: semirrígido 0.141" (ejemplo)
   atenuacion_db_m_1ghz: 0.8
 especificaciones_s:

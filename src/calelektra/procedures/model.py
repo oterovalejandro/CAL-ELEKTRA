@@ -157,19 +157,23 @@ class UncertaintySettings(_Section):
 
 
 class CableTolerances(_Section):
-    """Tolerances of the specification of a cable by formula (K1, K2 and the VSWR of its connectors, ``procedures/cable_specs.py``).
+    """Acceptance criteria of a coaxial cable on its specification (``procedures/cable_specs.py``).
 
-    Without them the limits are the nominal values.
+    Without them the limits of the insertion loss and the VSWR are the nominal values; the group delay is only
+    evaluated with a tolerance. «ud» is the length of the specification of the cable (``longitud_normalizacion_k``).
     """
 
     insertion_loss_db: float | None = Field(default=None, alias="perdidas_insercion_db", ge=0)  # IL_max = A(f) + t
+    insertion_loss_unit: Literal["dB", "dB/ud"] = Field(default="dB", alias="perdidas_insercion_unidad")  # dB/ud: t · L/ud
     vswr_pct: float | None = Field(default=None, alias="vswr_pct", ge=0)  # VSWR_max = VSWR_cable · (1 + t/100)
     # on the VSWR of the assembled cable (the laboratory) or on that of each connector, before the sum
     vswr_on: Literal["cable", "conectores"] = Field(default="cable", alias="vswr_sobre")
+    group_delay: float | None = Field(default=None, alias="retardo_grupo", ge=0)  # |τ(f) − τ₀| ≤ t
+    group_delay_unit: Literal["ns", "ns/ud"] = Field(default="ns", alias="retardo_grupo_unidad")  # ns/ud: t · L/ud
 
     @property
     def given(self) -> bool:
-        return self.insertion_loss_db is not None or self.vswr_pct is not None
+        return self.insertion_loss_db is not None or self.vswr_pct is not None or self.group_delay is not None
 
 
 DEFAULT_REPORT_TEMPLATE = "informes/certificado_cable.docx"
@@ -283,8 +287,9 @@ class ProcedureTemplate(BaseModel):
     def to_yaml_dict(self) -> dict[str, Any]:
         data = self.model_dump(by_alias=True, exclude_none=True, mode="json")
         tolerances = data.get("tolerancias_cable") or {}
-        if tolerances.get("vswr_sobre") == "cable":  # the default
-            tolerances.pop("vswr_sobre")
+        for key, default in (("vswr_sobre", "cable"), ("perdidas_insercion_unidad", "dB"), ("retardo_grupo_unidad", "ns")):
+            if tolerances.get(key) == default:  # the defaults
+                tolerances.pop(key)
         if not tolerances:
             data.pop("tolerancias_cable", None)
         if data.get("informe") == ReportSettings().model_dump(by_alias=True, exclude_none=True, mode="json"):

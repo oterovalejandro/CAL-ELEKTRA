@@ -7,3 +7,5 @@ modelo: SF526S/11PC35/11PC35/2500mm
 numero_serie: '682138001'
 grupo: sucoflex_526s
 modelo_catalogo: hs_sucoflex_526s_35mm
+campos:
+  longitud_m: 2.5

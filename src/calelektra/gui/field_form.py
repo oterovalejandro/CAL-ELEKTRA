@@ -213,6 +213,18 @@ class FieldEditor(QWidget):
         self.edit.setText("" if bands is None else str(bands))
         self.changed.emit()
 
+    def limit_families(self, families: list[str]) -> None:
+        """Offer only these connector families (those of the group of a model); the current one stays."""
+        if self.spec.type != "conector" or not families:
+            return
+        current = self.family.currentData()
+        self.family.blockSignals(True)
+        for index in range(self.family.count() - 1, 0, -1):
+            key = self.family.itemData(index)
+            if key not in families and key != current:
+                self.family.removeItem(index)
+        self.family.blockSignals(False)
+
     def _family_changed(self) -> None:
         family = self.family.currentData()
         sexless = family is None or family in SEXLESS or family in NOT_COAXIAL
@@ -311,6 +323,21 @@ class FieldEditor(QWidget):
                 widget.setStyleSheet(f"border: 1px solid {border};")
             widget.setToolTip(message or "")
 
+    @property
+    def computed(self) -> bool:
+        return bool(getattr(self, "_computed", False))
+
+    def set_computed(self, computed: bool, note: str = "") -> None:
+        """Shown as calculated from another field (in italics and grey): it is not written unless it is edited."""
+        self._computed = computed
+        for widget in self.widgets:
+            if isinstance(widget, QLineEdit):
+                font = widget.font()
+                font.setItalic(computed)
+                widget.setFont(font)
+                widget.setStyleSheet("color: #5b6b80; background: #f2f4f7;" if computed else "")
+                widget.setToolTip(note if computed else describe(self.spec))
+
 
 def describe(spec: FieldSpec) -> str:
     parts = [f"Tipo: {TYPE_NAMES.get(spec.type, spec.type)}", f"Se define en: {LEVEL_NAMES[spec.level]}"]
@@ -344,11 +371,18 @@ class FieldForm(QWidget):
         values: dict[str, Any] | None = None,
         inherited: dict[str, ResolvedField] | None = None,
         parent: QWidget | None = None,
+        keys: Any = None,
+        collapsed: tuple[str, ...] = (),
     ):
+        """``keys``: only these fields (None: all those of the level); ``collapsed``: boxes shown folded (optional data)."""
         super().__init__(parent)
-        self.specs = {key: spec for key, spec in specs.items() if spec.allowed_in(where)}
+        wanted = set(keys) if keys is not None else None
+        self.specs = {
+            key: spec for key, spec in specs.items() if spec.allowed_in(where) and spec.in_form and (wanted is None or key in wanted)
+        }
         self.where = where
         self.editors: dict[str, FieldEditor] = {}
+        self.folds: dict[str, QToolButton] = {}
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         groups: dict[str, QFormLayout] = {}
@@ -359,16 +393,28 @@ class FieldForm(QWidget):
                 form.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
                 form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
                 groups[spec.group] = form
+                if spec.group in collapsed:  # optional data: a button unfolds it
+                    fold = QToolButton()
+                    fold.setText(f"{spec.group} (opcional)")
+                    fold.setCheckable(True)
+                    fold.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+                    fold.setArrowType(Qt.ArrowType.RightArrow)
+                    fold.setStyleSheet("QToolButton { border: none; color: #1f3a5f; font-weight: 600; }")
+                    box.setTitle("")
+                    box.setVisible(False)
+                    fold.toggled.connect(lambda on, b=box, f=fold: (b.setVisible(on), f.setArrowType(Qt.ArrowType.DownArrow if on else Qt.ArrowType.RightArrow)))
+                    self.folds[spec.group] = fold
+                    layout.addWidget(fold)
                 layout.addWidget(box)
             inherited_text, origin = None, "modelo"
-            if inherited and key in inherited and inherited[key].value is not None and where in ("equipo", "eut"):
+            if inherited and key in inherited and inherited[key].value is not None and where in ("equipo", "eut", "modelo"):
                 inherited_text = inherited[key].text
                 origin = INHERITED_FROM.get(inherited[key].source or "", "modelo")
             editor = FieldEditor(spec, inherited_text, origin=origin)
             editor.set_value((values or {}).get(key))
             editor.changed.connect(self.changed.emit)
-            if where == "eut":
-                required = spec.required and not inherited_text
+            if where in ("eut", "modelo"):  # required unless the group or the model already give it
+                required = spec.required and not inherited_text and (where == "eut" or spec.level != "equipo")
             else:
                 required = spec.required and (spec.level == where or (spec.level == "ambos" and not inherited_text))
             label = QLabel(spec.label + (" *" if required else ""))

@@ -1,0 +1,13 @@
+# Cables de medida genéricos del ejemplo (cables de puerto y de setup, 2,92 mm y N). Sin hoja de
+# datos: cada modelo da su rango, sus conectores y si es estable en fase; cada cable, su longitud.
+formato: calelektra/grupo@0.3
+id: cable_medida_generico
+nombre: Cables de medida genéricos
+categoria: cable_coaxial
+fabricante: Genérico
+criterio: familia
+descripcion: Cables de medida de los setups del ejemplo (datos sintéticos).
+conectores: [2.92 mm, N]
+campos:
+  rango_frecuencia: [DC, 40 GHz]
+  impedancia_nominal_ohm: 50

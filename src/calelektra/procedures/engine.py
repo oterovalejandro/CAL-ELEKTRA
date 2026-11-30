@@ -541,7 +541,11 @@ def prepare_run(
                     warning(f"Especificación «{spec.name}»: solo se evalúa en {overlap}", "ensayo.especificacion")
             specs.append((spec, path))
     cable_spec = None
+    delay = None
     if dut is not None and algorithm in ("vna_2_puertos", "vna_transmision"):
+        delay = cable_delay({key: library.field(dut, key) for key in DELAY_FIELDS})
+        for problem in delay.problems if delay is not None else []:
+            warning(f"Retardo nominal de «{dut.id}»: {problem}", "ensayo.retardo")
         tolerances = cable_tolerances(procedure, dut)
         cable_spec = cable_specification(
             {key: library.field(dut, key) for key in CABLE_FIELDS},
@@ -549,11 +553,15 @@ def prepare_run(
             tolerances.vswr_pct,
             library.frequency_range_of(dut).range,
             tolerances.vswr_on,
+            insertion_loss_tolerance_unit=tolerances.insertion_loss_unit,
+            delay=delay,
+            delay_tolerance=tolerances.group_delay,
+            delay_tolerance_unit=tolerances.group_delay_unit,
         )
         if cable_spec is not None:
             for problem in cable_spec.problems:
-                warning(f"Especificación por fórmula de «{dut.id}»: {problem}", "ensayo.especificacion")
-            if not (cable_spec.has_attenuation or cable_spec.has_return_loss):
+                warning(f"Especificación del cable «{dut.id}»: {problem}", "ensayo.especificacion")
+            if not (cable_spec.has_attenuation or cable_spec.has_return_loss or cable_spec.has_delay):
                 cable_spec = None
             elif not tolerances.given:
                 warning(
@@ -561,12 +569,7 @@ def prepare_run(
                     "ensayo.especificacion",
                 )
             if cable_spec is not None and algorithm == "vna_transmision" and cable_spec.has_return_loss:
-                warning("Especificación por fórmula: solo se evalúan las pérdidas de inserción (el ensayo de transmisión solo mide S21)", "ensayo.especificacion")
-    delay = None
-    if dut is not None and algorithm in ("vna_2_puertos", "vna_transmision"):
-        delay = cable_delay({key: library.field(dut, key) for key in DELAY_FIELDS})
-        for problem in delay.problems if delay is not None else []:
-            warning(f"Retardo nominal de «{dut.id}»: {problem}", "ensayo.retardo")
+                warning("Especificación del cable: no se evalúan las pérdidas de retorno (el ensayo de transmisión solo mide S21)", "ensayo.especificacion")
         impedance = library.field(dut, "impedancia_nominal_ohm")
         reference = library.field(vna, "impedancia_ref_ohm") if vna is not None else None
         if impedance is not None and reference is not None:

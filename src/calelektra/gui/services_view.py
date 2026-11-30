@@ -18,7 +18,6 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDateEdit,
     QDialog,
-    QDoubleSpinBox,
     QFormLayout,
     QHBoxLayout,
     QLabel,
@@ -38,12 +37,13 @@ from calelektra.catalog.fields import FieldError, resolve
 from calelektra.catalog.library import Library, LibraryError
 from calelektra.catalog.model import Eut
 from calelektra.gui import style
+from calelektra.gui.cable_widgets import CableNominalCard, CableTolerancesEditor
 from calelektra.gui.field_form import FieldForm
 from calelektra.gui.icons import icon
 from calelektra.procedures.specs import VERDICTS
 from calelektra.services.model import LE_PATTERN, Service, period_of, valid_reference
 
-CABLE_CATEGORIES = ("cable",)
+CABLE_CATEGORIES = ("cable_coaxial", "cable")
 TEST_COLUMNS = ["Ensayo", "Plantilla", "Hardware setup", "Inicio", "Estado", "Veredicto"]
 
 
@@ -56,7 +56,7 @@ class EutDialog(QDialog):
         self.original = eut
         self.saved_id: str | None = None
         self.setWindowTitle(f"Editar EUT {eut.id}" if eut else "Nuevo EUT")
-        self.resize(820, 780)
+        self.resize(860, 900)
         layout = QVBoxLayout(self)
         layout.addWidget(
             style.PageHeader(
@@ -94,20 +94,6 @@ class EutDialog(QDialog):
         form.addRow("Modelo del catálogo", self.model)
         form.addRow("Notas", self.notes)
         layout.addWidget(identity)
-        self.tolerances_card = style.Card("Tolerancias propias (cables)", icon_name="veredicto")
-        tolerances_form = QFormLayout()
-        self.il_tolerance = QDoubleSpinBox()
-        self.vswr_tolerance = QDoubleSpinBox()
-        for spin, suffix, decimals in ((self.il_tolerance, " dB", 2), (self.vswr_tolerance, " %", 1)):
-            spin.setRange(-0.01, 1000.0)
-            spin.setDecimals(decimals)
-            spin.setSuffix(suffix)
-            spin.setSpecialValueText("— (las de la plantilla)")
-            spin.setValue(spin.minimum())
-        tolerances_form.addRow("Pérdidas de inserción: + ", self.il_tolerance)
-        tolerances_form.addRow("VSWR: + ", self.vswr_tolerance)
-        self.tolerances_card.body.addLayout(tolerances_form)
-        layout.addWidget(self.tolerances_card)
         self.fields_holder = QWidget()
         self.fields_layout = QVBoxLayout(self.fields_holder)
         self.fields_layout.setContentsMargins(0, 0, 0, 0)
@@ -115,6 +101,15 @@ class EutDialog(QDialog):
         scroll.setWidgetResizable(True)
         scroll.setWidget(self.fields_holder)
         layout.addWidget(scroll, 1)
+        self.tolerances_card = style.Card("Tolerancias propias (cables): sustituyen a las de la plantilla", icon_name="veredicto")
+        self.tolerances = CableTolerancesEditor(empty="— (las de la plantilla)")
+        self.il_tolerance, self.vswr_tolerance = self.tolerances.il_tolerance, self.tolerances.vswr_tolerance
+        self.tolerances_card.body.addWidget(self.tolerances)
+        self.nominal_card = style.Card("Valores nominales con su longitud", icon_name="veredicto")
+        self.nominal = CableNominalCard()
+        self.nominal_card.body.addWidget(self.nominal)
+        layout.addWidget(self.nominal_card)
+        layout.addWidget(self.tolerances_card)
         buttons = QHBoxLayout()
         buttons.addStretch(1)
         cancel = QPushButton("Cancelar")
@@ -139,11 +134,7 @@ class EutDialog(QDialog):
             self.serial.setText(eut.serial_number or "")
             self.notes.setText(eut.notes or "")
             self.group.setCurrentIndex(max(self.group.findData(eut.group_id), 0))
-            tolerances = eut.cable_tolerances or {}
-            if tolerances.get("perdidas_insercion_db") is not None:
-                self.il_tolerance.setValue(float(tolerances["perdidas_insercion_db"]))
-            if tolerances.get("vswr_pct") is not None:
-                self.vswr_tolerance.setValue(float(tolerances["vswr_pct"]))
+            self.tolerances.load(eut.cable_tolerances or None)
         self._group_changed(eut.model_id if eut else None, dict(eut.values) if eut else {})
         self._reference_changed()
 
@@ -170,7 +161,9 @@ class EutDialog(QDialog):
         self.model.setCurrentIndex(max(self.model.findData(wanted), 0) if wanted else 0)
         self.model.blockSignals(False)
         category = self.library.categories.get(group.category) if group else None
-        self.tolerances_card.setVisible(category is not None and category.id in CABLE_CATEGORIES)
+        cable = category is not None and category.id in CABLE_CATEGORIES
+        self.tolerances_card.setVisible(cable)
+        self.nominal_card.setVisible(cable)
         self._build_fields(values if values is not None else (self.form.values() if self.form is not None and not self.form.errors() else {}))
 
     def _model_changed(self) -> None:
@@ -191,8 +184,27 @@ class EutDialog(QDialog):
         model = self.library.models.get(self.model.currentData() or "")
         specs = category.fields if category else {}
         self.inherited = resolve(specs, model.values if model else {}, None, group.values if group else {})  # its model, its group
-        self.form = FieldForm(specs, "eut", values, self.inherited)
+        # its own values: those of the cable first; what its group gives, folded (own nominal values, optional)
+        self.form = FieldForm(specs, "eut", values, self.inherited, collapsed=("Hoja de datos", "Más datos de la hoja", "Especificación"))
+        self.form.changed.connect(self._update_nominal)
         self.fields_layout.insertWidget(0, self.form)
+        self.tolerances.set_length_unit(self.inherited["longitud_normalizacion_k"].value if "longitud_normalizacion_k" in self.inherited else None)
+        self._update_nominal()
+
+    def _update_nominal(self) -> None:
+        """Attenuation and τ₀ of the cable with its length (what the group and the model give, and its own values)."""
+        if self.form is None:
+            return
+        fields = {key: resolved.value for key, resolved in self.inherited.items()}
+        for key, editor in self.form.editors.items():
+            try:
+                if editor.raw() is not None:
+                    fields[key] = editor.value()
+            except FieldError:
+                pass
+        fields = {key: value.to_yaml() if hasattr(value, "to_yaml") else value for key, value in fields.items()}
+        nominal = self.inherited.get("rango_frecuencia")
+        self.nominal.update_values(fields, nominal.value if nominal is not None else None)
 
     def build(self) -> Eut:
         reference = self.reference.text().strip()
@@ -211,11 +223,9 @@ class EutDialog(QDialog):
         missing = self.form.missing_required(self.inherited)
         if missing:
             raise FieldError("Faltan campos obligatorios que no dan ni el modelo ni el grupo: " + ", ".join(missing))
-        tolerances = {}
-        if self.il_tolerance.value() > self.il_tolerance.minimum():
-            tolerances["perdidas_insercion_db"] = self.il_tolerance.value()
-        if self.vswr_tolerance.value() > self.vswr_tolerance.minimum():
-            tolerances["vswr_pct"] = self.vswr_tolerance.value()
+        tolerances = self.tolerances.values()
+        if "vswr_pct" in tolerances and self.tolerances.vswr_on.currentData() != "cable":
+            tolerances["vswr_sobre"] = self.tolerances.vswr_on.currentData()
         data = {
             "referencia": reference,
             "denominacion": self.name.text().strip(),

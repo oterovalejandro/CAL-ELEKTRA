@@ -2,32 +2,33 @@
 # cubierta PUR y armadura de acero (PRELIMINARY DATA SHEET, documento PIM-P44906 de 02/10/2026).
 # Lo que comparte la familia está aquí: la atenuación típica a·√f + b·f (f en GHz, dB/m; a = 0,15,
 # b = 0,0071) es la especificación por fórmula (K1 = a, K2 = b), y el retardo nominal, la impedancia
-# y el radio de curvatura. Cada modelo (conjunto con sus conectores) da sus conectores y su VSWR.
+# y el radio de curvatura. Cada modelo (conjunto con sus conectores) da sus conectores y su VSWR;
+# cada cable, su longitud.
 formato: calelektra/grupo@0.3
 id: sucoflex_118
 nombre: SUCOFLEX 118
-categoria: cable
+categoria: cable_coaxial
+fabricante: HUBER+SUHNER
 criterio: familia
 descripcion: Familia de cables de alta flexibilidad HUBER+SUHNER SUCOFLEX 118 (50 Ω, hasta 18 GHz).
 conectores: [N, SMA, 3.5 mm]
 campos:
   rango_frecuencia: [DC, 18 GHz]
   tipo_cable: alta flexibilidad; conductor central de cobre plateado, dieléctrico PTFE, armadura de acero, cubierta PUR
+  tipo_especificacion: formula
   k1_atenuacion: 0.15              # a de la hoja: dB/m por √GHz
   k2_atenuacion: 0.0071            # b de la hoja: dB/m por GHz
   unidad_frecuencia_k: GHz
   longitud_normalizacion_k: 1 m
   impedancia_nominal_ohm: 50
-  tolerancia_impedancia_ohm: 1
   retardo_ns_m: 4.3
   velocidad_propagacion_pct: 77
-  capacidad_pf_m: 87
-  apantallamiento_db: 90           # de 1 GHz a 18 GHz
   potencia_cw_1ghz_w: 1000         # a 40 °C de ambiente; P(f) = 1000 W / √f[GHz]
   diametro_mm: 13.2
   radio_curvatura_estatico_mm: 50
   radio_curvatura_dinamico_mm: 70
   peso_g_m: 215
   temperatura_operacion_c: [-40, 85]
+  grupo_conectores: U98
 documentos:
   - { tipo: datasheet, referencia: "HUBER+SUHNER SUCOFLEX_118_A, Preliminary data sheet, PIM-P44906 (02.10.2026)" }

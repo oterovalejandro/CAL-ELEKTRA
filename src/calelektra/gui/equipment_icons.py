@@ -518,6 +518,7 @@ _CATEGORIES = {
     "vna": "vna",
     "cable": "cable",
     "cable_medida": "cable_medida",
+    "cable_coaxial": "cable_medida",  # in a setup; the EUT is drawn as «cable» (``setup_diagram``)
     "kit_calibracion": "kit",
     "acoplador": "acoplador",
     "lisn": "lisn",

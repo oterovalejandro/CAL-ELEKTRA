@@ -2,7 +2,8 @@
 formato: calelektra/grupo@0.3
 id: cable_coaxial_n
 nombre: Cable coaxial N 50 Ω
-categoria: cable
+categoria: cable_coaxial
+fabricante: Genérico
 criterio: conector
 descripcion: Cables coaxiales genéricos con conectores N; el conector limita el rango a 18 GHz.
 conectores: [N]

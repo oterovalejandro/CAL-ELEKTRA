@@ -90,7 +90,7 @@ def test_transitions_cables_and_kit_of_the_catalogue(library):
     def summary(equipment_id):
         equipment = library.equipment[equipment_id]
         a, b = (library.field(equipment, key) for key in ("conector_a", "conector_b"))
-        return library.model_of(equipment).display_name, f"{a} – {b}", str(library.frequency_range_of(equipment).range), library.field(equipment, "vswr_max")
+        return library.model_of(equipment).display_name, f"{a} – {b}", str(library.frequency_range_of(equipment).range), library.field(equipment, "vswr_max")  # adapters
 
     assert summary("ADP-NMD292-02") == ("Sainty-Tech 852D/362D-3767B1", "NMD 2,92 mm hembra – 2,92 mm (K) hembra", "DC – 40 GHz", 1.2)
     assert summary("ADP-NMDN-01") == ("Pasternack PE9983", "NMD 2,92 mm hembra – N 50 Ω hembra", "DC – 18 GHz", 1.25)
@@ -99,9 +99,11 @@ def test_transitions_cables_and_kit_of_the_catalogue(library):
     assert library.model_of(library.equipment["ADP-292BH-01"]).display_name == "Sainty-Tech 362D/362D-6767BY2 (pasamuros)"
     assert library.field(library.equipment["ADP-292BH-01"], "forma") is None  # the shape is in the name, not a field
     cable = library.equipment["CAB-PT-NMD-02"]
-    assert summary("CAB-PT-NMD-02")[1:] == ("NMD 2,92 mm hembra – 2,92 mm (K) macho", "DC – 40 GHz", 1.3)
-    assert library.field(cable, "longitud_m") == 0.63 and library.field(cable, "perdidas_insercion_max_db") == 2.8
-    assert library.field(cable, "estabilidad_fase_grados") == 2.5
+    assert summary("CAB-PT-NMD-02")[1:3] == ("NMD 2,92 mm hembra – 2,92 mm (K) macho", "DC – 40 GHz")
+    # since 0.15: the VSWR of 1.30 is that of each connector (1.14) and the 2.8 dB in 0.63 m, the table of its group
+    assert str(library.field(cable, "vswr_conector_a")) == "1,14" and library.group_of(cable).id == "sainty_8536"
+    assert library.field(cable, "longitud_m") == 0.63 and str(library.field(cable, "atenuacion_bandas")) == "4,44 hasta 40 GHz"
+    assert library.field(cable, "estabilidad_fase_grados") == 2.5  # of its group
     vna_port = library.port_connector(library.equipment["VNA-01"], "P1")
     assert mating_issue(vna_port, library.field(cable, "conector_a")) is None
     kit = library.equipment["KIT-N-02"]

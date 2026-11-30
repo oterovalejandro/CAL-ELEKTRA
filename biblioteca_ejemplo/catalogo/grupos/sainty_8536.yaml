@@ -1,0 +1,21 @@
+# Familia Sainty-Tech 8536: cables de puerto del VNA estables en fase, hasta 40 GHz (NMD 2,92 mm en el
+# lado del VNA). Las pérdidas de inserción del fabricante (≤ 2,8 dB en 0,63 m) son la tabla de una banda:
+# 4,44 dB/m hasta 40 GHz. Cada modelo da sus conectores y su VSWR (1,30 el cable ensamblado).
+formato: calelektra/grupo@0.3
+id: sainty_8536
+nombre: Sainty-Tech 8536
+categoria: cable_coaxial
+fabricante: Sainty-Tech
+criterio: familia
+descripcion: Cables de puerto del VNA estables en fase, DC – 40 GHz.
+conectores: [NMD 2.92 mm, 2.92 mm]
+campos:
+  rango_frecuencia: [DC, 40 GHz]
+  impedancia_nominal_ohm: 50
+  estable_en_fase: true
+  estabilidad_amplitud_db: 0.05
+  estabilidad_fase_grados: 2.5
+  tipo_especificacion: tabla
+  longitud_normalizacion_k: 1 m
+  atenuacion_bandas:
+    - { hasta: 40 GHz, valor: 4.44 }

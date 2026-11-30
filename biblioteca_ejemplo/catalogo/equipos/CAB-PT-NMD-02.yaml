@@ -3,3 +3,5 @@ formato: calelektra/equipo@0.3
 id: CAB-PT-NMD-02
 modelo: sainty_8536_1521_0630_dl
 estado: en_servicio
+campos:
+  longitud_m: 0.63

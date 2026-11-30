@@ -17,8 +17,9 @@ does: a moving average over 1 % of the points (``core/networks.py``), of the
 VSWR and of the delay between consecutive points; the verdict and the margins
 are those of each measured point.
 
-and the limits of the specification by formula of the cable, when it has one,
-inside its nominal range: VSWR_max(f) and −IL_max(f). The algorithms are in
+and the limits of the specification of the cable, when it has one, inside its
+nominal range: VSWR_max(f), −IL_max(f) and, with a tolerance of the group
+delay, τ₀ ± t_τ. The algorithms are in
 ``docs/10_algoritmos_de_incertidumbre.md``.
 
 The table of the certificate (``report_rows``) has a row per report
@@ -82,6 +83,8 @@ class DirectionResults:
     insertion_loss_limit: np.ndarray  # −IL_max(f), negative; NaN without specification
     group_delay_ns: np.ndarray  # the delay between consecutive points, over 1 % of the points
     group_delay_u_ns: np.ndarray
+    group_delay_low: np.ndarray  # τ₀ − t_τ; NaN without a tolerance of the group delay
+    group_delay_high: np.ndarray  # τ₀ + t_τ
     phase_deg: np.ndarray  # of the transmission, wrapped (figures of the certificate)
     phase_u_deg: np.ndarray
 
@@ -93,7 +96,8 @@ class DirectionResults:
         """At each point: within both limits (True), out of one (False); where there is no limit it counts as within."""
         vswr_ok = ~(self.vswr > self.vswr_limit)
         loss_ok = ~(self.insertion_loss_db < self.insertion_loss_limit)
-        return vswr_ok & loss_ok
+        delay_ok = ~((self.group_delay_ns < self.group_delay_low) | (self.group_delay_ns > self.group_delay_high))
+        return vswr_ok & loss_ok & delay_ok
 
     def summary(self, frequencies: np.ndarray) -> dict[str, Any]:
         def worst(values: np.ndarray, largest: bool) -> tuple[float, int] | None:
@@ -121,6 +125,7 @@ class DirectionResults:
         margins = {
             "margen_vswr": self.vswr_limit - self.vswr,
             "margen_perdida_insercion_db": self.insertion_loss_db - self.insertion_loss_limit,
+            "margen_retardo_grupo_ns": np.minimum(self.group_delay_ns - self.group_delay_low, self.group_delay_high - self.group_delay_ns),
         }
         for key, values in margins.items():
             found = worst(values, False)
@@ -159,10 +164,15 @@ class CableResults:
         inside = spec._inside(f) if spec is not None else np.zeros(points, dtype=bool)
         vswr_limit = np.full(points, np.nan)
         loss_limit = np.full(points, np.nan)
+        delay_low = np.full(points, np.nan)
+        delay_high = np.full(points, np.nan)
         if spec is not None and spec.has_return_loss:
             vswr_limit = np.where(inside, spec.max_vswr(f), np.nan)
         if spec is not None and spec.has_attenuation:
             loss_limit = np.where(inside, -spec.max_insertion_loss(f), np.nan)
+        if spec is not None and spec.has_delay:
+            low, high = spec.delay_limits()
+            delay_low, delay_high = np.where(inside, low, np.nan), np.where(inside, high, np.nan)
         directions = {}
         with np.errstate(divide="ignore", invalid="ignore"):
             for name, (reflection, transmission) in DIRECTIONS.items():
@@ -184,6 +194,8 @@ class CableResults:
                     insertion_loss_limit=loss_limit,
                     group_delay_ns=group_delay(f, values) * 1e9,
                     group_delay_u_ns=np.where(f > 0, u_transmission_deg / (360.0 * f) * 1e9, np.nan),
+                    group_delay_low=delay_low,
+                    group_delay_high=delay_high,
                     phase_deg=np.degrees(np.angle(values)),
                     phase_u_deg=u_transmission_deg,
                 )
@@ -219,6 +231,9 @@ class CableResults:
             columns += [
                 d.vswr, d.vswr_smoothed, d.vswr_u, d.vswr_limit, d.insertion_loss_db, d.insertion_loss_u, d.insertion_loss_limit, d.group_delay_ns, d.group_delay_u_ns,
             ]
+            if np.isfinite(d.group_delay_low).any():  # with a tolerance of the group delay
+                header += [f"Límite inferior retardo de grupo ({name}, ns)", f"Límite superior retardo de grupo ({name}, ns)"]
+                columns += [d.group_delay_low, d.group_delay_high]
         write_csv(path, header, columns)
         return path
 
@@ -245,6 +260,8 @@ class CableResults:
                         "limite_perdida_insercion": float(d.insertion_loss_limit[index]),
                         "retardo_grupo": float(d.group_delay_ns[index]),
                         "u_retardo_grupo": float(d.group_delay_u_ns[index]),
+                        "limite_retardo_min": float(d.group_delay_low[index]),
+                        "limite_retardo_max": float(d.group_delay_high[index]),
                         "pasa": bool(d.passes()[index]),
                     }
                 )

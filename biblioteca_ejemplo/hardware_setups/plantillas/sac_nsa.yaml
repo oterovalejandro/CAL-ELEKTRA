@@ -15,12 +15,12 @@ algoritmos: []
 caminos:
   P1:
     etiqueta: Camino TX
-    categorias: [cable_medida, path, adaptador, preamplificador]
+    categorias: [cable_coaxial, path, adaptador, preamplificador]
     sentido: tx
     final: antena_tx
   P2:
     etiqueta: Camino RX
-    categorias: [cable_medida, path, adaptador, preamplificador]
+    categorias: [cable_coaxial, path, adaptador, preamplificador]
     sentido: rx
     final: antena_rx
 roles:

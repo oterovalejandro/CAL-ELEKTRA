@@ -250,7 +250,7 @@ class EquipmentDetail(QWidget):
             )
         elif category and category.requires_s_parameters:
             self.s_card.setVisible(True)
-            self.s_label.setText("<span style='color:#c0392b'>Falta el fichero de parámetros S (obligatorio en esta categoría)</span>")
+            self.s_label.setText("<span style='color:#c0392b'>Sin fichero de parámetros S: hace falta para usarlo en un hardware setup</span>")
             self.plot_button.setEnabled(False)
         else:
             self.s_card.setVisible(False)

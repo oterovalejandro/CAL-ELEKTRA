@@ -27,7 +27,7 @@ from PySide6.QtWidgets import QAbstractItemView, QApplication, QMessageBox, QScr
 from calelektra.catalog.library import Library
 from calelektra.gui.app import EXAMPLE_LIBRARY
 from calelektra.gui.certificate_dialog import CertificateDialog
-from calelektra.gui.equipment_dialogs import EquipmentDialog, ModelDialog
+from calelektra.gui.equipment_dialogs import EquipmentDialog, GroupDialog, ModelDialog
 from calelektra.gui.equipment_icons import GLYPH_NAMES, paint_icon
 from calelektra.gui.import_measurements import ImportMeasurementsDialog
 from calelektra.gui.kit_standards import StandardDialog
@@ -218,6 +218,58 @@ def service_captures(window: MainWindow, library: Library, workbook: Path, out: 
     certificate.close()
 
 
+def cable_captures(window: MainWindow, library: Library, out: Path) -> None:
+    """The coaxial cable (docs/19): the group in steps, the model in its group, the criteria of the template."""
+    dialog = GroupDialog(library, category_id="cable_coaxial", parent=window)
+    dialog.show()
+    dialog.id_edit.setText("sucoflex_104")
+    dialog.name.setText("SUCOFLEX 104")
+    dialog.manufacturer.setText("HUBER+SUHNER")
+    for family in ("N", "SMA", "3.5 mm"):
+        dialog.family_checks[family].setChecked(True)
+    dialog.identity_form.editors["rango_frecuencia"].set_value(["DC", "18 GHz"])
+    dialog._next()
+    editors = dialog.form.editors
+    editors["tipo_cable"].set_value("baja pérdida, dieléctrico PTFE")
+    editors["impedancia_nominal_ohm"].set_value(50)
+    QTest.keyClicks(editors["retardo_ns_m"].edit, "4,3")
+    editors["radio_curvatura_estatico_mm"].set_value(25)
+    editors["radio_curvatura_dinamico_mm"].set_value(50)
+    grab(dialog, out / "41a_grupo_hoja_de_datos.png")
+    dialog._next()
+    spec = dialog.spec_editor
+    spec.mode.set_value("tabla")
+    table = spec.table.table
+    table.item(0, 1).setText("1 GHz")
+    table.item(0, 2).setText("0,16")
+    for upper, value in (("6 GHz", "0,41"), ("12 GHz", "0,61"), ("18 GHz", "0,77")):
+        spec.table.add_band(upper, value)
+    grab(dialog, out / "41b_grupo_especificacion_tabla.png")
+    dialog.close()
+    model = ModelDialog(library, category_id="cable_coaxial", group_id="sucoflex_118", parent=window)
+    model.show()
+    model.id_edit.setText("hs_sucoflex_118_b")
+    model.designation.setText("SUCOFLEX_118_B")
+    model.variant.setText("SMA macho – SMA macho")
+    for key in ("conector_a", "conector_b"):
+        model.form.editors[key].set_value({"familia": "SMA", "genero": "macho"})
+    model.form.editors["vswr_conector_a"].set_value(1.15)
+    grab(model, out / "41c_modelo_en_grupo.png")
+    model.close()
+    window.show_section("procedimientos")
+    window.procedures_view.reload(select="cable_sucoflex_118")
+    editor = window.procedures_view.editor
+    scroll = editor.parentWidget().parentWidget()
+    scroll.ensureWidgetVisible(editor.cable_box, 40, 40)
+    grab(window, out / "41d_criterios_plantilla.png")
+    scroll.verticalScrollBar().setValue(0)
+    eut = EutDialog(library, library.euts["LE9101.005"], window)
+    eut.show()
+    eut.tolerances.load({"retardo_grupo": 0.1, "retardo_grupo_unidad": "ns/ud"})
+    grab(eut, out / "41e_eut_longitud_y_tolerancias.png")
+    eut.close()
+
+
 def main() -> None:
     out = Path(sys.argv[1] if len(sys.argv) > 1 else "capturas")
     out.mkdir(parents=True, exist_ok=True)
@@ -357,6 +409,7 @@ def main() -> None:
     dialog.close()
     import_captures(window, library, records, client, out)
     service_captures(window, library, workbook, out)
+    cable_captures(window, library, out)
 
     prompt = PromptDialog(
         PromptRequest(

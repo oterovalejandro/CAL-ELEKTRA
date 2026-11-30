@@ -41,7 +41,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from calelektra.catalog.library import Library
+from calelektra.catalog.library import CABLE_CATEGORY, Library
+from calelektra.catalog.model import Eut
 from calelektra.core.issues import Severity
 from calelektra.gui import style
 from calelektra.gui.equipment_icons import glyph_for, paint_icon, paint_tile
@@ -136,6 +137,8 @@ def equipment_glyph(library: Library, equipment_id: str) -> str | None:
     equipment = library.unit(equipment_id)
     if equipment is None:
         return None
+    if isinstance(equipment, Eut) and library.category_id_of(equipment) == CABLE_CATEGORY:
+        return "cable"  # the cable that is calibrated (the cables of the setups are drawn armoured)
     return glyph_for(library.category_id_of(equipment), library.field(equipment, "tipo"))
 
 

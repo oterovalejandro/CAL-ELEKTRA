@@ -48,7 +48,7 @@ Cada grupo es un fichero de `catalogo/grupos/` (`formato: calelektra/grupo@0.3`)
 formato: calelektra/grupo@0.3
 id: sucoflex_118
 nombre: SUCOFLEX 118
-categoria: cable
+categoria: cable_coaxial          # «cable» hasta 0.14 (docs/19)
 criterio: familia          # familia (cables), norma (LISN), rango y acoplamiento (acopladores)
 conectores: [N, SMA, 3.5 mm]   # familias de conector de sus modelos: dicen qué setups le sirven
 campos:
@@ -70,12 +70,13 @@ Los grupos de la biblioteca de ejemplo:
 
 | Grupo | Categoría | Criterio | Conectores |
 |---|---|---|---|
-| `cable_coaxial_n` | cable | familia | N |
-| `cable_coaxial_292` | cable | familia | 2,92 mm |
-| `sucoflex_118` | cable | familia | N, SMA, 3,5 mm |
-| `sucoflex_526s` | cable | familia | 3,5 mm, SMA, N |
+| `cable_coaxial_n` | cable_coaxial | familia | N |
+| `cable_coaxial_292` | cable_coaxial | familia | 2,92 mm |
+| `sucoflex_118` | cable_coaxial | familia | N, SMA, 3,5 mm |
+| `sucoflex_526s` | cable_coaxial | familia | 3,5 mm, SMA, N |
 | `lisn_cispr16_50uh` | lisn | norma | N, terminales |
 | `acoplador_2_18ghz_20db` | acoplador | rango y acoplamiento | N |
+| `sainty_8536`, `cable_medida_generico` (0.15) | cable_coaxial | familia | NMD 2,92 mm, 2,92 mm, N |
 
 En **Catálogo**, cada categoría muestra sus grupos y, dentro, sus modelos; **Nuevo grupo** y **Editar grupo**
 abren `GroupDialog` (`gui/equipment_dialogs.py`) con los campos de la categoría, y el diálogo del modelo elige

@@ -3,7 +3,7 @@
 # la cumple: es el ejemplo de FALLA.
 formato: calelektra/modelo@0.3
 id: cable_coaxial_292_hm
-categoria: cable
+categoria: cable_coaxial
 grupo: cable_coaxial_292
 fabricante: Genérico
 modelo: Cable coaxial 2,92 mm (h) – 2,92 mm (m), 40 GHz, 1 m (insertable)
@@ -11,7 +11,6 @@ campos:
   rango_frecuencia: [DC, 40 GHz]
   conector_a: { familia: 2.92 mm, genero: hembra }
   conector_b: { familia: 2.92 mm, genero: macho }
-  longitud_m: 1.0
   tipo_cable: flexible (ejemplo)
   atenuacion_db_m_1ghz: 0.7
 especificaciones_s:

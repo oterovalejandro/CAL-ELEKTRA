@@ -40,7 +40,7 @@ PATH_SENSES = {
     "tx": "Transmisión (del VNA hacia el DUT)",
     "rx": "Recepción (del DUT hacia el VNA)",
 }
-DEFAULT_PATH_CATEGORIES = ["cable_medida", "adaptador", "path"]
+DEFAULT_PATH_CATEGORIES = ["cable_coaxial", "adaptador", "path"]
 
 
 class Role(BaseModel):

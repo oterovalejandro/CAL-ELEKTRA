@@ -7,12 +7,14 @@ import re
 from datetime import date, timedelta
 from pathlib import Path
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDialog,
     QFileDialog,
     QFormLayout,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -27,7 +29,7 @@ from PySide6.QtWidgets import (
 )
 
 from calelektra.catalog.fields import FieldError, resolve
-from calelektra.catalog.library import Library, LibraryError
+from calelektra.catalog.library import CABLE_CATEGORY, Library, LibraryError
 from calelektra.catalog.model import (
     STATUS_NAMES,
     Calibration,
@@ -37,9 +39,16 @@ from calelektra.catalog.model import (
     EquipmentModel,
     SParameterData,
 )
+from calelektra.core.connectors import FAMILIES
 from calelektra.core.touchstone import TouchstoneError, read_touchstone
 from calelektra.gui import style
+from calelektra.gui.cable_widgets import CableNominalCard
+from calelektra.procedures.cable_specs import cable_specification
 from calelektra.gui.field_form import FieldForm
+from calelektra.gui.group_dialog import (
+    GroupDialog,  # noqa: F401  (re-exported: the catalogue opens it from here)
+)
+from calelektra.gui.icons import icon
 from calelektra.gui.kit_standards import KitStandardsEditor, UnitStandardsEditor
 from calelektra.gui.template_widgets import SpecEditor
 from calelektra.instruments.factory import DRIVERS
@@ -342,13 +351,37 @@ class EquipmentDialog(QDialog):
             self.form.setParent(None)
             self.form.deleteLater()
             self.form = None
+        if getattr(self, "nominal_card", None) is not None:
+            self.nominal_card.setParent(None)
+            self.nominal_card.deleteLater()
+            self.nominal_card = None
         category = self.library.categories.get(self.category.currentData())
         model = self.library.models.get(self.model.currentData())
         if category is None:
             return
-        inherited = resolve(category.fields, model.values if model else {})
+        group = self.library.group_of(model) if model is not None else None
+        inherited = resolve(category.fields, model.values if model else {}, None, group.values if group else None)
         self.form = FieldForm(category.fields, "equipo", values, inherited)
         self.fields_layout.addWidget(self.form)
+        if category.id == CABLE_CATEGORY:  # with its length, its nominal values
+            self.nominal_card = style.Card("Valores nominales con esta longitud", icon_name="veredicto")
+            self.nominal = CableNominalCard()
+            self.nominal_card.body.addWidget(self.nominal)
+            self.fields_layout.addWidget(self.nominal_card)
+            self.form.changed.connect(lambda: self._update_nominal(inherited))
+            self._update_nominal(inherited)
+
+    def _update_nominal(self, inherited: dict) -> None:
+        if self.form is None or getattr(self, "nominal_card", None) is None:
+            return
+        fields = {key: resolved.value for key, resolved in inherited.items()}
+        try:
+            fields.update({key: editor.value() for key, editor in self.form.editors.items() if editor.raw() is not None})
+        except FieldError:
+            pass
+        fields = {key: value.to_yaml() if hasattr(value, "to_yaml") else value for key, value in fields.items()}
+        nominal = inherited.get("rango_frecuencia")
+        self.nominal.update_values(fields, nominal.value if nominal is not None else None)
 
     def _load(self, equipment: Equipment, copy: bool) -> None:
         self.id_edit.setText("" if copy else equipment.id)
@@ -442,12 +475,13 @@ class EquipmentDialog(QDialog):
             raise FieldError("Campos no válidos:\n" + "\n".join(errors))
         category = self.library.categories[self.category.currentData()]
         model = self.library.models[model_id]
-        inherited = resolve(category.fields, model.values)
+        group = self.library.group_of(model)
+        inherited = resolve(category.fields, model.values, None, group.values if group else None)
         missing = self.form.missing_required(inherited)
         if missing:
             raise FieldError("Faltan campos obligatorios: " + ", ".join(missing))
         base = self.original.values if self.original else {}
-        values = {k: v for k, v in base.items() if k not in category.fields}  # keep unknown keys
+        values = {k: v for k, v in base.items() if k not in self.form.editors}  # keep what the form does not show
         values.update(self.form.values())
         calibration = None
         if any(edit.text().strip() for edit in (self.certificate, self.laboratory, self.issued, self.due)):
@@ -464,8 +498,6 @@ class EquipmentDialog(QDialog):
                 reference=self.s_reference.text().strip(),
                 measured_on=_parse_date(self.s_date.text(), "Fecha de los datos"),
             )
-        elif category.requires_s_parameters:
-            raise FieldError(f"La categoría «{category.name}» necesita su fichero de parámetros S (pestaña Datos S)")
         connection = None
         if category.has_connection:
             connection = ConnectionSettings(
@@ -521,7 +553,7 @@ class ModelDialog(QDialog):
         self.saved_id: str | None = None
         self._initial_group = model.group_id if model else group_id
         self.setWindowTitle(f"Editar modelo «{model.display_name}»" if model else "Nuevo modelo")
-        self.resize(860, 820)
+        self.resize(900, 900)
         layout = QVBoxLayout(self)
         layout.addWidget(
             style.PageHeader(
@@ -550,9 +582,13 @@ class ModelDialog(QDialog):
         self.driver.addItem("", None)
         for key, text in DRIVERS.items():
             self.driver.addItem(f"{key} — {text}", key)
+        self.group_note = QLabel()
+        self.group_note.setObjectName("pageSubtitle")
+        self.group_note.setWordWrap(True)
         form.addRow("Categoría", self.category)
         form.addRow("Identificador *", self.id_edit)
         form.addRow("Grupo", self.group)
+        form.addRow("", self.group_note)
         form.addRow("Fabricante *", self.manufacturer)
         form.addRow("Modelo *", self.designation)
         form.addRow("Variante", self.variant)
@@ -561,6 +597,26 @@ class ModelDialog(QDialog):
         self.driver_row_label = QLabel("Driver")
         form.addRow(self.driver_row_label, self.driver)
         layout.addWidget(identity)
+        # what the group gives: shown, not asked again
+        self.inherited_card = QFrame()
+        self.inherited_card.setObjectName("inherited")
+        self.inherited_card.setStyleSheet(
+            f"QFrame#inherited {{ background: #f3f4fb; border: 1px dashed {style.INDIGO.name()}; border-radius: 8px; }}"
+        )
+        inherited_layout = QVBoxLayout(self.inherited_card)
+        inherited_head = QHBoxLayout()
+        self.inherited_title = QLabel()
+        self.inherited_title.setStyleSheet(f"color: {style.INDIGO.name()}; font-weight: 600;")
+        self.edit_group_button = QPushButton(icon("editar", style.INDIGO.name()), "Editar grupo…")
+        self.edit_group_button.clicked.connect(self.edit_group)
+        inherited_head.addWidget(self.inherited_title, 1)
+        inherited_head.addWidget(self.edit_group_button)
+        self.inherited_text = QLabel()
+        self.inherited_text.setWordWrap(True)
+        self.inherited_text.setTextFormat(Qt.TextFormat.RichText)
+        inherited_layout.addLayout(inherited_head)
+        inherited_layout.addWidget(self.inherited_text)
+        layout.addWidget(self.inherited_card)
         self.fields_holder = QWidget()
         self.fields_layout = QVBoxLayout(self.fields_holder)
         self.specs_card = style.Card("Especificaciones S (pasa / falla)", icon_name="veredicto")
@@ -605,7 +661,9 @@ class ModelDialog(QDialog):
         buttons.addWidget(save)
         layout.addLayout(buttons)
         self.form: FieldForm | None = None
+        self.inherited: dict = {}
         self.category.currentIndexChanged.connect(self._category_changed)
+        self.group.currentIndexChanged.connect(lambda _i: self._group_changed())
         initial = model.category if model else category_id
         if initial:
             self.category.setCurrentIndex(max(self.category.findData(initial), 0))
@@ -628,6 +686,7 @@ class ModelDialog(QDialog):
             self._build_fields(dict(model.values))
             self.specs.load(model.s_specifications)
             self.kit_editor.load(model.standards)
+        self._show_group()
 
     def _spec_path(self, reference: str) -> Path:
         path = Path(reference)
@@ -649,12 +708,83 @@ class ModelDialog(QDialog):
         selected = self.group.currentData() or self._initial_group
         self.group.blockSignals(True)
         self.group.clear()
-        self.group.addItem("— sin grupo —", None)
+        if not (category and category.group_required):
+            self.group.addItem("— sin grupo —", None)
         for group in sorted((g for g in self.library.groups.values() if category and g.category == category.id), key=lambda g: g.name):
             self.group.addItem(group.name, group.id)
         self.group.setCurrentIndex(max(self.group.findData(selected), 0))
         self.group.blockSignals(False)
         self._build_fields({})
+        self._show_group()
+
+    def current_group(self) -> EquipmentGroup | None:
+        return self.library.groups.get(self.group.currentData() or "")
+
+    def _group_changed(self) -> None:
+        values = {}
+        if self.form is not None:
+            try:
+                values = self.form.values()
+            except FieldError:
+                values = {}
+        self._build_fields(values)
+        self._show_group()
+
+    def _show_group(self) -> None:
+        """What the group gives: in a card, not asked again; the manufacturer of the family, taken."""
+        category = self.library.categories.get(self.category.currentData())
+        group = self.current_group()
+        required = bool(category and category.group_required)
+        if required and self.group.count() == 0:
+            self.group_note.setText(f"Los modelos de «{category.name}» van en un grupo (su familia): cree primero el grupo en el catálogo.")
+        elif required:
+            self.group_note.setText("Un modelo de esta categoría va en un grupo: lo que da el grupo no se vuelve a preguntar.")
+        else:
+            self.group_note.setText("")
+        self.group_note.setVisible(bool(self.group_note.text()))
+        self.inherited_card.setVisible(group is not None)
+        if group is not None and group.manufacturer:
+            self.manufacturer.setText(group.manufacturer)
+            self.manufacturer.setReadOnly(True)
+            self.manufacturer.setToolTip("El del grupo; se cambia en el grupo")
+        else:
+            self.manufacturer.setReadOnly(False)
+            self.manufacturer.setToolTip("")
+        if group is None or category is None:
+            return
+        self.inherited_title.setText(f"Del grupo {group.name} · no se vuelve a preguntar")
+        resolved = self.library.model_fields(EquipmentModel(id="_", category=category.id, manufacturer="-", designation="-", group_id=group.id))
+        given = {key: field for key, field in resolved.items() if field.value is not None and field.source == "grupo" and field.spec.in_form}
+        rows = [("Conectores de la familia", ", ".join(FAMILIES.get(f, f) for f in group.connectors))] if group.connectors else []
+        if category.id == CABLE_CATEGORY:  # the essentials of the family, in a few lines
+            if "rango_frecuencia" in given:
+                rows.append(("Rango", given.pop("rango_frecuencia").text))
+            electrical = [given.pop(key).text for key in ("impedancia_nominal_ohm", "retardo_ns_m", "velocidad_propagacion_pct") if key in given]
+            if electrical:
+                rows.append(("Impedancia · retardo", " · ".join(electrical)))
+            spec = cable_specification({key: field.value.to_yaml() if hasattr(field.value, "to_yaml") else field.value for key, field in resolved.items()} | {"longitud_m": 1.0}, 0.0, None, None)
+            if spec is not None and spec.has_attenuation:
+                rows.append(("Atenuación", spec.formula_text().rsplit(", L =", 1)[0]))
+            bends = [given.pop(key).text + suffix for key, suffix in (("radio_curvatura_estatico_mm", " fijo"), ("radio_curvatura_dinamico_mm", " en movimiento")) if key in given]
+            if bends:
+                rows.append(("Radios de curvatura", " · ".join(bends)))
+            others = [field.spec.label for key, field in given.items() if field.spec.group not in ("Especificación",) and key != "tipo_cable"]
+            if others:
+                rows.append(("Más datos de la hoja", ", ".join(others)))
+        else:
+            rows += [(field.spec.label, field.text) for field in given.values()]
+        self.inherited_text.setText(
+            "".join(f"<span style='color:#5b6b80'>{html.escape(k)}:</span> {html.escape(v)}<br>" for k, v in rows) or "El grupo no da valores."
+        )
+
+    def edit_group(self) -> None:
+        """The group, in its own steps; its values come back to this form."""
+        group = self.current_group()
+        if group is None:
+            return
+        dialog = GroupDialog(self.library, group, parent=self)
+        if dialog.exec() and dialog.saved_id:
+            self._group_changed()
 
     def _model_folder(self) -> Path:
         if self.original is not None and self.original.source_path:
@@ -690,11 +820,19 @@ class ModelDialog(QDialog):
         self.kit_file, _digest = self.library.copy_standard_file(path, self.id_edit.text().strip() or kit.label)
 
     def _build_fields(self, values: dict) -> None:
+        """The fields of the model: in a group, without those of the group (shown above) and with the inherited values."""
         if self.form is not None:
             self.form.setParent(None)
             self.form.deleteLater()
         category = self.library.categories.get(self.category.currentData())
-        self.form = FieldForm(category.fields if category else {}, "modelo", values)
+        specs = category.fields if category else {}
+        group = self.current_group() if hasattr(self, "inherited_card") else None
+        keys = [key for key, spec in specs.items() if spec.level != "grupo"] if group is not None else None
+        self.inherited = resolve(specs, {}, None, group.values) if group is not None else {}
+        self.form = FieldForm(specs, "modelo", values, self.inherited, keys=keys)
+        if group is not None:
+            for editor in self.form.editors.values():
+                editor.limit_families(group.connectors)  # the connectors of the family
         self.fields_layout.insertWidget(0, self.form)
 
     def build(self) -> EquipmentModel:
@@ -709,17 +847,20 @@ class ModelDialog(QDialog):
         errors = self.form.errors()
         if errors:
             raise FieldError("Campos no válidos:\n" + "\n".join(errors))
+        category_id = self.category.currentData()
+        category = self.library.categories[category_id]
+        if category.group_required and not self.group.currentData():
+            raise FieldError(f"Un modelo de «{category.name}» va en un grupo: elija su grupo o créelo en el catálogo")
         missing = [
             editor.spec.label
-            for editor in self.form.editors.values()
-            if editor.spec.required and editor.spec.level == "modelo" and editor.raw() is None
+            for key, editor in self.form.editors.items()
+            if editor.spec.required and editor.spec.level in ("grupo", "modelo") and editor.raw() is None
+            and not (key in self.inherited and self.inherited[key].value is not None)  # the group gives it
         ]
         if missing:
             raise FieldError("Faltan campos obligatorios: " + ", ".join(missing))
-        category_id = self.category.currentData()
-        category = self.library.categories[category_id]
         base = self.original.values if self.original else {}
-        values = {k: v for k, v in base.items() if k not in category.fields}
+        values = {k: v for k, v in base.items() if k not in self.form.editors}  # what the form does not show is kept
         values.update(self.form.values())
         communication = dict(self.original.communication or {}) if self.original else {}
         driver = self.driver.currentData() if self.driver.currentIndex() > 0 else (self.driver.currentText().split(" — ")[0].strip() or None)
@@ -763,131 +904,6 @@ class ModelDialog(QDialog):
             QMessageBox.warning(self, self.windowTitle(), str(exc))
             return
         self.saved_id = model.id
-        self.accept()
-
-
-class GroupDialog(QDialog):
-    """New group of models of a category or edition of an existing one: what its models and EUT share."""
-
-    def __init__(self, library: Library, group: EquipmentGroup | None = None, category_id: str | None = None, parent: QWidget | None = None):
-        super().__init__(parent)
-        self.library = library
-        self.original = group
-        self.saved_id: str | None = None
-        self.setWindowTitle(f"Editar grupo «{group.name}»" if group else "Nuevo grupo")
-        self.resize(820, 760)
-        layout = QVBoxLayout(self)
-        layout.addWidget(
-            style.PageHeader(
-                self.windowTitle(),
-                "Lo que comparten sus modelos y sus EUT y afecta al hardware setup y a los criterios de aceptación: los cables "
-                "de una familia, las LISN de una norma, los acopladores de un rango y un acoplamiento. Las plantillas de ensayo "
-                "se asocian a un grupo.",
-            )
-        )
-        identity = style.Card("Identificación", icon_name="catalogo")
-        form = QFormLayout()
-        identity.body.addLayout(form)
-        self.category = QComboBox()
-        for category in sorted(library.categories.values(), key=lambda c: c.name):
-            self.category.addItem(category.name, category.id)
-        self.id_edit = QLineEdit()
-        self.id_edit.setPlaceholderText("p. ej. sucoflex_118")
-        self.name = QLineEdit()
-        self.name.setPlaceholderText("p. ej. SUCOFLEX 118")
-        self.criterion = QComboBox()
-        self.criterion.setEditable(True)
-        self.criterion.addItems(["familia", "norma", "rango y acoplamiento", "conector"])
-        self.connectors = QLineEdit()
-        self.connectors.setPlaceholderText("Familias de conector de sus unidades, separadas por comas: N, 3.5 mm, SMA")
-        self.description = QLineEdit()
-        form.addRow("Categoría", self.category)
-        form.addRow("Identificador *", self.id_edit)
-        form.addRow("Nombre *", self.name)
-        form.addRow("Agrupa por", self.criterion)
-        form.addRow("Conectores", self.connectors)
-        form.addRow("Descripción", self.description)
-        layout.addWidget(identity)
-        self.fields_holder = QWidget()
-        self.fields_layout = QVBoxLayout(self.fields_holder)
-        layout.addWidget(_scrolling(self.fields_holder), 1)
-        buttons = QHBoxLayout()
-        buttons.addStretch(1)
-        cancel = QPushButton("Cancelar")
-        cancel.clicked.connect(self.reject)
-        save = QPushButton("Guardar")
-        save.setObjectName("primary")
-        save.clicked.connect(self._save)
-        buttons.addWidget(cancel)
-        buttons.addWidget(save)
-        layout.addLayout(buttons)
-        self.form: FieldForm | None = None
-        self.category.currentIndexChanged.connect(lambda _i: self._build_fields({}))
-        initial = group.category if group else category_id
-        if initial:
-            self.category.setCurrentIndex(max(self.category.findData(initial), 0))
-        self._build_fields(dict(group.values) if group else {})
-        if group is not None:
-            self.category.setEnabled(False)
-            self.id_edit.setText(group.id)
-            self.id_edit.setReadOnly(True)
-            self.name.setText(group.name)
-            self.criterion.setEditText(group.criterion or "")
-            self.connectors.setText(", ".join(group.connectors))
-            self.description.setText(group.description or "")
-
-    def _build_fields(self, values: dict) -> None:
-        if self.form is not None:
-            self.form.setParent(None)
-            self.form.deleteLater()
-        category = self.library.categories.get(self.category.currentData())
-        self.form = FieldForm(category.fields if category else {}, "grupo", values)
-        self.fields_layout.insertWidget(0, self.form)
-
-    def build(self) -> EquipmentGroup:
-        group_id = self.id_edit.text().strip()
-        if not group_id or not ID_PATTERN.match(group_id):
-            raise FieldError("Indique un identificador (letras, números, «-», «_» o «.»)")
-        if self.original is None and group_id in self.library.groups:
-            raise FieldError(f"Ya existe un grupo «{group_id}»")
-        if not self.name.text().strip():
-            raise FieldError("Indique el nombre del grupo")
-        assert self.form is not None
-        errors = self.form.errors()
-        if errors:
-            raise FieldError("Campos no válidos:\n" + "\n".join(errors))
-        category = self.library.categories[self.category.currentData()]
-        base = self.original.values if self.original else {}
-        values = {k: v for k, v in base.items() if k not in category.fields}
-        values.update(self.form.values())
-        connectors = [c.strip() for c in self.connectors.text().split(",") if c.strip()]
-        data = dict(
-            id=group_id,
-            name=self.name.text().strip(),
-            category=category.id,
-            criterion=self.criterion.currentText().strip() or None,
-            description=self.description.text().strip() or None,
-            connectors=connectors,
-            values=values,
-        )
-        try:
-            if self.original is not None:
-                group = EquipmentGroup.model_validate({**self.original.model_dump(by_alias=False), **data})
-                group.set_source_path(self.original.source_path)
-            else:
-                group = EquipmentGroup.model_validate(data)
-        except ValueError as exc:
-            raise FieldError(str(exc)) from exc
-        return group
-
-    def _save(self) -> None:
-        try:
-            group = self.build()
-            self.library.save_group(group)
-        except (FieldError, LibraryError, ValueError, OSError) as exc:
-            QMessageBox.warning(self, self.windowTitle(), str(exc))
-            return
-        self.saved_id = group.id
         self.accept()
 
 

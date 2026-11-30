@@ -68,7 +68,7 @@ def test_role_checks(library):
         name="x",
         template="acoplador_4p",
         required_range=FrequencyRange(2e9, 18e9),
-        paths={"P1": ["LE9101.001"], "P2": ["NO-EXISTE"], "P3": ["CAB-PT-N-02"]},  # wrong category, missing, no such path
+        paths={"P1": ["TPH-01"], "P2": ["NO-EXISTE"], "P3": ["CAB-PT-N-02"]},  # wrong category, missing, no such path
         assignments={
             "vna": "VNA-01",
             "kit_cal": ["KIT-N-01", "KIT-292-01"],  # only one allowed
@@ -82,6 +82,12 @@ def test_role_checks(library):
     assert expected <= found
     wrong = next(i for i in analysis.issues if i.code == "equipo.categoria")
     assert wrong.role == "P1-1" and "Camino P1 · 1" in wrong.message
+    # a cable under calibration is of the category of the cables of the paths, but not of the laboratory
+    with_eut = ConfiguredSetup(
+        id="y", name="y", template="acoplador_4p", required_range=FrequencyRange(2e9, 18e9), paths={"P1": ["LE9101.001"]}, assignments={"vna": "VNA-01"}
+    )
+    eut = next(i for i in analyze_setup(with_eut, library, TODAY).issues if i.code == "equipo.eut")
+    assert eut.role == "P1-1" and "es un equipo bajo calibración (EUT)" in eut.message
 
 
 def test_cable_without_s_parameters_is_an_error(library):

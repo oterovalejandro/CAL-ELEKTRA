@@ -105,6 +105,7 @@ TEST_ROOTS_FILE = "carpetas.yaml"  # external test folders (inside ensayos/)
 MIN_FORMAT_VERSIONS = {"plantilla_setup": SETUP_FORMAT_VERSION, "setup": SETUP_FORMAT_VERSION}
 
 T = TypeVar("T", bound=BaseModel)
+CABLE_CATEGORY = "cable_coaxial"  # since 0.15: the cables of the setups and those calibrated (``cable`` and ``cable_medida`` before)
 INTERVAL_MONTHS = {"mensual": 1, "trimestral": 3, "semestral": 6, "anual": 12, "bienal": 24, "trienal": 36}
 
 
@@ -159,6 +160,7 @@ class Library:
     def __init__(self, root: str | Path):
         self.root = Path(root)
         self.categories: dict[str, Category] = {}
+        self._category_aliases: dict[str, str] = {}  # replaced category → the one that replaces it
         self.groups: dict[str, EquipmentGroup] = {}
         self.models: dict[str, EquipmentModel] = {}
         self.equipment: dict[str, Equipment] = {}  # the inventory: the equipment of the laboratory
@@ -196,7 +198,75 @@ class Library:
         self.setups = self._load_kind("setup", ConfiguredSetup)
         self.procedures = self._load_kind("procedimiento", ProcedureTemplate)
         self.specification_files = sorted((self.root / FOLDERS["especificaciones"]).glob("*.yaml"))
+        self._apply_category_changes()
         self._cross_check()
+
+    # ── categories that replace others, obsolete fields, fields moved to the units ──
+    def category_id(self, category_id: str) -> str:
+        """The category a stored id stands for: a replaced one (``cable``, ``cable_medida``) is read as the one that
+        replaces it (``cable_coaxial``); in a library from before it, ``cable_coaxial`` is read as ``cable_medida``."""
+        if category_id in self.categories:
+            return category_id
+        if category_id in self._category_aliases:
+            return self._category_aliases[category_id]
+        if category_id == CABLE_CATEGORY and "cable_medida" in self.categories:
+            return "cable_medida"
+        return category_id
+
+    def _category_ids(self, ids: list[str]) -> list[str]:
+        return list(dict.fromkeys(self.category_id(item) for item in ids))
+
+    def _apply_category_changes(self) -> None:
+        """What changed in the categories, applied to what was stored with the old ones (``docs/19``)."""
+        self._category_aliases = {}
+        for category in self.categories.values():
+            for old in category.replaces:
+                self._category_aliases[old] = category.id
+        for old, new in self._category_aliases.items():
+            replaced = self.categories.pop(old, None)
+            if replaced is not None:
+                self._issue(
+                    Severity.WARNING,
+                    "categoria.sustituida",
+                    f"La categoría «{replaced.name}» ({old}) la sustituye «{self.categories[new].name}»: se ignora su fichero",
+                    replaced.source_path,
+                )
+        for item in [*self.groups.values(), *self.models.values()]:
+            item.category = self.category_id(item.category)
+        for template in self.templates.values():
+            for role in template.roles.values():
+                role.categories = self._category_ids(role.categories)
+            for path in template.paths.values():
+                path.categories = self._category_ids(path.categories)
+        # obsolete fields are dropped (and so are not written again)
+        for item in [*self.groups.values(), *self.models.values()]:
+            category = self.categories.get(item.category)
+            if category is not None and category.obsolete_fields:
+                item.values = {k: v for k, v in item.values.items() if k not in category.obsolete_fields}
+        for unit in [*self.equipment.values(), *self.euts.values()]:
+            category = self.categories.get(self.category_id_of(unit) or "")
+            if category is not None and category.obsolete_fields:
+                unit.values = {k: v for k, v in unit.values.items() if k not in category.obsolete_fields}
+        # a field of the units given by a model (the length of a cable before 0.15) goes to its units that lack it
+        for model in self.models.values():
+            category = self.categories.get(model.category)
+            if category is None:
+                continue
+            moved = {k: v for k, v in model.values.items() if k in category.fields and category.fields[k].level == "equipo"}
+            if not moved:
+                continue
+            model.values = {k: v for k, v in model.values.items() if k not in moved}
+            units = [u for u in [*self.equipment.values(), *self.euts.values()] if u.model_id == model.id]
+            for unit in units:
+                unit.values = {**moved, **unit.values}
+            names = ", ".join(category.fields[k].label for k in moved)
+            self._issue(
+                Severity.INFO,
+                "campo.unidad",
+                f"Modelo «{model.id}»: {names} es de cada unidad: pasa a {', '.join(u.id for u in units) or 'sus unidades'} "
+                "(se guarda al editarlas)",
+                model.source_path,
+            )
 
     def _issue(self, severity: Severity, code: str, message: str, path: Path | None = None, **kw: Any) -> None:
         self.load_issues.append(Issue(severity, code, message, source=str(path) if path else None, **kw))
@@ -319,11 +389,27 @@ class Library:
                 )
                 continue
             owner = f"Modelo «{model.id}»"
+            if category.group_required and not model.group_id:
+                self._issue(Severity.ERROR, "modelo.grupo", f"{owner}: un modelo de «{category.name}» va en un grupo", model.source_path)
             self.load_issues.extend(
                 validate_values(category.fields, model.values, "modelo", owner, str(model.source_path))
             )
             resolved = resolved_fields(category, model, group=group)
-            self.load_issues.extend(missing_required(category.fields, resolved, owner, ("modelo",)))
+            self.load_issues.extend(missing_required(category.fields, resolved, owner, ("grupo", "modelo")))
+            own_range, group_range = model.values.get("rango_frecuencia"), (group.values.get("rango_frecuencia") if group else None)
+            if own_range is not None and group_range is not None:
+                try:
+                    inside = FrequencyRange.parse(group_range).contains(FrequencyRange.parse(own_range))
+                except (UnitError, ValueError):
+                    inside = True
+                if not inside:
+                    self._issue(
+                        Severity.ERROR,
+                        "modelo.rango",
+                        f"{owner}: su rango ({FrequencyRange.parse(own_range)}) sale del de su grupo ({FrequencyRange.parse(group_range)}): "
+                        "un modelo solo lo reduce",
+                        model.source_path,
+                    )
             for resolved in self.kit_standards(model):
                 path = resolved.data_path()
                 if resolved.definition.kind == "datos" and (path is None or not path.is_file()):
@@ -393,8 +479,8 @@ class Library:
             category = self.categories.get(group.category)
             if category is not None:
                 self.load_issues.extend(validate_values(category.fields, eut.values, "eut", owner, str(eut.source_path)))
-                resolved = resolved_fields(category, model, eut, group)
-                self.load_issues.extend(missing_required(category.fields, resolved, owner, ("equipo", "ambos")))
+                resolved = resolved_fields(category, model, eut, group)  # without a model, it gives what a model gives
+                self.load_issues.extend(missing_required(category.fields, resolved, owner, ("grupo", "modelo", "equipo", "ambos")))
         for service in self.services.values():
             if service.eut not in self.euts:
                 self._issue(Severity.ERROR, "servicio.eut", f"Servicio «{service.reference}»: el EUT «{service.eut}» no existe", service.source_path)

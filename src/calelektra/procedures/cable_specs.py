@@ -1,21 +1,27 @@
-"""Pass / fail of a cable from the attenuation formula of its model and the VSWR of its connectors.
+"""Pass / fail of a coaxial cable from its specification: attenuation, VSWR of its connectors and group delay.
 
 The other way to give the specifications of a cable (besides the S2P files of
-``procedures/specs.py``). Fields of the model of the cable (category «cable»):
+``procedures/specs.py``). Fields of the category «cable_coaxial» (its group, its
+model and the cable itself, ``docs/19_cable_coaxial.md``):
 
+* ``tipo_especificacion``: the attenuation by formula (``formula``) or by a
+  table of bands (``tabla``); without it, the formula if K1 or K2 are given;
 * ``k1_atenuacion``, ``k2_atenuacion``: K1 and K2 of the attenuation
   A = K1·√f + K2·f, in dB per reference length;
 * ``unidad_frecuencia_k``: unit of f in the formula (Hz, kHz, MHz, GHz);
-* ``longitud_normalizacion_k``: reference length of K1 and K2 (1 m, 100 m,
-  1 ft, 100 ft, 1 in);
+* ``atenuacion_bandas``: the maximum attenuation per band of frequency, in
+  steps (``core/bands.py``), in dB per reference length;
+* ``longitud_normalizacion_k``: the reference length «ud» of the formula and
+  the table (1 m, 100 m, 1 ft, 100 ft, 1 in);
 * ``vswr_conector_a``, ``vswr_conector_b``: VSWR of each connector, one value
   or one per frequency band (``core/bands.py``; B = A if it is not given);
-* ``longitud_m``: length of the cable (of each unit).
+* ``longitud_m``: length of the cable (of each cable).
 
-With the tolerances of the test template (``tolerancias_cable``):
+With the tolerances of the test template (``tolerancias_cable``) or the own ones of the EUT:
 
-    A(f)          = (K1·√(f/u) + K2·(f/u)) · L / L_ref                     nominal attenuation (dB)
-    IL_max(f)     = A(f) + t_IL                                            |S21|, |S12| ≥ −IL_max(f)
+    A(f)          = (K1·√(f/u) + K2·(f/u)) · L / L_ref                     nominal attenuation (dB), formula
+    A(f)          = a_banda(f) · L / L_ref                                 nominal attenuation (dB), table in steps
+    IL_max(f)     = A(f) + t_IL       (t_IL in dB; in dB/ud: t · L/L_ref)  |S21|, |S12| ≥ −IL_max(f)
     |Γ_i|         = (VSWR_i − 1) / (VSWR_i + 1)                            each connector (i = A, B)
     VSWR_cable(f) = (1 + |Γ_A| + |Γ_B|) / (1 − |Γ_A| − |Γ_B|)              the assembled cable: linear sum
     VSWR_max(f)   = VSWR_cable(f) · (1 + t_VSWR/100)                       tolerance on the assembled cable
@@ -31,10 +37,14 @@ The second connector returns its reflection in full: the cable is assumed to
 let it through (no attenuation on the way back), the worst case. The limits
 are evaluated inside the nominal range of the cable.
 
-The nominal delay of the cable (``CableDelay``) is only informative: the delay
-per metre of the datasheet (``retardo_ns_m``) or, without it, the one of its
-velocity of propagation (``velocidad_propagacion_pct``: 1/(v·c)), times its
-length, next to the delay measured from the phase of S21.
+The nominal delay of the cable (``CableDelay``) is the delay per metre of the
+datasheet (``retardo_ns_m``) or, without it, the one of its velocity of
+propagation (``velocidad_propagacion_pct``: 1/(v·c)), times its length:
+τ₀ = τ/m · L. It is always shown next to the delay measured from the phase of
+S21; with a tolerance of the group delay it enters the verdict, at each point,
+with the group delay smoothed over 1 % of the points (``group_delay``):
+
+    |τ_g(f) − τ₀| ≤ t_τ   (t_τ in ns; in ns/ud: t · L/L_ref)              S21, S12
 """
 
 from __future__ import annotations
@@ -47,6 +57,7 @@ import numpy as np
 
 from calelektra.core.bands import BandValues, merge_limits
 from calelektra.core.frequency import FrequencyRange
+from calelektra.core.networks import group_delay
 from calelektra.core.units import format_frequency
 from calelektra.procedures.specs import ParameterResult, SpecCurve
 
@@ -54,6 +65,8 @@ C0 = 299_792_458.0  # m/s
 FREQUENCY_UNITS = {"Hz": 1.0, "kHz": 1e3, "MHz": 1e6, "GHz": 1e9}
 LENGTH_UNITS = {"1 m": 1.0, "100 m": 100.0, "1 ft": 0.3048, "100 ft": 30.48, "1 in": 0.0254}  # metres
 CABLE_FIELDS = (
+    "tipo_especificacion",
+    "atenuacion_bandas",
     "k1_atenuacion",
     "k2_atenuacion",
     "unidad_frecuencia_k",
@@ -64,7 +77,15 @@ CABLE_FIELDS = (
 )
 VSWR_TOLERANCE_ON = {"cable": "sobre el VSWR del cable ensamblado", "conectores": "sobre el VSWR de cada conector"}
 INSERTION_LOSS = "Pérdidas de inserción máximas (fórmula K1, K2)"
+INSERTION_LOSS_TABLE = "Pérdidas de inserción máximas (tabla de atenuación)"
 RETURN_LOSS = "Pérdidas de retorno mínimas (VSWR de los conectores)"
+GROUP_DELAY = "Retardo de grupo (retardo nominal ± tolerancia)"
+SPEC_KINDS = {"formula": "por fórmula", "tabla": "por tabla de bandas"}
+
+
+def per_length(unit: str | None) -> str:
+    """«m», «100 m», «ft»… of a reference length (the «ud» of dB/ud and ns/ud)."""
+    return {"1 m": "m", "1 ft": "ft", "1 in": "in"}.get(str(unit), str(unit) if unit else "m")
 
 
 def gamma_of_vswr(vswr):
@@ -103,31 +124,77 @@ class CableSpecification:
     length_m: float | None = None
     vswr_a: BandValues | None = None
     vswr_b: BandValues | None = None
-    insertion_loss_tolerance_db: float = 0.0
+    insertion_loss_tolerance_db: float = 0.0  # as given: dB, or dB per «ud» (``insertion_loss_tolerance_unit``)
     vswr_tolerance_pct: float = 0.0
     vswr_tolerance_on: str = "cable"  # cable (the assembled cable) | conectores (each connector, before the sum)
     nominal_range: FrequencyRange | None = None
     problems: list[str] = field(default_factory=list)  # why a part is not evaluated
     stored_max_vswr: BandValues | None = None  # the limit kept in a record: drawn as it was evaluated
+    kind: str | None = None  # formula | tabla (None: the formula if it has K1 or K2, else the table)
+    attenuation_bands: BandValues | None = None  # dB per «ud», in steps
+    insertion_loss_tolerance_unit: str = "dB"  # dB | dB/ud
+    nominal_delay_ns: float | None = None  # τ₀ of the cable (``CableDelay``)
+    delay_tolerance: float | None = None  # as given: ns, or ns per «ud» (``delay_tolerance_unit``); None: not evaluated
+    delay_tolerance_unit: str = "ns"  # ns | ns/ud
 
     # ── attenuation ────────────────────────────────────────────────────────
     @property
+    def uses_table(self) -> bool:
+        if self.kind in SPEC_KINDS:
+            return self.kind == "tabla"
+        return self.k1 is None and self.k2 is None and self.attenuation_bands is not None
+
+    @property
     def has_attenuation(self) -> bool:
-        return (
-            (self.k1 is not None or self.k2 is not None)
-            and self.length_m is not None
-            and self.frequency_unit in FREQUENCY_UNITS
-            and self.length_unit in LENGTH_UNITS
-        )
+        if self.length_m is None or self.length_unit not in LENGTH_UNITS:
+            return False
+        if self.uses_table:
+            return self.attenuation_bands is not None
+        return (self.k1 is not None or self.k2 is not None) and self.frequency_unit in FREQUENCY_UNITS
+
+    @property
+    def reference_lengths(self) -> float:
+        """How many reference lengths «ud» the cable has: L / L_ref (the length unit is the metre without one)."""
+        return float(self.length_m or 0.0) / LENGTH_UNITS.get(str(self.length_unit), 1.0)
+
+    @property
+    def per_length(self) -> str:
+        return per_length(self.length_unit if self.length_unit in LENGTH_UNITS else "1 m")
 
     def nominal_attenuation(self, frequencies: np.ndarray) -> np.ndarray:
-        """A(f) in dB for the length of the cable."""
-        f = np.maximum(np.asarray(frequencies, dtype=float), 0.0) / FREQUENCY_UNITS[str(self.frequency_unit)]
+        """A(f) in dB for the length of the cable (NaN above the last band of a table)."""
+        f = np.maximum(np.asarray(frequencies, dtype=float), 0.0)
+        if self.uses_table:
+            assert self.attenuation_bands is not None
+            return self.attenuation_bands.at(f) * self.reference_lengths
+        f = f / FREQUENCY_UNITS[str(self.frequency_unit)]
         per_reference = (self.k1 or 0.0) * np.sqrt(f) + (self.k2 or 0.0) * f
-        return per_reference * float(self.length_m or 0.0) / LENGTH_UNITS[str(self.length_unit)]
+        return per_reference * self.reference_lengths
+
+    @property
+    def insertion_loss_tolerance(self) -> float:
+        """The tolerance of the insertion loss in dB for this cable."""
+        if self.insertion_loss_tolerance_unit == "dB/ud":
+            return self.insertion_loss_tolerance_db * self.reference_lengths
+        return self.insertion_loss_tolerance_db
 
     def max_insertion_loss(self, frequencies: np.ndarray) -> np.ndarray:
-        return self.nominal_attenuation(frequencies) + self.insertion_loss_tolerance_db
+        return self.nominal_attenuation(frequencies) + self.insertion_loss_tolerance
+
+    # ── group delay ────────────────────────────────────────────────────────
+    @property
+    def has_delay(self) -> bool:
+        return self.nominal_delay_ns is not None and self.delay_tolerance is not None
+
+    @property
+    def delay_tolerance_ns(self) -> float:
+        """The tolerance of the group delay in ns for this cable."""
+        value = float(self.delay_tolerance or 0.0)
+        return value * self.reference_lengths if self.delay_tolerance_unit == "ns/ud" else value
+
+    def delay_limits(self) -> tuple[float, float]:
+        assert self.nominal_delay_ns is not None
+        return self.nominal_delay_ns - self.delay_tolerance_ns, self.nominal_delay_ns + self.delay_tolerance_ns
 
     # ── VSWR ───────────────────────────────────────────────────────────────
     @property
@@ -200,13 +267,38 @@ class CableSpecification:
 
     # ── descriptions ───────────────────────────────────────────────────────
     def formula_text(self) -> str:
+        if self.uses_table:
+            assert self.attenuation_bands is not None
+            return f"A = tabla {bands_text(self.attenuation_bands, 4)} dB/{self.per_length}, L = {self.length_m:g} m"
         return (
             f"A = ({self.k1 or 0:g}·√f + {self.k2 or 0:g}·f) dB/{self.length_unit} con f en {self.frequency_unit}, "
             f"L = {self.length_m:g} m"
         )
 
+    @property
+    def insertion_loss_name(self) -> str:
+        return INSERTION_LOSS_TABLE if self.uses_table else INSERTION_LOSS
+
+    def insertion_loss_tolerance_text(self) -> str:
+        if self.insertion_loss_tolerance_unit == "dB/ud":
+            return f"{self.insertion_loss_tolerance_db:g} dB/{self.per_length} × L = {self.insertion_loss_tolerance:.4g} dB"
+        return f"{self.insertion_loss_tolerance_db:g} dB"
+
     def insertion_loss_criterion(self) -> str:
-        return f"IL ≤ A(f) + {self.insertion_loss_tolerance_db:g} dB; {self.formula_text()}"
+        return f"IL ≤ A(f) + {self.insertion_loss_tolerance_text()}; {self.formula_text()}"
+
+    def delay_tolerance_text(self) -> str:
+        if self.delay_tolerance_unit == "ns/ud":
+            return f"{float(self.delay_tolerance or 0):g} ns/{self.per_length} × L = {self.delay_tolerance_ns:.4g} ns"
+        return f"{float(self.delay_tolerance or 0):g} ns"
+
+    def delay_criterion(self) -> str:
+        assert self.nominal_delay_ns is not None
+        low, high = self.delay_limits()
+        return (
+            f"|τ − τ₀| ≤ {self.delay_tolerance_text()}; τ₀ = {self.nominal_delay_ns:.4g} ns "
+            f"({low:.4g} – {high:.4g} ns), retardo de grupo suavizado al 1 %"
+        )
 
     def return_loss_criterion(self) -> str:
         bands = self.max_vswr_bands()
@@ -236,9 +328,21 @@ class CableSpecification:
             "longitud_m": self.length_m,
             "vswr_conector_a": self.vswr_a.to_yaml() if self.vswr_a is not None else None,
             "vswr_conector_b": self.vswr_b.to_yaml() if self.vswr_b is not None else None,
+            "tipo_especificacion": "tabla" if self.uses_table else "formula",
+            "atenuacion_bandas": self.attenuation_bands.to_yaml() if self.attenuation_bands is not None and self.uses_table else None,
             "tolerancia_il_db": self.insertion_loss_tolerance_db,
+            "tolerancia_il_unidad": self.insertion_loss_tolerance_unit if self.insertion_loss_tolerance_unit != "dB" else None,
             "tolerancia_vswr_pct": self.vswr_tolerance_pct,
         }
+        if self.has_delay:
+            low, high = self.delay_limits()
+            data |= {
+                "retardo_nominal_ns": round(float(self.nominal_delay_ns), 6),
+                "tolerancia_retardo": self.delay_tolerance,
+                "tolerancia_retardo_unidad": self.delay_tolerance_unit,
+                "retardo_min_ns": round(low, 6),
+                "retardo_max_ns": round(high, 6),
+            }
         if self.has_return_loss:
             bands = self.max_vswr_bands()
             assert bands is not None
@@ -273,6 +377,12 @@ class CableSpecification:
             vswr_tolerance_on=str(data.get("tolerancia_vswr_sobre", "cable")),
             nominal_range=nominal_range,
             stored_max_vswr=_bands(data.get("vswr_max")),
+            kind=data.get("tipo_especificacion"),
+            attenuation_bands=_bands(data.get("atenuacion_bandas")),
+            insertion_loss_tolerance_unit=str(data.get("tolerancia_il_unidad", "dB")),
+            nominal_delay_ns=_number(data.get("retardo_nominal_ns")),
+            delay_tolerance=_number(data.get("tolerancia_retardo")),
+            delay_tolerance_unit=str(data.get("tolerancia_retardo_unidad", "ns")),
         )
 
     # ── charts and pass / fail ─────────────────────────────────────────────
@@ -292,7 +402,11 @@ class CableSpecification:
         curves = []
         if self.has_attenuation and len(f):
             limit = -self.max_insertion_loss(f)
-            curves += [SpecCurve(INSERTION_LOSS, p, "magnitud_db", "minimo", None, f, limit) for p in ("S21", "S12") if p in traces]
+            keep = np.isfinite(limit)
+            curves += [SpecCurve(self.insertion_loss_name, p, "magnitud_db", "minimo", None, f[keep], limit[keep]) for p in ("S21", "S12") if p in traces]
+        if self.has_delay and len(f):
+            nominal = np.full(len(f), float(self.nominal_delay_ns))
+            curves += [SpecCurve(GROUP_DELAY, p, "retardo_ns", "tolerancia", self.delay_tolerance_ns, f, nominal) for p in ("S21", "S12") if p in traces]
         if self.has_return_loss and len(f):
             limit = -self.min_return_loss_db(f)
             keep = np.isfinite(limit)
@@ -307,11 +421,15 @@ class CableSpecification:
         if self.has_attenuation:
             limit = -self.max_insertion_loss(frequencies)
             parameters = [_compare(p, frequencies, s, limit, "minimo", inside) for p in ("S21", "S12") if p in traces]
-            entries.append(_entry(INSERTION_LOSS, self.insertion_loss_criterion(), parameters))
+            entries.append(_entry(self.insertion_loss_name, self.insertion_loss_criterion(), parameters))
         if self.has_return_loss:
             limit = -self.min_return_loss_db(frequencies)
             parameters = [_compare(p, frequencies, s, limit, "maximo", inside) for p in ("S11", "S22") if p in traces]
             entries.append(_entry(RETURN_LOSS, self.return_loss_criterion(), parameters))
+        if self.has_delay:
+            low, high = self.delay_limits()
+            parameters = [_compare_delay(p, frequencies, s, low, high, inside) for p in ("S21", "S12") if p in traces]
+            entries.append(_entry(GROUP_DELAY, self.delay_criterion(), parameters, "ns"))
         return entries
 
 
@@ -380,9 +498,19 @@ def cable_specification(
     vswr_tolerance_pct: float | None,
     nominal_range: FrequencyRange | None,
     vswr_tolerance_on: str = "cable",
+    *,
+    insertion_loss_tolerance_unit: str = "dB",
+    delay: CableDelay | None = None,
+    delay_tolerance: float | None = None,
+    delay_tolerance_unit: str = "ns",
 ) -> CableSpecification | None:
-    """The specification of a cable from the fields of its model and unit (``None`` if it has no formula nor VSWR)."""
-    if all(fields.get(key) is None for key in ("k1_atenuacion", "k2_atenuacion", "vswr_conector_a", "vswr_conector_b")):
+    """The specification of a cable from the fields of its group, model and unit and the tolerances.
+
+    ``None`` if it has no attenuation (formula or table), no VSWR of its connectors and no tolerance of the group
+    delay; ``delay``: its nominal delay (``cable_delay``), evaluated with ``delay_tolerance``.
+    """
+    keys = ("k1_atenuacion", "k2_atenuacion", "atenuacion_bandas", "vswr_conector_a", "vswr_conector_b")
+    if all(fields.get(key) is None for key in keys) and delay_tolerance is None:
         return None
     spec = CableSpecification(
         k1=_number(fields.get("k1_atenuacion")),
@@ -396,14 +524,35 @@ def cable_specification(
         vswr_tolerance_pct=float(vswr_tolerance_pct or 0.0),
         vswr_tolerance_on=vswr_tolerance_on,
         nominal_range=nominal_range,
+        kind=fields.get("tipo_especificacion"),
+        attenuation_bands=_bands(fields.get("atenuacion_bandas")),
+        insertion_loss_tolerance_unit=insertion_loss_tolerance_unit,
+        nominal_delay_ns=delay.nominal_ns if delay is not None else None,
+        delay_tolerance=float(delay_tolerance) if delay_tolerance is not None else None,
+        delay_tolerance_unit=delay_tolerance_unit,
     )
-    if spec.k1 is not None or spec.k2 is not None:
+    if spec.uses_table:
+        if spec.attenuation_bands is None:
+            spec.problems.append("la atenuación se da por tabla y no tiene bandas: no se evalúan las pérdidas de inserción")
+        else:
+            if spec.length_unit not in LENGTH_UNITS:
+                spec.problems.append("falta la longitud a la que se refiere la tabla de atenuación: no se evalúan las pérdidas de inserción")
+            if spec.length_m is None:
+                spec.problems.append("falta la longitud del cable: no se evalúan las pérdidas de inserción")
+    elif spec.kind == "formula" and spec.k1 is None and spec.k2 is None:
+        spec.problems.append("la atenuación se da por fórmula y no tiene K1 ni K2: no se evalúan las pérdidas de inserción")
+    elif spec.k1 is not None or spec.k2 is not None:
         if spec.frequency_unit not in FREQUENCY_UNITS:
             spec.problems.append("falta la unidad de frecuencia de K1 y K2: no se evalúan las pérdidas de inserción")
         if spec.length_unit not in LENGTH_UNITS:
             spec.problems.append("falta la longitud a la que están normalizados K1 y K2: no se evalúan las pérdidas de inserción")
         if spec.length_m is None:
             spec.problems.append("falta la longitud del cable: no se evalúan las pérdidas de inserción")
+    if delay_tolerance is not None and delay is None:
+        spec.problems.append("falta el retardo nominal (o la velocidad de propagación) o la longitud: no se evalúa el retardo de grupo")
+    if spec.delay_tolerance_unit == "ns/ud" and spec.length_m is None:
+        spec.delay_tolerance = None
+        spec.problems.append("falta la longitud del cable: no se evalúa el retardo de grupo")
     vswr = spec.connector_vswr
     if vswr is not None:
         if min(vswr[0].values + vswr[1].values) < 1:
@@ -442,17 +591,37 @@ def _compare(parameter: str, frequencies: np.ndarray, s: np.ndarray, limit: np.n
     )
 
 
+def _compare_delay(parameter: str, frequencies: np.ndarray, s: np.ndarray, low: float, high: float, inside: np.ndarray) -> ParameterResult:
+    """The group delay of a transmission (ns, smoothed over 1 % of the points) within [low, high]."""
+    i, j = int(parameter[1]) - 1, int(parameter[2]) - 1
+    if i >= s.shape[1] or j >= s.shape[1]:
+        return ParameterResult(parameter, None)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        values = group_delay(frequencies, s[:, i, j]) * 1e9
+    valid = inside & np.isfinite(values)
+    if not valid.any():
+        return ParameterResult(parameter, None, not_evaluated=len(frequencies))
+    margin = np.minimum(values[valid] - low, high - values[valid])
+    worst = int(np.argmin(margin))
+    failed = int(np.sum(margin < 0))
+    f = frequencies[valid]
+    return ParameterResult(
+        parameter, failed == 0, evaluated=int(valid.sum()), failed=failed, not_evaluated=int((~valid).sum()),
+        worst_margin=float(margin[worst]), worst_frequency=float(f[worst]), frequencies=f, limit=np.full(len(f), (low + high) / 2),
+    )
+
+
 def _state(passed: bool | None) -> str:
     return "PASA" if passed else ("FALLA" if passed is False else "NO_EVALUADO")
 
 
-def _entry(name: str, criterion: str, parameters: list[ParameterResult]) -> dict[str, Any]:
+def _entry(name: str, criterion: str, parameters: list[ParameterResult], unit: str = "dB") -> dict[str, Any]:
     states = [p.passed for p in parameters]
     passed = False if any(state is False for state in states) else (True if states and all(states) else None)
     return {
         "nombre": name,
         "criterio": criterion,
-        "unidad": "dB",
+        "unidad": unit,
         "resultado": _state(passed),
         "margen_minimo": min((round(p.worst_margin, 4) for p in parameters if p.worst_margin is not None), default=None),
         "parametros": [
@@ -467,5 +636,5 @@ def _entry(name: str, criterion: str, parameters: list[ParameterResult]) -> dict
             }
             for p in parameters
         ],
-        "detalle": [p.text("dB") for p in parameters] or ["Ningún parámetro medido"],
+        "detalle": [p.text(unit) for p in parameters] or ["Ningún parámetro medido"],
     }

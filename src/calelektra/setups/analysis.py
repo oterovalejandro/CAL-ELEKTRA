@@ -393,6 +393,12 @@ class _Analyzer:
         if category is None or (self.library.model_of(equipment) is None and not isinstance(equipment, Eut)):
             add(Severity.ERROR, "equipo.sin_modelo", f"«{equipment_id}»: su modelo o categoría no están en el catálogo")
             return
+        if isinstance(equipment, Eut) and not role.is_dut:
+            add(
+                Severity.ERROR,
+                "equipo.eut",
+                f"«{equipment_id}» es un equipo bajo calibración (EUT): solo puede ser el DUT, no «{label}», que es del laboratorio",
+            )
         if category.id not in role.categories:
             add(
                 Severity.ERROR,

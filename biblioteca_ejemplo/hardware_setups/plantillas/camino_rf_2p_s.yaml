@@ -18,10 +18,10 @@ algoritmos: [vna_2_puertos]
 caminos:
   P1:
     etiqueta: Camino P1
-    categorias: [cable_medida, adaptador, path]
+    categorias: [cable_coaxial, adaptador, path]
   P2:
     etiqueta: Camino P2
-    categorias: [cable_medida, adaptador, path]
+    categorias: [cable_coaxial, adaptador, path]
 roles:
   vna:
     categoria: vna
@@ -32,7 +32,7 @@ roles:
     cardinalidad: "0..1"
     descripcion: Opcional. Sin kit asignado se usa el kit seleccionado en el VNA (no queda registrado).
   dut:
-    categoria: [cable, cable_medida, adaptador, path]
+    categoria: [cable_coaxial, adaptador, path]
     etiqueta: DUT
     es_dut: true
     requiere_datos_s: false

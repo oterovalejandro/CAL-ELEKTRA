@@ -3,7 +3,8 @@
 #   - Pasa / falla por fórmula: pérdidas de inserción máximas = atenuación
 #     nominal de la hoja de datos + 0,3 dB. La hoja no da el VSWR de los
 #     conectores: no se evalúan las pérdidas de retorno.
-#   - Retardo: el nominal (4,3 ns/m × 3 m) se muestra junto al medido.
+#   - Retardo de grupo: el nominal (4,3 ns/m × 3 m = 12,9 ns) ± 0,5 ns, punto a
+#     punto, con el retardo suavizado al 1 % (entra en el veredicto).
 formato: calelektra/procedimiento@0.3
 id: cable_sucoflex_118
 nombre: Cables SUCOFLEX 118
@@ -31,6 +32,7 @@ verificacion:
 rango_ensayo: [30 MHz, 18 GHz]   # el ensayo se hace en este rango, dentro del del setup
 tolerancias_cable:
   perdidas_insercion_db: 0.3   # IL máx. = A(f) + 0,3 dB
+  retardo_grupo: 0.5           # |τ(f) − τ₀| ≤ 0,5 ns (en ns; «retardo_grupo_unidad: ns/ud», por metro)
 exportacion:
   formato: RI
   unidad_frecuencia: HZ

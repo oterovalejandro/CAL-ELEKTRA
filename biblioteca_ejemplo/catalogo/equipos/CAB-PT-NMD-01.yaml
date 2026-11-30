@@ -5,6 +5,8 @@ modelo: sainty_8536_1522_0630_l1
 referencia: LE1941.002
 denominacion: Cable VNA NMD 2,92 mm (h) – 2,92 mm (h)
 estado: en_servicio
+campos:
+  longitud_m: 0.63
 calibracion: { certificado: EJEMPLO-NMD-2025, fecha: 2025-04-28, proxima: 2027-04-28 }
 datos_s:
   fichero: ../datos_s/CAB-PT-NMD-01.s2p

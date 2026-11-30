@@ -33,6 +33,7 @@ from typing import Any, Literal
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, PrivateAttr, field_validator, model_validator
 
 from calelektra.catalog.fields import FieldSpec, ResolvedField, resolve_layers
+from calelektra.core.fields import StrList
 from calelektra.kits.model import KitStandard, UnitStandard
 
 FORMAT_PREFIX = "calelektra/"
@@ -86,8 +87,12 @@ class Category(CatalogItem):
     description: str | None = Field(default=None, alias="descripcion")
     rf: bool = True  # takes part in the frequency coverage of a setup
     requires_calibration: bool = Field(default=False, alias="requiere_calibracion")
+    # its units need their calibrated S-parameters to be used in a hardware setup (not to be saved, nor as an EUT)
     requires_s_parameters: bool = Field(default=False, alias="requiere_datos_s")
     s_parameter_ports: int | None = Field(default=None, alias="puertos_datos_s")
+    replaces: StrList = Field(default_factory=list, alias="sustituye_a")  # categories read as this one (cable, cable_medida)
+    group_required: bool = Field(default=False, alias="requiere_grupo")  # every model is of a group
+    obsolete_fields: StrList = Field(default_factory=list, alias="campos_obsoletos")  # read and dropped
     ports: list[PortDef] | PortTemplate = Field(default_factory=list, alias="puertos")
     fields: dict[str, FieldSpec] = Field(default_factory=dict, validation_alias=AliasChoices("campos", "fields"), serialization_alias="campos")
     operations: Any = Field(default=None, alias="operaciones")
@@ -190,6 +195,7 @@ class EquipmentGroup(CatalogItem):
     id: str
     name: str = Field(alias="nombre")
     category: str = Field(alias="categoria")
+    manufacturer: str | None = Field(default=None, alias="fabricante")  # of the family; its models take it
     criterion: str | None = Field(default=None, alias="criterio")  # what defines it: familia, norma, rango y acoplamiento…
     description: str | None = Field(default=None, alias="descripcion")
     connectors: list[str] = Field(default_factory=list, alias="conectores")

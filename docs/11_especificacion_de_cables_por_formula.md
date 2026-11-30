@@ -1,5 +1,7 @@
 # Especificación de cables por fórmula (K1, K2 y VSWR de los conectores) y datos de la hoja — versiones 0.9 a 0.10.1
 
+> **Desde 0.15** ([`19_cable_coaxial.md`](19_cable_coaxial.md)): la categoría es «Cable coaxial»; K1, K2 y los datos de la hoja son del **grupo** (la familia), los conectores y su VSWR del modelo y la longitud de cada cable. La atenuación también se puede dar **por tabla de bandas**; la tolerancia de la pérdida de inserción, en dB o dB por unidad de longitud, y hay tolerancia del **retardo de grupo**, que entra en el veredicto.
+
 Hasta ahora, el pasa / falla de un cable se daba con **ficheros S2P** del modelo: la máscara de las pérdidas de inserción máximas y de las pérdidas de retorno mínimas, siempre en negativo (|S21| ≥ máscara, |S11| ≤ máscara).
 
 Ahora hay una **segunda forma**: los datos de la hoja del fabricante.

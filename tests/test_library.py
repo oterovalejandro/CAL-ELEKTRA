@@ -7,7 +7,8 @@ from calelektra.core.frequency import FrequencyRange
 
 def test_example_library_loads_cleanly(library: Library):
     assert library.load_issues == []
-    assert {"vna", "cable_medida", "antena", "posicionador"} <= set(library.categories)
+    assert {"vna", "cable_coaxial", "antena", "posicionador"} <= set(library.categories)
+    assert not {"cable", "cable_medida"} & set(library.categories)  # the categories before 0.15
     assert "rs_znb43" in library.models
     assert set(library.templates) == {"camino_rf_2p_s", "camino_rf_2p_s21", "impedancia_1p", "acoplador_4p", "sac_nsa", "sac_svswr"}
     assert {"cable_292_mascara", "cable_292_insertable", "cable_coaxial_n", "lisn_cispr16"} <= set(library.procedures)
@@ -43,7 +44,7 @@ def test_inherited_template(library_copy):
     template = library.resolved_template("impedancia_antenas")
     assert template.roles["dut"].categories == ["antena"] and template.roles["dut"].is_dut  # overridden, the rest inherited
     assert template.roles["kit_cal"].cardinality == "0..1"  # inherited
-    assert template.paths["P1"].label == "Camino de la antena" and template.paths["P1"].categories == ["cable_medida"]
+    assert template.paths["P1"].label == "Camino de la antena" and template.paths["P1"].categories == ["cable_coaxial"]  # «cable_medida»: read as such
     assert template.algorithms == ["vna_1_puerto"] and template.default_range == FrequencyRange(30e6, 1e9)
     severities = {r.id: r.severity for r in template.requirements}
     assert severities == {"vna_puertos": "error", "vna_osm": "aviso"}  # parent requirements + own ones (same id: replaced)

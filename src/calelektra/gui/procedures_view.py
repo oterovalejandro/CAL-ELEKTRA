@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import html
 import re
+from typing import Any
 
 import yaml
 from pydantic import ValidationError
@@ -38,10 +39,11 @@ from PySide6.QtWidgets import (
 )
 
 from calelektra.catalog.library import Library, LibraryError, validation_message
-from calelektra.core.networks import SMOOTHING_PCT
 from calelektra.core.frequency import FrequencyRange
+from calelektra.core.networks import SMOOTHING_PCT
 from calelektra.core.units import UnitError, format_frequency, parse_frequency
 from calelektra.gui import style
+from calelektra.gui.cable_widgets import CableTolerancesEditor
 from calelektra.gui.frequency_input import install_frequency_completion
 from calelektra.gui.icons import icon
 from calelektra.gui.setup_diagram import SetupDiagramView
@@ -50,11 +52,17 @@ from calelektra.gui.test_common import equipment_text, plan_html, setup_state
 from calelektra.procedures.cable_results import DEFAULT_REPORT_POINTS
 from calelektra.procedures.cable_specs import (
     CABLE_FIELDS,
-    VSWR_TOLERANCE_ON,
+    DELAY_FIELDS,
     bands_text,
+    cable_delay,
     cable_specification,
 )
-from calelektra.procedures.engine import compatible_setups, eut_choices, prepare_run, suitable_setups
+from calelektra.procedures.engine import (
+    compatible_setups,
+    eut_choices,
+    prepare_run,
+    suitable_setups,
+)
 from calelektra.procedures.importing import IMPORT_ALGORITHMS
 from calelektra.procedures.model import (
     ALGORITHMS,
@@ -194,44 +202,23 @@ class ProcedureEditor(QWidget):
         self.cable_box = QWidget()
         cable_layout = QVBoxLayout(self.cable_box)
         cable_layout.setContentsMargins(0, 6, 0, 0)
-        cable_title = QLabel("Especificación por fórmula (cables): tolerancias")
+        cable_title = QLabel("Criterios de aceptación — cable coaxial")
         cable_title.setObjectName("cardTitle")
         self.cable_info = QLabel()
         self.cable_info.setObjectName("pageSubtitle")
         self.cable_info.setWordWrap(True)
-        cable_form = QFormLayout()
-        self.il_tolerance = QDoubleSpinBox()
-        self.il_tolerance.setRange(-0.01, 100.0)
-        self.il_tolerance.setDecimals(2)
-        self.il_tolerance.setSingleStep(0.1)
-        self.il_tolerance.setSuffix(" dB")
-        self.il_tolerance.setSpecialValueText("— (sin tolerancia)")
-        self.il_tolerance.setToolTip("Pérdidas de inserción máximas = atenuación nominal A(f) del modelo + esta tolerancia")
-        self.vswr_tolerance = QDoubleSpinBox()
-        self.vswr_tolerance.setRange(-0.1, 1000.0)
-        self.vswr_tolerance.setDecimals(1)
-        self.vswr_tolerance.setSuffix(" %")
-        self.vswr_tolerance.setSpecialValueText("— (sin tolerancia)")
-        self.vswr_tolerance.setToolTip("VSWR máximo = VSWR del cable ensamblado (suma lineal de las reflexiones de sus conectores) · (1 + tolerancia)")
-        self.vswr_on = QComboBox()
-        for key, text in VSWR_TOLERANCE_ON.items():
-            self.vswr_on.addItem(text[0].upper() + text[1:], key)
-        self.vswr_on.setToolTip(
-            "Sobre el VSWR del cable ensamblado (lo habitual del laboratorio) o sobre el de cada conector, antes de sumar las reflexiones"
+        self.cable_tolerances = CableTolerancesEditor()
+        self.il_tolerance, self.vswr_tolerance, self.vswr_on = (
+            self.cable_tolerances.il_tolerance, self.cable_tolerances.vswr_tolerance, self.cable_tolerances.vswr_on,
         )
-        self.vswr_on.currentIndexChanged.connect(self._edited)
-        for spin in (self.il_tolerance, self.vswr_tolerance):  # the minimum (special text): no tolerance
-            spin.setValue(spin.minimum())
-            spin.valueChanged.connect(self._edited)
-        cable_form.addRow("Pérdidas de inserción: + ", self.il_tolerance)
-        self.vswr_tolerance_label = QLabel("VSWR: + ")
-        cable_form.addRow(self.vswr_tolerance_label, self.vswr_tolerance)
-        self.vswr_on_label = QLabel("Tolerancia del VSWR")
-        cable_form.addRow(self.vswr_on_label, self.vswr_on)
+        self.cable_tolerances.changed.connect(self._edited)
+        cable_note = QLabel("Sobre la especificación del grupo y el modelo del EUT. Un EUT con tolerancias propias las sustituye.")
+        cable_note.setObjectName("pageSubtitle")
+        cable_note.setWordWrap(True)
         cable_layout.addWidget(cable_title)
+        cable_layout.addWidget(cable_note)
         cable_layout.addWidget(self.cable_info)
-        cable_layout.addLayout(cable_form)
-        self.cable_form = cable_form
+        cable_layout.addWidget(self.cable_tolerances)
         eut_card.body.addWidget(self.cable_box)
 
         self.coupler_card = style.Card("Criterios de aceptación del acoplador", icon_name="veredicto")
@@ -588,13 +575,18 @@ class ProcedureEditor(QWidget):
         """Tolerances of the specification by formula: for the S-parameter and transmission tests."""
         algorithm = self.algorithm.currentData()
         self.cable_box.setVisible(algorithm in ("vna_2_puertos", "vna_transmision"))
-        self.cable_form.setRowVisible(self.vswr_tolerance, algorithm == "vna_2_puertos")
-        self.cable_form.setRowVisible(self.vswr_on, algorithm == "vna_2_puertos")
+        self.cable_tolerances.set_reflection(algorithm == "vna_2_puertos")
         spec = None
         if equipment is not None:
-            spec = cable_specification({key: self.library.field(equipment, key) for key in CABLE_FIELDS}, None, None, None)
+            fields = {key: self.library.field(equipment, key) for key in CABLE_FIELDS}
+            spec = cable_specification(fields, None, None, None)
+            self.cable_tolerances.set_length_unit(fields.get("longitud_normalizacion_k"))
+            delay = cable_delay({key: self.library.field(equipment, key) for key in DELAY_FIELDS})
+            if spec is None and delay is not None:
+                self.cable_info.setText(html.escape(f"Sin especificación de atenuación ni VSWR; retardo nominal {delay.text()}"))
+                return
         if spec is None:
-            self.cable_info.setText("El modelo del EUT no tiene especificación por fórmula (K1, K2 y VSWR de los conectores): no se aplican.")
+            self.cable_info.setText("El EUT no tiene especificación de cable (atenuación, VSWR de los conectores ni retardo nominal): no se aplican.")
             return
         parts = []
         if spec.has_attenuation:
@@ -609,9 +601,8 @@ class ProcedureEditor(QWidget):
     def _has_cable_formula(self, equipment) -> bool:
         return equipment is not None and cable_specification({key: self.library.field(equipment, key) for key in CABLE_FIELDS}, None, None, None) is not None
 
-    def cable_tolerance_values(self) -> dict[str, float]:
-        values = {"perdidas_insercion_db": self.il_tolerance, "vswr_pct": self.vswr_tolerance}
-        return {key: spin.value() for key, spin in values.items() if spin.value() > spin.minimum()}
+    def cable_tolerance_values(self) -> dict[str, Any]:
+        return self.cable_tolerances.values()
 
     def report_values(self) -> dict:
         """``informe`` of the template: the settings of the certificate of a cable."""
@@ -752,10 +743,7 @@ class ProcedureEditor(QWidget):
         self.coverage.setValue(uncertainty.coverage_factor)
         self.trace_noise.setChecked(uncertainty.trace_noise)
         self.temperature_stability.setChecked(uncertainty.temperature_stability)
-        tolerances = procedure.cable_tolerances
-        self.il_tolerance.setValue(self.il_tolerance.minimum() if tolerances.insertion_loss_db is None else tolerances.insertion_loss_db)
-        self.vswr_tolerance.setValue(self.vswr_tolerance.minimum() if tolerances.vswr_pct is None else tolerances.vswr_pct)
-        self.vswr_on.setCurrentIndex(max(self.vswr_on.findData(tolerances.vswr_on), 0))
+        self.cable_tolerances.load(procedure.cable_tolerances)
         for widget in (self.coverage, self.trace_noise, self.temperature_stability):
             widget.setEnabled(uncertainty.active)
         export = procedure.export

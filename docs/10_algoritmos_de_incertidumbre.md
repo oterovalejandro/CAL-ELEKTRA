@@ -418,7 +418,18 @@ U_τ    = U_φ(Sji) / (360°·f)               (s; en el registro y el certifica
 
 ### 5.4 Límites
 
-Los de la especificación por fórmula del cable ([`11_especificacion_de_cables_por_formula.md`](11_especificacion_de_cables_por_formula.md)), dentro de su rango nominal: VSWR_máx(f) y −IL_máx(f). El pasa / falla de cada punto compara el valor medido con el límite y no usa la incertidumbre, como el resto del programa.
+Los de la especificación del cable ([`11_especificacion_de_cables_por_formula.md`](11_especificacion_de_cables_por_formula.md) y, desde 0.15, [`19_cable_coaxial.md`](19_cable_coaxial.md)), dentro de su rango nominal: VSWR_máx(f), −IL_máx(f) y, con tolerancia del retardo de grupo, τ₀ ± t_τ. El pasa / falla de cada punto compara el valor medido con el límite y no usa la incertidumbre, como el resto del programa.
+
+Desde 0.15 (`procedures/cable_specs.py`):
+
+    A(f)      = a_banda(f) · L/L_ref                         atenuación por tabla de bandas en escalón (dB por L_ref)
+    IL_máx(f) = A(f) + t_IL,   t_IL = t  (dB)  o  t · L/L_ref  (dB/ud)
+    τ₀        = τ_m · L        (τ_m: retardo nominal por metro, o 1/(v·c))
+    τ₀ − t_τ ≤ τ_g(f) ≤ τ₀ + t_τ,   t_τ = t  (ns)  o  t · L/L_ref  (ns/ud)
+
+τ_g es el retardo de grupo suavizado al 1 % de los puntos de § 5.3 (el de las tablas y las gráficas), de S21 y
+de S12, y el margen de cada punto es t_τ − |τ_g − τ₀|. Por encima de la última banda de una tabla no hay
+límite de la pérdida de inserción (el punto no se evalúa).
 
 ### 5.5 Dónde queda
 

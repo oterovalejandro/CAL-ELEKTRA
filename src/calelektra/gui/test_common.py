@@ -111,13 +111,16 @@ def plan_html(library: Library, plan: RunPlan) -> str:
                 parts.append(cable.insertion_loss_criterion())
             if cable.has_return_loss and "S11" in procedure.traces:
                 parts.append(cable.return_loss_criterion())
-            lines.append(f"<b>Especificación por fórmula</b> (modelo del EUT y tolerancias de la plantilla): {html.escape('; '.join(parts))}")
+            if cable.has_delay:
+                parts.append(f"retardo de grupo {cable.delay_criterion()}")
+            lines.append(f"<b>Especificación del cable</b> (grupo, modelo y cable, con las tolerancias): {html.escape('; '.join(parts))}")
     elif plan.dut is not None and procedure.algorithm == "vna_acoplador":
         lines.append("<b>Valores nominales:</b> el modelo del acoplador no tiene (sin veredicto pasa / falla)")
     elif plan.dut is not None:
         lines.append("<b>Especificaciones:</b> el modelo del EUT no tiene (sin veredicto pasa / falla)")
     if plan.cable_delay is not None:
-        lines.append(f"<b>Retardo nominal</b> (informativo, se compara con el medido): {html.escape(plan.cable_delay.text())}")
+        role = "entra en el veredicto con su tolerancia" if plan.cable_spec is not None and plan.cable_spec.has_delay else "informativo, se compara con el medido"
+        lines.append(f"<b>Retardo nominal</b> ({role}): {html.escape(plan.cable_delay.text())}")
     if procedure.uncertainty.active and plan.vna is not None:
         if plan.vna.uncertainty_file:
             k = f"{procedure.uncertainty.coverage_factor:g}"

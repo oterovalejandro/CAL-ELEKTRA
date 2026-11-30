@@ -3,6 +3,8 @@ formato: calelektra/equipo@0.3
 id: CAB-PT-292-01
 modelo: cable_medida_292_40g
 estado: en_servicio
+campos:
+  longitud_m: 1
 datos_s:
   fichero: ../datos_s/CAB-PT-292-01.s2p
   referencia: "EJEMPLO — medida interna MI-2026-040 (datos sintéticos)"

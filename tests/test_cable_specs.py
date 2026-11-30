@@ -7,7 +7,11 @@ from conftest import TODAY, renew_calibration
 from calelektra.core.bands import BandValues
 from calelektra.core.frequency import FrequencyRange
 from calelektra.core.networks import transmission_delay
+from calelektra.procedures.cable_results import CableResults
 from calelektra.procedures.cable_specs import (
+    GROUP_DELAY,
+    INSERTION_LOSS,
+    INSERTION_LOSS_TABLE,
     CableSpecification,
     cable_delay,
     cable_specification,
@@ -194,7 +198,9 @@ def test_sucoflex_from_its_datasheet(library):
     assert plan.cable_spec.nominal_attenuation(np.array([1e9, 18e9])) == pytest.approx([0.157 * 3, 0.764 * 3], abs=2e-3)  # its table
     operator = AutoOperator()
     record = ProcedureRunner(library, template, operator, today=TODAY, seed=1).run().record
-    assert record.verdict == "PASA" and len(record.spec_results) == 1
+    assert record.verdict == "PASA" and [e["nombre"] for e in record.spec_results] == [INSERTION_LOSS, GROUP_DELAY]
+    assert record.cable_specification["retardo_min_ns"] == 12.4 and record.cable_specification["retardo_max_ns"] == 13.4
+    assert record.results["sentidos"]["Fwd"]["margen_retardo_grupo_ns"] > 0.3  # 12.996 ns, within 12.9 ± 0.5 ns
     delay = record.results["retardo_nominal"]
     assert record.results["retardo_ns"] == pytest.approx(12.996, abs=1e-3)  # the simulated cable propagates at 77 %
     assert delay["nominal_ns"] == 12.9 and delay["diferencia_ns"] == pytest.approx(0.096, abs=1e-3)
@@ -210,3 +216,88 @@ def test_impedance_of_the_cable_against_the_vna(library):
     library.save_model(model)
     plan = prepare_run(library, library.procedures["cable_sucoflex_118"], TODAY)
     assert any(i.code == "ensayo.impedancia" and "75 Ω" in i.message and "50 Ω" in i.message for i in plan.issues)
+
+
+def synthetic_line(f: np.ndarray, delay_ns: float, loss_db: float = 1.0) -> np.ndarray:
+    s21 = 10 ** (-loss_db / 20) * np.exp(-2j * np.pi * f * delay_ns * 1e-9)
+    s = np.zeros((len(f), 2, 2), dtype=complex)
+    s[:, 1, 0] = s[:, 0, 1] = s21
+    s[:, 0, 0] = s[:, 1, 1] = 0.02
+    return s
+
+
+def test_attenuation_by_a_table_of_bands_and_tolerances_per_length():
+    fields = {
+        "tipo_especificacion": "tabla",
+        "atenuacion_bandas": "0,16 hasta 1 GHz; 0,41 hasta 6 GHz; 0,77 hasta 18 GHz",
+        "longitud_normalizacion_k": "1 m",
+        "longitud_m": 3.0,
+        "k1_atenuacion": 0.15,  # the formula is not used: the table is chosen
+        "unidad_frecuencia_k": "GHz",
+    }
+    spec = cable_specification(fields, 0.1, None, None, insertion_loss_tolerance_unit="dB/ud")
+    assert spec.uses_table and spec.has_attenuation and not spec.problems
+    a = spec.nominal_attenuation(np.array([0.5e9, 1e9, 2e9, 18e9, 20e9]))  # in steps; nothing above the last band
+    assert a[:4] == pytest.approx([0.48, 0.48, 1.23, 2.31]) and np.isnan(a[4])
+    assert spec.insertion_loss_tolerance == pytest.approx(0.3)  # 0.1 dB/m × 3 m
+    assert spec.max_insertion_loss(np.array([2e9])) == pytest.approx([1.53])
+    assert spec.insertion_loss_name == INSERTION_LOSS_TABLE
+    assert spec.insertion_loss_criterion() == (
+        "IL ≤ A(f) + 0.1 dB/m × L = 0.3 dB; A = tabla 0.16 hasta 1 GHz; 0.41 hasta 6 GHz; 0.77 hasta 18 GHz dB/m, L = 3 m"
+    )
+    again = CableSpecification.from_record(spec.to_record())
+    assert again.uses_table and again.insertion_loss_tolerance == pytest.approx(0.3)
+    assert again.nominal_attenuation(np.array([2e9])) == pytest.approx([1.23])
+    # per 100 m, as in many datasheets
+    per_100 = cable_specification({**fields, "longitud_normalizacion_k": "100 m", "atenuacion_bandas": "16 hasta 1 GHz"}, 0, None, None)
+    assert per_100.nominal_attenuation(np.array([1e9])) == pytest.approx([0.48])
+    # what is missing is said
+    assert "no tiene bandas" in cable_specification({**fields, "atenuacion_bandas": None}, 0, None, None).problems[0]
+    formula = cable_specification({"tipo_especificacion": "formula", "longitud_m": 1.0, "vswr_conector_a": 1.1}, 0, None, None)
+    assert "no tiene K1 ni K2" in formula.problems[0] and not formula.has_attenuation
+
+
+def test_group_delay_within_its_tolerance():
+    f = np.linspace(10e6, 18e9, 1801)
+    delay = cable_delay({"retardo_ns_m": 4.3, "longitud_m": 3.0})
+    spec = cable_specification({"longitud_m": 3.0}, None, None, None, delay=delay, delay_tolerance=0.1, delay_tolerance_unit="ns/ud")
+    assert spec.has_delay and not spec.has_attenuation and spec.delay_tolerance_ns == pytest.approx(0.3)
+    assert spec.delay_limits() == pytest.approx((12.6, 13.2))
+    assert spec.delay_criterion().startswith("|τ − τ₀| ≤ 0.1 ns/m × L = 0.3 ns; τ₀ = 12.9 ns (12.6 – 13.2 ns)")
+    [entry] = spec.evaluate(f, synthetic_line(f, 13.0), ("S11", "S21", "S12", "S22"))
+    assert entry["nombre"] == GROUP_DELAY and entry["resultado"] == "PASA" and entry["unidad"] == "ns"
+    assert entry["margen_minimo"] == pytest.approx(0.2, abs=1e-3)
+    [entry] = spec.evaluate(f, synthetic_line(f, 13.4), ("S11", "S21", "S12", "S22"))
+    assert entry["resultado"] == "FALLA" and entry["margen_minimo"] == pytest.approx(-0.2, abs=1e-3)
+    assert [p["parametro"] for p in entry["parametros"]] == ["S21", "S12"]
+    curves = spec.curves(("S21",), f)
+    assert [(c.quantity, c.criterion, c.tolerance) for c in curves] == [("retardo_ns", "tolerancia", pytest.approx(0.3))]
+    # the results by direction and the certificate rows carry its limits
+    results = CableResults.compute(f, synthetic_line(f, 13.4), spec=spec)
+    assert not results.directions["Fwd"].passes().any()
+    row = results.report_rows([1e9])["Fwd"][0]
+    assert (row["limite_retardo_min"], row["limite_retardo_max"]) == pytest.approx((12.6, 13.2))
+    # in ns, without the length
+    absolute = cable_specification({"longitud_m": 3.0}, None, None, None, delay=delay, delay_tolerance=0.5)
+    assert absolute.delay_limits() == pytest.approx((12.4, 13.4))
+    again = CableSpecification.from_record(absolute.to_record())
+    assert again.has_delay and again.delay_limits() == pytest.approx((12.4, 13.4))
+    # a tolerance without the nominal delay of the cable: not evaluated, and said
+    missing = cable_specification({"longitud_m": 3.0}, None, None, None, delay=None, delay_tolerance=0.5)
+    assert not missing.has_delay and "falta el retardo nominal" in missing.problems[0]
+
+
+def test_tolerances_of_the_template_and_of_the_eut(library):
+    tolerances = CableTolerances.model_validate({"perdidas_insercion_db": 0.1, "perdidas_insercion_unidad": "dB/ud", "retardo_grupo": 0.2, "retardo_grupo_unidad": "ns/ud"})
+    assert tolerances.given and (tolerances.insertion_loss_unit, tolerances.group_delay, tolerances.group_delay_unit) == ("dB/ud", 0.2, "ns/ud")
+    template = library.procedures["cable_sucoflex_118"]
+    assert template.cable_tolerances.group_delay == 0.5
+    template.cable_tolerances = tolerances
+    data = template.to_yaml_dict()["tolerancias_cable"]
+    assert data == {"perdidas_insercion_db": 0.1, "perdidas_insercion_unidad": "dB/ud", "retardo_grupo": 0.2, "retardo_grupo_unidad": "ns/ud"}
+    assert ProcedureTemplate.model_validate(template.to_yaml_dict()).cable_tolerances == tolerances
+    # the own tolerances of the EUT win
+    eut = library.euts["LE9101.005"]
+    eut.cable_tolerances = {"perdidas_insercion_db": 0.5, "retardo_grupo": 1.0}
+    plan = prepare_run(library, library.procedures["cable_sucoflex_118"], TODAY, eut=eut)
+    assert plan.cable_spec.insertion_loss_tolerance == 0.5 and plan.cable_spec.delay_limits() == pytest.approx((11.9, 13.9))

@@ -17,10 +17,10 @@ algoritmos: [vna_acoplador]
 caminos:
   P1:
     etiqueta: Camino P1
-    categorias: [cable_medida, adaptador, path]
+    categorias: [cable_coaxial, adaptador, path]
   P2:
     etiqueta: Camino P2
-    categorias: [cable_medida, adaptador, path]
+    categorias: [cable_coaxial, adaptador, path]
 roles:
   vna:
     categoria: vna

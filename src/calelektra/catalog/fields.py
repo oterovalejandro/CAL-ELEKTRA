@@ -38,7 +38,7 @@ FieldType = Literal[
     "familia_conector",
     "fecha",
 ]
-FieldLevel = Literal["modelo", "equipo", "ambos"]
+FieldLevel = Literal["grupo", "modelo", "equipo", "ambos"]
 
 TYPE_NAMES = {
     "texto": "texto",
@@ -56,9 +56,11 @@ TYPE_NAMES = {
     "familia_conector": "familia de conector",
     "fecha": "fecha",
 }
-# ``modelo``: the group or the model; ``equipo``: each unit (an equipment of the inventory or an EUT); ``ambos``: any of them.
+# ``grupo``: what a family shares (the model of a group does not ask it again; a model may still give it);
+# ``modelo``: the group or the model; ``equipo``: each unit (an equipment of the inventory or an EUT); ``ambos``: any.
 # An EUT may also give its own value of a model field (its own nominal values: ``eut`` below).
-LEVEL_NAMES = {"modelo": "grupo o modelo", "equipo": "unidad", "ambos": "grupo, modelo o unidad"}
+LEVEL_NAMES = {"grupo": "grupo", "modelo": "grupo o modelo", "equipo": "unidad", "ambos": "grupo, modelo o unidad"}
+GROUP_LEVELS = ("grupo", "modelo", "ambos")  # what a group may give
 
 
 class FieldError(ValueError):
@@ -79,14 +81,19 @@ class FieldSpec(BaseModel):
     maximum: float | None = Field(default=None, alias="maximo")
     group: str = Field(default="General", alias="grupo")
     description: str | None = Field(default=None, alias="descripcion")
+    in_form: bool = Field(default=True, alias="en_formulario")  # False: kept in the YAML, not asked (a datum of the simulation)
 
     def allowed_in(self, where: str) -> bool:
-        """Can the value be given at this level: ``grupo`` (as a model), ``modelo``, ``equipo`` or ``eut`` (any field)?"""
+        """Can the value be given at this level: ``grupo``, ``modelo``, ``equipo`` or ``eut`` (any field)?
+
+        A group gives its fields and those of the models; a model, its own and those of the group (a model
+        without group, or one that overrides it).
+        """
         if where == "eut":
             return True
-        if where == "grupo":
-            where = "modelo"
-        return self.level == "ambos" or self.level == where
+        if where in ("grupo", "modelo"):
+            return self.level in GROUP_LEVELS
+        return self.level in ("ambos", where)
 
 
 @dataclass(frozen=True)

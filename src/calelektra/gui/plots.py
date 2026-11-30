@@ -315,13 +315,16 @@ class SParameterPlot(QWidget):
     def _sync_boxes(self, mode: str) -> None:
         """«Especificaciones», «Suavizado» and «Incertidumbre»: shown, and usable, when they apply."""
         impedance = mode in IMPEDANCE_MODES
-        limits = bool(self.limits) and not impedance and mode not in DELAY_MODES
+        delay_limits = any(curve.quantity == "retardo_ns" for curve in self.limits)
+        limits = bool(self.limits) and not impedance and (mode not in DELAY_MODES or delay_limits)
         self.show_limits.setVisible(bool(self.limits) or self.result)
         self.show_limits.setEnabled(limits)
-        if limits:
+        if limits and mode in DELAY_MODES:
+            self.show_limits.setToolTip("Retardo nominal τ₀ ± la tolerancia del retardo de grupo (pasa / falla); discontinuas")
+        elif limits:
             self.show_limits.setToolTip("Curvas de los ficheros de especificación del modelo del EUT (pasa / falla); discontinuas")
         elif self.limits and mode in DELAY_MODES:
-            self.show_limits.setToolTip("Las especificaciones son de la magnitud de los parámetros S: no se dibujan sobre el retardo")
+            self.show_limits.setToolTip("La plantilla no fija tolerancia del retardo de grupo: no hay límites que dibujar sobre el retardo")
         elif self.limits:
             self.show_limits.setToolTip("Las especificaciones son de los parámetros S: no se dibujan sobre la impedancia")
         else:
@@ -451,7 +454,7 @@ class SParameterPlot(QWidget):
             self.legend.addItem(curve, name)
 
     def _draw_limits(self, mode: str, log_x: bool, split: bool) -> None:
-        quantity = {"vswr_db": "magnitud_db", "db": "magnitud_db", "fase": "fase_grados"}.get(mode)
+        quantity = {"vswr_db": "magnitud_db", "db": "magnitud_db", "fase": "fase_grados", "retardo": "retardo_ns"}.get(mode)
         if not self.limits or quantity is None or not self.show_limits.isChecked():
             return
         low = min((f[0] for f, _ in self.datasets.values()), default=None)
@@ -470,6 +473,8 @@ class SParameterPlot(QWidget):
             if not len(f):
                 continue
             reflection = _is_reflection(curve.parameter)
+            if quantity == "retardo_ns":
+                reflection = False
 
             def convert(v: np.ndarray, reflection: bool = reflection) -> np.ndarray:
                 if quantity == "fase_grados":

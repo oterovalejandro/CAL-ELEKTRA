@@ -19,7 +19,7 @@ from calelektra.services.model import ReportVersion, Service, document_reference
 
 def test_groups_share_the_fields_of_their_models(library):
     group = library.groups["sucoflex_118"]
-    assert (group.category, group.criterion, group.connectors) == ("cable", "familia", ["N", "SMA", "3.5 mm"])
+    assert (group.category, group.criterion, group.connectors) == ("cable_coaxial", "familia", ["N", "SMA", "3.5 mm"])
     model = library.models["hs_sucoflex_118_a"]
     assert model.group_id == "sucoflex_118" and "hs_sucoflex_118_a" in [m.id for m in library.models_of_group("sucoflex_118")]
     eut = library.euts["LE9101.005"]
@@ -82,6 +82,7 @@ def test_a_service_per_eut_and_month(library):
     assert sorted(i.message for i in reloaded.load_issues) == [
         "EUT «LE9999.001»: falta el campo obligatorio «Conector extremo A»",
         "EUT «LE9999.001»: falta el campo obligatorio «Conector extremo B»",
+        "EUT «LE9999.001»: falta el campo obligatorio «Longitud»",
     ]
 
 

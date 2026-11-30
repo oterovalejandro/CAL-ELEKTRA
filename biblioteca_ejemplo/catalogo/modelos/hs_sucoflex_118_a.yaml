@@ -6,14 +6,13 @@
 #     se evalúan las pérdidas de retorno.
 formato: calelektra/modelo@0.3
 id: hs_sucoflex_118_a
-categoria: cable
+categoria: cable_coaxial
 grupo: sucoflex_118
 fabricante: HUBER+SUHNER
 modelo: SUCOFLEX_118_A
 variante: N macho – N macho
 descripcion: Cable de alta flexibilidad, 50 Ω, 18 GHz, 85 °C, ø13,2 mm, cubierta PUR, conectores N macho
 campos:
-  grupo_conectores: U98
   conector_a: { familia: N, genero: macho }
   conector_b: { familia: N, genero: macho }
 documentos:

@@ -262,9 +262,15 @@ def vswr_note(spec: CableSpecification, span: FrequencyRange) -> str:
 
 
 def _cable(spec: CableSpecification | None) -> dict[str, str]:
+    """The specification of the attenuation: «a» and «b» of the formula, or «tabla» (the bands, in dB per «por»)."""
     if spec is None:
-        return {key: NONE for key in ("a", "b", "unidad", "por", "unidad_f", "longitud")}
+        return {key: NONE for key in ("a", "b", "unidad", "por", "unidad_f", "longitud", "tipo", "tabla")}
     per = PER_LENGTH.get(str(spec.length_unit), str(spec.length_unit or "m"))
+    table = NONE
+    if spec.uses_table and spec.attenuation_bands is not None:
+        table = "; ".join(
+            f"{comma(value)} dB/{per}" + (f" hasta {format_frequency(upper)}" if upper is not None else "") for upper, value in spec.attenuation_bands.bands
+        )
     return {
         "a": comma(spec.k1) if spec.k1 is not None else "0",
         "b": comma(spec.k2) if spec.k2 is not None else "0",
@@ -272,7 +278,20 @@ def _cable(spec: CableSpecification | None) -> dict[str, str]:
         "por": per,
         "unidad_f": str(spec.frequency_unit or "GHz"),
         "longitud": f"{comma(spec.length_m)} m" if spec.length_m is not None else NONE,
+        "tipo": "tabla" if spec.uses_table else "formula",
+        "tabla": table,
     }
+
+
+def _tolerances(spec: CableSpecification | None) -> dict[str, str]:
+    if spec is None:
+        return {"tolerancia_perdida": "0 dB", "tolerancia_vswr": "0%", "tolerancia_retardo": NONE}
+    per = PER_LENGTH.get(str(spec.length_unit), str(spec.length_unit or "m"))
+    loss = f"{comma(spec.insertion_loss_tolerance_db)} dB" + (f"/{per}" if spec.insertion_loss_tolerance_unit == "dB/ud" else "")
+    delay = NONE
+    if spec.has_delay:
+        delay = f"± {comma(float(spec.delay_tolerance or 0))} ns" + (f"/{per}" if spec.delay_tolerance_unit == "ns/ud" else "")
+    return {"tolerancia_perdida": loss, "tolerancia_vswr": f"{comma(spec.vswr_tolerance_pct)}%", "tolerancia_retardo": delay}
 
 
 def _rows(results: CableResults, nominal: list[float]) -> dict[str, list[dict[str, str]]]:
@@ -290,6 +309,10 @@ def _rows(results: CableResults, nominal: list[float]) -> dict[str, list[dict[st
                 "limite_perdida": fixed(row["limite_perdida_insercion"], "dB"),
                 "retardo": fixed(row["retardo_grupo"], "ns"),
                 "u_retardo": fixed(row["u_retardo_grupo"], "ns"),
+                "limite_retardo": (
+                    f"{fixed(row['limite_retardo_min'], 'ns')} – {fixed(row['limite_retardo_max'], 'ns')}"
+                    if math.isfinite(row["limite_retardo_min"]) else NONE
+                ),
                 "pasa": "PASA" if row["pasa"] else "FALLA",
             }
             for row in values
@@ -409,8 +432,7 @@ def prepare_certificate(
         "equipos": equipment,
         "rango": {"inicio": format_frequency(span.start), "fin": format_frequency(span.stop)},
         "rango_criterios": {"inicio": format_frequency(criteria.start), "fin": format_frequency(criteria.stop)},
-        "tolerancia_perdida": f"{comma(spec.insertion_loss_tolerance_db if spec else 0.0)} dB",
-        "tolerancia_vswr": f"{comma(spec.vswr_tolerance_pct if spec else 0.0)}%",
+        **_tolerances(spec),
         "cable": _cable(spec),
         "nota_vswr": vswr_note(spec, criteria) if spec is not None else "El modelo del cable no declara el VSWR de sus conectores.",
         "ambiente": _ambient(record),

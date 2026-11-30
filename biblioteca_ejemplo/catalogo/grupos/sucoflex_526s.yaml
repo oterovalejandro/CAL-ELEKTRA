@@ -4,7 +4,8 @@
 formato: calelektra/grupo@0.3
 id: sucoflex_526s
 nombre: SUCOFLEX 526S
-categoria: cable
+categoria: cable_coaxial
+fabricante: Huber+Suhner
 criterio: familia
 descripcion: Familia de cables HUBER+SUHNER SUCOFLEX 526S (50 Ω, hasta 26,5 GHz).
 conectores: [3.5 mm, SMA, N]
@@ -12,6 +13,7 @@ campos:
   rango_frecuencia: [DC, 26.5 GHz]
   tipo_cable: SUCOFLEX 526S
   impedancia_nominal_ohm: 50
+  tipo_especificacion: formula
   k1_atenuacion: 0.229             # dB/m por √GHz
   k2_atenuacion: 0.0071            # dB/m por GHz
   unidad_frecuencia_k: GHz

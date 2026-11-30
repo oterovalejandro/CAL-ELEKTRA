@@ -207,21 +207,19 @@ def test_path_panel_orders_the_equipment(window, qapp):
 
 def test_new_equipment_from_category_fields(window, qapp, library_copy):
     dialog = EquipmentDialog(window.library, parent=window, model_id="cable_coaxial_292_hh")
-    assert dialog.category.currentData() == "cable"
-    assert {"longitud_m", "conector_a", "rango_frecuencia"} <= set(dialog.form.editors)
-    assert "modelo:" in dialog.form.editors["conector_a"].family.itemText(0)  # inherited from the model
-    dialog.id_edit.setText("CAB-DUT-0099")
+    assert dialog.category.currentData() == "cable_coaxial"
+    assert list(dialog.form.editors) == ["longitud_m"]  # a cable only asks its own: its connectors are of its model
+    assert "Con la longitud del cable" in dialog.nominal.text.text()
+    dialog.id_edit.setText("CAB-PT-292-09")
     dialog.serial.setText("SN-99")
     dialog.form.editors["longitud_m"].edit.setText("1,25")
-    dialog.form.editors["rango_frecuencia"].high.setText("26.5 GHz")
-    dialog.form.editors["rango_frecuencia"].low.setText("DC")
     dialog._save()
     assert dialog.result() == QDialog.DialogCode.Accepted
-    data = yaml.safe_load((library_copy / "catalogo/equipos/CAB-DUT-0099.yaml").read_text(encoding="utf-8"))
-    assert data["campos"] == {"rango_frecuencia": ["DC", "26.5 GHz"], "longitud_m": 1.25}
+    data = yaml.safe_load((library_copy / "catalogo/equipos/CAB-PT-292-09.yaml").read_text(encoding="utf-8"))
+    assert data["campos"] == {"longitud_m": 1.25}
     reloaded = Library.load(library_copy)
     assert reloaded.load_issues == []
-    assert reloaded.frequency_range_of(reloaded.equipment["CAB-DUT-0099"]).range == FrequencyRange(0, 26.5e9)
+    assert reloaded.frequency_range_of(reloaded.equipment["CAB-PT-292-09"]).range == FrequencyRange(0, 40e9)  # of its model
 
 
 def test_equipment_dialog_validates_fields(window, qapp):
@@ -901,12 +899,12 @@ def test_cable_specification_by_formula_in_the_editor_and_the_test(window, qapp)
     assert editor.build().cable_tolerances.vswr_pct is None and editor.build().cable_tolerances.insertion_loss_db == 0.5
     view._set_dirty(False)
     view.reload(select="cable_292_mascara")
-    assert "no tiene especificación por fórmula" in editor.cable_info.text() and not editor.cable_tolerance_values()
+    assert "no tiene especificación de cable" in editor.cable_info.text() and not editor.cable_tolerance_values()
 
     test = window._add_test_window(
         TestWindow(library, library.procedures["cable_292_formula"], library.tests_folder, "Cable por fórmula", "prueba", automatic=True)
     )
-    assert "Especificación por fórmula" in test.plan_label.text() and "VSWR ≤ 1.457" in test.plan_label.text()
+    assert "Especificación del cable" in test.plan_label.text() and "VSWR ≤ 1.457" in test.plan_label.text()
     test.start()
     assert {curve.parameter for curve in test.plot.limits} == {"S11", "S21", "S12", "S22"}  # drawn while measuring
     wait_for(lambda: not test.running)
