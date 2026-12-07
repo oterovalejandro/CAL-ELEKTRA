@@ -79,15 +79,14 @@ from calelektra.procedures.cable_specs import (
     cable_specification,
 )
 from calelektra.procedures.coupler import (
-    CouplerLimit,
-    coupler_limits,
-    coupler_quantities,
+    COUPLER_FIELDS,
+    EXTRA_TOLERANCE,
+    CouplerSpecification,
     coupler_summary,
+    coupler_traces,
     coupler_verdict,
     evaluate_coupler,
-    nominal_values_record,
     pair_name,
-    port_return_losses,
 )
 from calelektra.procedures.model import ALGORITHMS, COUPLER_PORTS, PLANES_NEEDED, CableTolerances, ProcedureTemplate
 from calelektra.procedures.record import SETUP_SNAPSHOT, TEMPLATE_SNAPSHOT, StepRecord, TestRecord
@@ -103,6 +102,7 @@ from calelektra.procedures.results import (
     db as _db,
     uncertainty_csv_path,
     write_coupler_csv,
+    write_elektra_coupler_csv,
     write_results_csv_1p,
     write_results_csv_2p,
     write_results_csv_s21,
@@ -247,8 +247,7 @@ class RunPlan:
     measurements: list[PlannedMeasurement]
     issues: list[Issue] = field(default_factory=list)
     expanded: ExpandedSetup | None = None  # the setup with its paths as roles (first measurement)
-    coupler_limits: dict[str, CouplerLimit] = field(default_factory=dict)  # nominal values of a coupler
-    coupler_range: FrequencyRange | None = None  # where they apply: nominal range of the coupler
+    coupler_spec: CouplerSpecification | None = None  # specification of a coupler (and the nominal range where it applies)
     cable_spec: CableSpecification | None = None  # cable by formula: K1, K2 and the VSWR of its connectors
     cable_delay: CableDelay | None = None  # nominal delay of a cable (informative)
 
@@ -302,31 +301,24 @@ def _planned_measurements(
     return [PlannedMeasurement("DUT", chosen + [port for port in ports if port not in chosen])]
 
 
-COUPLER_FIELDS = (
-    "acoplamiento_nominal_db",
-    "tolerancia_acoplamiento_db",
-    "directividad_min_db",
-    "perdidas_insercion_max_db",
-    "aislamiento_min_db",
-    "perdidas_retorno_min_db",
-)
-
-
 COMPATIBILITY_CODES = ("ensayo.setup", "conexion.conectores", "ensayo.rango_ensayo")  # what makes a setup unusable for a test
 
 
 def coupler_values(library: Library, procedure: ProcedureTemplate, dut: Equipment) -> dict[str, Any]:
-    """Nominal values and acceptance criteria of a directional coupler.
+    """Specification and acceptance criteria of a directional coupler (``docs/20``).
 
-    The nominal coupling is that of the EUT, its model or its group; each criterion (tolerance of the coupling,
-    minimum directivity…) is that of the EUT if it has its own, otherwise that of the test template, otherwise
-    that of its model or group.
+    The nominal coupling is that of the EUT, its model or its group; each value of the specification (minimum
+    coupling, maximum insertion loss…) is that of the EUT if it has its own, otherwise that of the test template
+    (``criterios_acoplador``), otherwise that of its model or group. ``tolerancia_adicional_db`` of the template
+    widens the coupling, the insertion loss and the isolation.
     """
     values = {key: library.field(dut, key) for key in COUPLER_FIELDS}
+    values = {key: value.to_yaml() if hasattr(value, "to_yaml") else value for key, value in values.items()}
     own = dut.values if isinstance(dut, Eut) else {}
     for key, value in procedure.coupler_criteria.items():
         if key in COUPLER_FIELDS and key != "acoplamiento_nominal_db" and own.get(key) is None:
             values[key] = value
+    values[EXTRA_TOLERANCE] = procedure.coupler_criteria.get(EXTRA_TOLERANCE)
     return values
 
 
@@ -505,13 +497,15 @@ def prepare_run(
 
     # pass / fail: S2P specifications of the model of the EUT, or the nominal values of a coupler
     specs: list[tuple[SpecFile, Path]] = []
-    limits: dict[str, CouplerLimit] = {}
-    nominal_range = None
+    coupler_spec = None
     if dut is not None and algorithm == "vna_acoplador":
-        limits = coupler_limits(coupler_values(library, procedure, dut))
-        nominal_range = library.frequency_range_of(dut).range
-        if not limits:
-            warning(f"El modelo de «{dut.id}» no tiene valores nominales de acoplador: el ensayo no dará veredicto", "ensayo.especificacion")
+        values = coupler_values(library, procedure, dut)
+        coupler_spec = CouplerSpecification.from_fields(values, values.get(EXTRA_TOLERANCE), library.frequency_range_of(dut).range)
+        for problem in coupler_spec.problems:
+            warning(f"Especificación del acoplador «{dut.id}»: {problem}", "ensayo.especificacion")
+        if coupler_spec.empty:
+            warning(f"«{dut.id}» no tiene especificación de acoplador (modelo, grupo ni plantilla): el ensayo no dará veredicto", "ensayo.especificacion")
+            coupler_spec = None
     elif dut is not None:
         for spec, path in library.specifications_of(dut):
             try:
@@ -581,8 +575,8 @@ def prepare_run(
                     "ensayo.impedancia",
                 )
     return RunPlan(
-        procedure, effective, template, analysis, design, vna, dut, dut_role, frequency_plan, specs, measurements, issues, expanded, limits,
-        nominal_range, cable_spec, delay,
+        procedure, effective, template, analysis, design, vna, dut, dut_role, frequency_plan, specs, measurements, issues, expanded,
+        coupler_spec, cable_spec, delay,
     )
 
 
@@ -1412,17 +1406,17 @@ class ProcedureRunner:
         return ("ok" if record.verdict == "PASA" else "aviso"), f"{VERDICTS[record.verdict].upper()} — {detail}"
 
     def _evaluate_coupler(self) -> tuple[str, str]:
-        """Pass / fail of a directional coupler against the nominal values of its model."""
+        """Pass / fail of a directional coupler against its specification (``procedures/coupler.py``)."""
         assert self.plan is not None and self.result is not None and self.plan.dut is not None
         result, record = self.result, self.result.record
         assert result.frequencies is not None
-        limits = self.plan.coupler_limits
-        if not limits:
+        spec = self.plan.coupler_spec
+        if spec is None:
             record.verdict = "SIN_ESPECIFICACIONES"
-            return "omitido", f"El modelo de «{self.plan.dut.id}» no tiene valores nominales de acoplador"
-        record.nominal_values = nominal_values_record(limits, self.plan.coupler_range)  # also drawn in the charts
-        quantities = coupler_quantities(result.data)
-        entries = evaluate_coupler(result.frequencies, quantities, limits, self.plan.coupler_range)
+            return "omitido", f"«{self.plan.dut.id}» no tiene especificación de acoplador"
+        record.nominal_values = spec.to_record()  # also drawn in the charts and written in the certificate
+        traces = coupler_traces(result.frequencies, result.data, result.uncertainty)
+        entries = evaluate_coupler(result.frequencies, traces, spec)
         record.spec_results = entries
         record.verdict = coupler_verdict(entries)
         for entry in entries:
@@ -1524,9 +1518,12 @@ class ProcedureRunner:
                     files.append(cable.write_csv(results_csv_path(dut_path)))
                     summary["sentidos"] = cable.summary()
             else:
-                quantities = coupler_quantities(result.data)
-                files.append(write_coupler_csv(folder / f"{self._file_stem('acoplador')}.csv", f, quantities, port_return_losses(result.data)))
-                summary = coupler_summary(quantities)
+                traces = coupler_traces(f, result.data, result.uncertainty)
+                spec = self.plan.coupler_spec
+                files.append(write_coupler_csv(folder / f"{self._file_stem('acoplador')}.csv", f, traces, spec, self._k))
+                if {"cpl_fwd", "il_fwd"} <= set(traces):  # the correction file of ELEKTRA, in the range of use
+                    files.append(write_elektra_coupler_csv(folder / f"{self._file_stem('elektra')}.csv", f, traces, spec))
+                summary = coupler_summary(f, traces, spec)
                 summary["pares"] = [m.title for m in self.plan.measurements]
         elif algorithm == "vna_transmision":
             s = result.data["DUT"]

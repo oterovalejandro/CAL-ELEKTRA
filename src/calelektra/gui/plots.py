@@ -53,7 +53,7 @@ from calelektra.instruments.dummy_vna import DummyVna
 from calelektra.instruments.factory import open_vna
 from calelektra.instruments.simulation import touchstone_model
 from calelektra.procedures.coupler import (
-    CouplerLimit,
+    CouplerSpecification,
     current_pair_name,
     pair_ports,
     return_loss_sources,
@@ -590,14 +590,13 @@ class TraceChart(QWidget):
             self.plot.plot(x, trace.values, pen=pg.mkPen(trace.color, width=2), name=trace.label)
         for line in lines:
             pen = pg.mkPen(line.color, width=1.6, style=Qt.PenStyle.DashLine)
-            self.plot.plot(line.frequencies, line.values, pen=pen, name=line.label)
+            self.plot.plot(line.frequencies, line.values, pen=pen, name=line.label, connect="finite")  # no line where there is no limit
 
     def _toggle(self, key: str, on: bool) -> None:
         self.visible[key] = on
         self.draw(*self._last)
 
 
-COUPLER_SPEC_KEYS = {"IL": "perdidas_insercion", "C": "acoplamiento", "I": "aislamiento"}
 
 
 class CouplerPlots(QWidget):
@@ -617,7 +616,7 @@ class CouplerPlots(QWidget):
         super().__init__(parent)
         self.datasets: dict[str, tuple[np.ndarray, np.ndarray]] = {}
         self.limits: list[SpecCurve] = []  # S2P specifications do not apply: the coupler has its nominal values
-        self.nominal: dict[str, CouplerLimit] = {}
+        self.spec: CouplerSpecification | None = None
         self.nominal_range: FrequencyRange | None = None
         self.smoothing: dict[str, float] = {}
         self.uncertainty: dict[str, dict[str, tuple[np.ndarray, np.ndarray]]] = {}
@@ -662,7 +661,7 @@ class CouplerPlots(QWidget):
     def clear(self) -> None:
         self.datasets.clear()
         self.limits = []
-        self.nominal = {}
+        self.spec = None
         self.nominal_range = None
         self.smoothing = {}
         self.uncertainty = {}
@@ -692,10 +691,10 @@ class CouplerPlots(QWidget):
     def set_limits(self, curves: list[SpecCurve]) -> None:
         self.limits = list(curves)
 
-    def set_nominal_values(self, limits: Mapping[str, CouplerLimit], nominal_range: FrequencyRange | None = None) -> None:
-        """Nominal values of the model of the coupler (the pass / fail) and the range where they apply."""
-        self.nominal = dict(limits)
-        self.nominal_range = nominal_range
+    def set_nominal_values(self, spec: CouplerSpecification | None) -> None:
+        """The specification of the coupler (the pass / fail) and the range where it applies."""
+        self.spec = spec
+        self.nominal_range = spec.nominal_range if spec is not None else None
         self.redraw()
 
     def _pairs(self) -> dict[str, tuple[np.ndarray, np.ndarray]]:
@@ -762,45 +761,49 @@ class CouplerPlots(QWidget):
         return np.array([low, high]) if high > low else None
 
     def nominal_lines(self, mode: str | None = None) -> tuple[list[ChartLine], list[ChartLine]]:
-        """Dashed lines of the nominal values: return loss (or VSWR) on the first chart; IL, C and I on the second one."""
+        """Dashed lines of the specification, by frequency: VSWR (or RL) of the ports on the first chart; IL, coupling
+        window and isolation (as losses) on the second one."""
         mode = mode or self.mode.currentData()
         span = self._span()
-        if mode == "fase" or span is None or not self.nominal or not self.show_limits.isChecked():
+        if mode == "fase" or span is None or self.spec is None or not self.show_limits.isChecked():
             return [], []
         if self.log_x.isChecked() and span[0] <= 0:
             return [], []
-        ports = f"{COUPLER_PORTS[0]}, {COUPLER_PORTS[1]}"
+        grid = np.geomspace(span[0], span[1], 801) if self.log_x.isChecked() else np.linspace(span[0], span[1], 801)
+        limits = self.spec.limits(grid)
         reflection = []
-        limit = self.nominal.get("perdidas_retorno")
-        if limit is not None:
+        for key, label in (("vswr_main", "línea principal (In, Out)"), ("vswr_coupled", "puertos acoplados")):
+            values = limits[key]
+            if not np.isfinite(values).any():
+                continue
             if mode == "vswr_db":
-                value = float(vswr(10 ** (-limit.value / 20)))
-                reflection.append(ChartLine(f"Espec. VSWR ≤ {value:.3g} ({ports})", span, np.full(2, value), SPEC_COLOR))
+                reflection.append(ChartLine(f"Espec. VSWR {label}", grid, values, SPEC_COLOR))
             else:
-                reflection.append(ChartLine(f"Espec. RL {limit.describe()} ({ports})", span, np.full(2, limit.value), SPEC_COLOR))
+                with np.errstate(divide="ignore", invalid="ignore"):
+                    reflection.append(ChartLine(f"Espec. RL {label}", grid, -20 * np.log10((values - 1) / (values + 1)), SPEC_COLOR))
         transmission = []
         drawn = set()
         for name, trace in zip(self._pairs(), self.transmission_traces(mode)):
             symbol = transmission_symbol(name)
-            limit = self.nominal.get(COUPLER_SPEC_KEYS.get(symbol or "", ""))
-            if limit is None or (symbol, limit.value) in drawn:
+            if symbol is None or symbol in drawn:
                 continue
-            drawn.add((symbol, limit.value))
-            label = f"Espec. {symbol} {limit.describe()}"
-            if limit.criterion == "tolerancia" and limit.tolerance:
-                transmission.append(ChartLine(label, span, np.full(2, limit.value + limit.tolerance), trace.color))
-                transmission.append(ChartLine(None, span, np.full(2, limit.value - limit.tolerance), trace.color))
-            else:
-                transmission.append(ChartLine(label, span, np.full(2, limit.value), trace.color))
+            drawn.add(symbol)
+            if symbol == "IL" and np.isfinite(limits["il_low"]).any():
+                transmission.append(ChartLine("Espec. IL máx.", grid, -limits["il_low"], trace.color))
+            elif symbol == "C" and np.isfinite(limits["cpl_low"]).any():
+                transmission.append(ChartLine("Espec. acoplamiento mín. – máx.", grid, -limits["cpl_high"], trace.color))
+                transmission.append(ChartLine(None, grid, -limits["cpl_low"], trace.color))
+            elif symbol == "I" and np.isfinite(limits["iso_high"]).any():
+                transmission.append(ChartLine("Espec. aislamiento mín.", grid, -limits["iso_high"], trace.color))
         return reflection, transmission
 
     def _sync_boxes(self, mode: str) -> None:
-        nominal = bool(self.nominal)
+        nominal = self.spec is not None
         self.show_limits.setEnabled(nominal and mode != "fase")
         self.show_limits.setToolTip(
-            "Valores nominales del modelo del acoplador (pasa / falla) dentro de su rango nominal; discontinuas"
+            "Especificación del acoplador (pasa / falla) dentro de su rango nominal, por bandas; discontinuas"
             if nominal
-            else "Sin valores nominales: el modelo del acoplador no los tiene o el ensayo no los guardó"
+            else "Sin especificación: el acoplador no la tiene o el ensayo no la guardó"
         )
         self.smooth_box.setEnabled(bool(self.smoothing))
         self.smooth_box.setToolTip(smoothing_tip(self.smoothing))

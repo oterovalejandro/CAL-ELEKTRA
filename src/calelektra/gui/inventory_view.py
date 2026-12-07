@@ -34,6 +34,7 @@ from calelektra.gui.equipment_dialogs import EquipmentDialog, confirm_delete_equ
 from calelektra.gui.icons import icon
 from calelektra.gui.plots import SParameterDialog, VnaCheckDialog
 from calelektra.instruments.factory import driver_description
+from calelektra.procedures.limitations import limitations_of
 from calelektra.uncertainty.engine import UncertaintyCalculationError
 
 COLUMNS = ["ID", "Categoría", "Modelo", "Nº serie", "Rango útil", "Conectores", "Calibración hasta", "Estado"]
@@ -233,6 +234,15 @@ class EquipmentDetail(QWidget):
                 )
             name = html.escape(Path(equipment.uncertainty_file).name)
             self.calibration_label.setText(self.calibration_label.text() + f"<br><br><b>Incertidumbres:</b> {name}<br>{extra}")
+        limitations = limitations_of(equipment.limitations)
+        if limitations:  # of its last calibration (closing its service); the setups apply them
+            origin = next((item.source for item in limitations if item.source), None)
+            since = next((item.since for item in limitations if item.since), None)
+            header = "Limitaciones de uso" + (f" ({html.escape(origin)}" + (f", {since:%d/%m/%Y}" if since else "") + ")" if origin else "")
+            lines = "".join(f"<br>· {html.escape(item.text())}" for item in limitations)
+            self.calibration_label.setText(
+                self.calibration_label.text() + f"<br><br><b style='color:{style.WARNING.name()}'>{header}:</b>{lines}"
+            )
 
         if equipment.s_parameters is not None:
             self.s_card.setVisible(True)

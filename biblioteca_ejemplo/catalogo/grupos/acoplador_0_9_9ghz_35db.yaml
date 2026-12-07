@@ -1,0 +1,11 @@
+# Acopladores direccionales de 0,9 a 9 GHz y 35 dB de acoplamiento nominal.
+formato: calelektra/grupo@0.3
+id: acoplador_0_9_9ghz_35db
+nombre: Acoplador direccional 0,9 – 9 GHz, 35 dB
+categoria: acoplador
+criterio: rango y acoplamiento
+descripcion: Acopladores direccionales bidireccionales de 0,9 a 9 GHz y 35 dB de acoplamiento nominal.
+conectores: [N]
+campos:
+  rango_frecuencia: [900 MHz, 9 GHz]
+  acoplamiento_nominal_db: 35

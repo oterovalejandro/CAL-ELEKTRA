@@ -48,6 +48,7 @@ from calelektra.catalog.library import Library, LibraryError
 from calelektra.core.issues import Issue, Severity
 from calelektra.gui import style
 from calelektra.gui.certificate_dialog import make_certificate
+from calelektra.gui.limitations_dialog import edit_limitations, limitations_problem
 from calelektra.gui.icons import icon
 from calelektra.gui.illustrations import illustration
 from calelektra.gui.plots import ResultPlots
@@ -659,10 +660,16 @@ class TestWindow(QWidget):
         self.save_button.clicked.connect(lambda: self.save_package())
         self.certificate_button = QPushButton(icon("certificado", style.PRIMARY.name()), "Certificado…")
         self.certificate_button.setToolTip(
-            "Certificado de calibración del cable (.docx) con la plantilla de Word del laboratorio: EUT, equipos, "
-            "condiciones ambientales, criterios de aceptación y tablas Fwd / Rev"
+            "Certificado de calibración (.docx) de un cable o un acoplador direccional con la plantilla de Word del "
+            "laboratorio: EUT, equipos, condiciones ambientales, criterios de aceptación, gráficas, tablas y limitaciones de uso"
         )
         self.certificate_button.clicked.connect(lambda: self.make_certificate())
+        self.limitations_button = QPushButton(icon("aviso", style.PRIMARY.name()), "Limitaciones…")
+        self.limitations_button.setToolTip(
+            "Limitaciones de uso del equipo calibrado (un puerto, un parámetro con su traza o en un rango, un rango de "
+            "frecuencias): lo que dejan fuera no se evalúa y el certificado las recoge"
+        )
+        self.limitations_button.clicked.connect(lambda: self.edit_limitations())
         self.action_start = QAction(icon("ejecutar", style.OK.name()), "Iniciar", self)
         self.action_start.triggered.connect(self.start)
         self.action_stop = QAction(icon("detener", style.ERROR.name()), "Detener", self)
@@ -678,6 +685,9 @@ class TestWindow(QWidget):
         self.action_certificate = QAction(icon("certificado", style.PRIMARY.name()), "Certificado", self)
         self.action_certificate.setToolTip(self.certificate_button.toolTip())
         self.action_certificate.triggered.connect(lambda: self.make_certificate())
+        self.action_limitations = QAction(icon("aviso", style.PRIMARY.name()), "Limitaciones\nde uso", self)
+        self.action_limitations.setToolTip(self.limitations_button.toolTip())
+        self.action_limitations.triggered.connect(lambda: self.edit_limitations())
         self.progress = QProgressBar()
         self.progress.setRange(0, 1000)
         self.progress.setTextVisible(False)
@@ -691,6 +701,7 @@ class TestWindow(QWidget):
         controls.addSpacing(10)
         controls.addWidget(self.conditions_button)
         controls.addWidget(self.save_button)
+        controls.addWidget(self.limitations_button)
         controls.addWidget(self.certificate_button)
         controls.addWidget(self.folder_button)
         layout.addLayout(controls)
@@ -777,6 +788,7 @@ class TestWindow(QWidget):
             None,
             self.action_conditions,
             self.action_save,
+            self.action_limitations,
             self.action_certificate,
             None,
             self.action_folder,
@@ -865,6 +877,7 @@ class TestWindow(QWidget):
         self.conditions_button.setEnabled(False)
         self.save_button.setEnabled(False)
         self.certificate_button.setEnabled(False)
+        self.limitations_button.setEnabled(False)
         self._sync_actions()
 
     def show_record(self, record: TestRecord) -> None:
@@ -942,6 +955,7 @@ class TestWindow(QWidget):
         self.conditions_button.setEnabled(done)
         self.save_button.setEnabled(done)
         self.certificate_button.setEnabled(done and certificate_problem(record) is None)
+        self.limitations_button.setEnabled(done and limitations_problem(record) is None)
         self._sync_actions()
 
     def _set_chips(self, record: TestRecord | None) -> None:
@@ -1003,6 +1017,7 @@ class TestWindow(QWidget):
         self.action_conditions.setEnabled(self.conditions_button.isEnabled())
         self.action_save.setEnabled(self.save_button.isEnabled())
         self.action_certificate.setEnabled(self.certificate_button.isEnabled())
+        self.action_limitations.setEnabled(self.limitations_button.isEnabled())
 
     # ── actions ────────────────────────────────────────────────────────────
     def start(self) -> None:
@@ -1096,6 +1111,7 @@ class TestWindow(QWidget):
         self.conditions_button.setEnabled(False)
         self.save_button.setEnabled(False)
         self.certificate_button.setEnabled(False)
+        self.limitations_button.setEnabled(False)
         self.badge.set_state("En curso", style.ACCENT)
         self.progress.setValue(0)
         self._sync_actions()
@@ -1136,7 +1152,7 @@ class TestWindow(QWidget):
         return save_package(self, self.record, path)
 
     def make_certificate(self, path: str | Path | None = None) -> Path | None:
-        """The calibration certificate of the cable of the test (.docx)."""
+        """The calibration certificate of the test (.docx): a cable or a directional coupler."""
         if self.record is None or self.running:
             return None
         before = (dict(self.record.conditions), list(self.record.files), dict(self.record.results.get("certificado") or {}))
@@ -1145,6 +1161,17 @@ class TestWindow(QWidget):
             self.show_record(self.record)
             self.record_changed.emit(str(self.record.folder))
         return saved
+
+    def edit_limitations(self) -> bool:
+        """The limitations of use of the calibrated equipment; the test is evaluated again with them."""
+        if self.record is None or self.running:
+            return False
+        if not edit_limitations(self, self.library, self.record):
+            return False
+        self.show_record(self.record)
+        self._append_log("info", f"Limitaciones de uso aplicadas: {len(self.record.limitations)}")
+        self.record_changed.emit(str(self.record.folder))
+        return True
 
     def reload_record(self) -> None:
         """Read the record again (it was changed elsewhere)."""
@@ -1222,7 +1249,10 @@ class TestWindow(QWidget):
                 margin = parameter.get("margen_minimo")
                 evaluated, failed = parameter.get("evaluados"), parameter.get("fallos")
                 outside = parameter.get("fuera_de_rango")
-                points = "—" if evaluated is None else f"{failed} de {evaluated}" + (f" ({outside} sin especificación)" if outside else "")
+                limited = parameter.get("limitados")
+                notes = [f"{outside} sin especificación"] if outside else []
+                notes += [f"{limited} con limitación de uso"] if limited else []
+                points = ("—" if evaluated is None else f"{failed} de {evaluated}") + (f" ({', '.join(notes)})" if notes else "")
                 values = [
                     str(entry.get("nombre", "")),
                     str(entry.get("medida", "")),
@@ -1240,7 +1270,7 @@ class TestWindow(QWidget):
                     if column in (4, 5):
                         item.setForeground(style.VERDICT_COLORS.get(result, style.NEUTRAL))
                     if column == 4:
-                        name = {"PASA": "ok", "FALLA": "error"}.get(result, "aviso")
+                        name = {"PASA": "ok", "PASA_CON_LIMITACIONES": "ok", "FALLA": "error", "LIMITADO": "pendiente"}.get(result, "aviso")
                         item.setIcon(icon(name, style.VERDICT_COLORS.get(result, style.WARNING).name()))
                     item.setToolTip("\n".join(entry.get("detalle", [])))
                     self.spec_table.setItem(row, column, item)
@@ -1255,11 +1285,11 @@ class TestWindow(QWidget):
         )
 
     def _show_tables(self, algorithm: str, record: TestRecord | None = None) -> None:
-        """Tab «Tabla»: the tables Fwd and Rev of the certificate, only in the 2-port tests."""
-        self.tabs.setTabVisible(self.tabs.indexOf(self.report_tables), algorithm == "vna_2_puertos")
+        """Tab «Tabla»: the tables of the certificate, in the tests of cables (Fwd and Rev) and of couplers."""
+        self.tabs.setTabVisible(self.tabs.indexOf(self.report_tables), algorithm in ("vna_2_puertos", "vna_acoplador"))
         if record is None:
-            self.report_tables.clear("Las tablas Fwd y Rev aparecen al terminar la medida")
-        elif algorithm == "vna_2_puertos":
+            self.report_tables.clear("Las tablas del certificado aparecen al terminar la medida")
+        elif algorithm in ("vna_2_puertos", "vna_acoplador"):
             self.report_tables.show_record(self.library, record)
 
     def _fill_results(self, record: TestRecord) -> None:

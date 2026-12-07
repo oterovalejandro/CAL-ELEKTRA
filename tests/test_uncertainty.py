@@ -85,9 +85,13 @@ def test_trace_uncertainty_point_by_point():
     s21 = 10 ** (np.array([-0.5, 0.02, -60.5]) / 20) * np.exp(1j * np.array([0.1, 0.2, 0.3]))
     trace = trace_uncertainty(engine, "Rohde & Schwarz ZNB43", "S21", f, s21, if_bandwidth=1000)
     assert trace.magnitude_db[0] == pytest.approx(0.04) and trace.phase_deg[0] == pytest.approx(0.4)
-    assert np.isnan(trace.magnitude_db[1:]).all() and trace.missing == 2  # above 0 dB and below −60 dB
-    assert "S21 a 2 GHz: nivel 0,02 dB" in trace.problems[0].replace(".", ",")
-    assert trace.summary()["U_db"] == {"min": 0.04, "max": 0.04} and trace.summary()["puntos_sin_incertidumbre"] == 2
+    # above 0 dB (a passive device almost without loss): the range of 0 dB, as the laboratory (ATN VNA Tools 1.2.0)
+    assert trace.magnitude_db[1] == pytest.approx(0.04) and np.isfinite(trace.phase_deg[1])
+    assert np.isnan(trace.magnitude_db[2]) and trace.missing == 1  # below −60 dB: no extrapolation
+    assert "S21 a 3 GHz: nivel -60,5 dB" in trace.problems[0].replace(".", ",")
+    assert trace.summary()["U_db"] == {"min": 0.04, "max": 0.04} and trace.summary()["puntos_sin_incertidumbre"] == 1
+    reflection = trace_uncertainty(engine, "Rohde & Schwarz ZNB43", "S11", f[:2], s21[:2], if_bandwidth=1000)
+    assert np.isnan(reflection.magnitude_db[1])  # a reflection above 0 dB keeps its own level: out of the ranges
 
 
 def test_library_keeps_the_uncertainty_file_of_each_vna(library):

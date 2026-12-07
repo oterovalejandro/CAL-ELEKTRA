@@ -314,6 +314,8 @@ class Equipment(CatalogItem):
     location: str | None = Field(default=None, alias="ubicacion")
     notes: str | None = Field(default=None, alias="notas")
     standards: dict[str, UnitStandard] = Field(default_factory=dict, alias="patrones")  # of a calibration kit, by id
+    # limitations of use of its last calibration (procedures/limitations.py): a port, a parameter, a frequency range
+    limitations: list[dict[str, Any]] = Field(default_factory=list, alias="limitaciones")
 
     def to_yaml_dict(self) -> dict[str, Any]:
         data = super().to_yaml_dict()

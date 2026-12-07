@@ -1,27 +1,92 @@
-# Acoplador direccional de 4 puertos que se CALIBRA (DUT). Sus valores
-# nominales (del modelo) son la referencia del pasa / falla del ensayo
-# «Acoplador direccional — 4 puertos». Puertos: In (entrada), Out (salida),
-# Coupl. Fwd (acoplado directo) y Coupl. Rev (acoplado inverso; el aislado de
-# un acoplador simple).
+# Acoplador direccional de 4 puertos (desde 0.16, docs/20_acopladores_y_limitaciones.md).
+# Puertos: In (entrada), Out (salida), Coupl. Fwd (acoplado de la onda transmitida) y
+# Coupl. Rev (acoplado de la onda reflejada; el aislado de un acoplador simple).
+#
+# Cada dato en su sitio:
+#   - grupo (rango y acoplamiento): el acoplamiento nominal y el rango de la familia;
+#   - modelo: sus conectores y la especificación del fabricante, por bandas o en frecuencias
+#     puntuales (cada valor puntual vale hasta el punto medio con el siguiente). El grupo puede
+#     dar una especificación común; el modelo la sustituye.
+# Los criterios de aceptación son esta especificación con la tolerancia adicional de la plantilla
+# de ensayo (o los valores propios del EUT). Signo: atenuaciones en dB positivos, como el
+# fabricante; VSWR como relación (1,50 = 1,50:1).
 formato: calelektra/categoria@0.3
 id: acoplador
-nombre: Acoplador direccional (a calibrar)
+nombre: Acoplador direccional
 clase: pasivo
 rf: true
+requiere_grupo: true
 puertos:
   - { nombre: In, conector: conector_entrada }
   - { nombre: Out, conector: conector_salida }
   - { nombre: Coupl. Fwd, conector: conector_acoplado }
   - { nombre: Coupl. Rev, conector: conector_aislado }
 campos:
-  rango_frecuencia: { etiqueta: Rango de frecuencia nominal, tipo: rango_frecuencia, nivel: ambos, obligatorio: true, grupo: RF }
-  acoplamiento_nominal_db: { etiqueta: Acoplamiento nominal, tipo: numero, unidad: dB, nivel: modelo, obligatorio: true, grupo: RF }
-  tolerancia_acoplamiento_db: { etiqueta: Tolerancia del acoplamiento (±), tipo: numero, unidad: dB, nivel: modelo, grupo: RF }
-  directividad_min_db: { etiqueta: Directividad mínima, tipo: numero, unidad: dB, nivel: modelo, grupo: RF }
-  perdidas_insercion_max_db: { etiqueta: Pérdidas de inserción máximas, tipo: numero, unidad: dB, nivel: modelo, grupo: RF }
-  aislamiento_min_db: { etiqueta: Aislamiento mínimo, tipo: numero, unidad: dB, nivel: modelo, grupo: RF }
-  perdidas_retorno_min_db: { etiqueta: Pérdidas de retorno mínimas, tipo: numero, unidad: dB, nivel: modelo, grupo: RF }
-  conector_entrada: { etiqueta: Conector In (entrada), tipo: conector, nivel: ambos, obligatorio: true, grupo: Conectores }
-  conector_salida: { etiqueta: Conector Out (salida), tipo: conector, nivel: ambos, obligatorio: true, grupo: Conectores }
-  conector_acoplado: { etiqueta: Conector Coupl. Fwd (acoplado directo), tipo: conector, nivel: ambos, obligatorio: true, grupo: Conectores }
-  conector_aislado: { etiqueta: Conector Coupl. Rev (acoplado inverso), tipo: conector, nivel: ambos, obligatorio: true, grupo: Conectores }
+  rango_frecuencia:
+    etiqueta: Rango de frecuencia
+    tipo: rango_frecuencia
+    nivel: modelo
+    obligatorio: true
+    grupo: Identificación
+    descripcion: El del grupo; un modelo solo puede reducirlo.
+  acoplamiento_nominal_db:
+    etiqueta: Acoplamiento nominal
+    tipo: numero
+    unidad: dB
+    minimo: 0
+    nivel: grupo
+    obligatorio: true
+    grupo: Identificación
+    descripcion: El que da nombre a la familia (20 dB, 35 dB, 40 dB…).
+  # ── especificación del fabricante (modelo; el grupo puede dar una común) ──
+  acoplamiento_min_db:
+    etiqueta: Acoplamiento mínimo
+    tipo: numero_bandas
+    unidad: dB
+    minimo: 0
+    nivel: modelo
+    grupo: Especificación
+    descripcion: >-
+      Un valor, por bandas o en frecuencias puntuales («33 hasta 1,05 GHz; 31 hasta 9 GHz»). Con el máximo,
+      la ventana del acoplamiento Fwd y Rev. Sin mínimo ni máximo: el nominal ± la tolerancia.
+  acoplamiento_max_db: { etiqueta: Acoplamiento máximo, tipo: numero_bandas, unidad: dB, minimo: 0, nivel: modelo, grupo: Especificación }
+  tolerancia_acoplamiento_db:
+    etiqueta: Tolerancia del acoplamiento (±)
+    tipo: numero_bandas
+    unidad: dB
+    minimo: 0
+    nivel: modelo
+    grupo: Especificación
+    descripcion: Sobre el acoplamiento nominal («40 dB ± 1 dB»), si el fabricante no da mínimo y máximo.
+  perdidas_insercion_max_db:
+    etiqueta: Pérdida de inserción máxima
+    tipo: numero_bandas
+    unidad: dB
+    minimo: 0
+    nivel: modelo
+    grupo: Especificación
+    descripcion: De la línea principal, Fwd y Rev («0,2 a 900 MHz; 0,25 a 6 GHz; 0,3 a 9 GHz»).
+  directividad_min_db: { etiqueta: Directividad mínima, tipo: numero_bandas, unidad: dB, minimo: 0, nivel: modelo, grupo: Especificación }
+  aislamiento_min_db:
+    etiqueta: Aislamiento mínimo
+    tipo: numero_bandas
+    unidad: dB
+    minimo: 0
+    nivel: modelo
+    grupo: Especificación
+    descripcion: Acoplamiento + directividad. Si no se da, el acoplamiento mínimo + la directividad mínima.
+  vswr_linea_principal_max: { etiqueta: VSWR máximo de la línea principal (In, Out), tipo: numero_bandas, minimo: 1, nivel: modelo, grupo: Especificación }
+  vswr_acoplados_max: { etiqueta: VSWR máximo de los puertos acoplados, tipo: numero_bandas, minimo: 1, nivel: modelo, grupo: Especificación }
+  perdidas_retorno_min_db:
+    etiqueta: Pérdidas de retorno mínimas
+    tipo: numero
+    unidad: dB
+    nivel: modelo
+    grupo: Especificación
+    en_formulario: false
+    descripcion: De antes de 0.16; sin VSWR máximo, da el de todos los puertos (RL 14 dB → VSWR 1,4985).
+  # ── modelo: los conectores ──
+  conector_entrada: { etiqueta: Conector In (entrada), tipo: conector, nivel: modelo, obligatorio: true, grupo: Conectores }
+  conector_salida: { etiqueta: Conector Out (salida), tipo: conector, nivel: modelo, obligatorio: true, grupo: Conectores }
+  conector_acoplado: { etiqueta: Conector Coupl. Fwd (acoplado directo), tipo: conector, nivel: modelo, obligatorio: true, grupo: Conectores }
+  conector_aislado: { etiqueta: Conector Coupl. Rev (acoplado inverso), tipo: conector, nivel: modelo, obligatorio: true, grupo: Conectores }

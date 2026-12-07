@@ -409,14 +409,31 @@ def test_template_editor_for_coupler_pairs_and_eut_ports(window, qapp):
     view.reload(select="acoplador_2_18ghz_20db")
     editor = view.editor
     assert editor.algorithm.currentData() == "vna_acoplador" and editor.setup.currentData() == "acoplador_N_18G"
-    assert editor.pair_values() == [("In", "Out"), ("In", "Coupl. Fwd"), ("Out", "Coupl. Fwd")]
+    assert editor.pair_values() == [("In", "Out"), ("In", "Coupl. Fwd"), ("Out", "Coupl. Rev"), ("In", "Coupl. Rev")]
     assert editor.pairs.isVisibleTo(editor) and not editor.ports_row.isVisibleTo(editor)
-    assert "Valores nominales del acoplador" in editor.check_summary.text() and editor.plan.ok
-    aislado = next(row for row in range(editor.pairs.count()) if editor.pairs.item(row).data(Qt.ItemDataRole.UserRole) == ("In", "Coupl. Rev"))
-    editor.pairs.item(aislado).setCheckState(Qt.CheckState.Checked)
+    assert "Especificación del acoplador" in editor.check_summary.text() and editor.plan.ok
+    isolation = next(row for row in range(editor.pairs.count()) if editor.pairs.item(row).data(Qt.ItemDataRole.UserRole) == ("In", "Coupl. Rev"))
+    editor.pairs.item(isolation).setCheckState(Qt.CheckState.Unchecked)
     template = editor.build()
-    assert ("In", "Coupl. Rev") in template.measured_pairs() and len(template.measured_pairs()) == 4
+    assert ("In", "Coupl. Rev") not in template.measured_pairs() and len(template.measured_pairs()) == 3
+    # the criteria: the values of the template by bands, its extra tolerance and what results with the EUT
+    assert editor.coupler_criteria["directividad_min_db"].edit.text() == "12"
+    editor.coupler_criteria["directividad_min_db"].edit.setText("14 hasta 8 GHz; 12 hasta 18 GHz")
+    editor.coupler_extra.setValue(0.5)
+    criteria = editor.build().coupler_criteria
+    assert criteria["directividad_min_db"] == [{"hasta": "8 GHz", "valor": 14.0}, {"hasta": "18 GHz", "valor": 12.0}]
+    assert criteria["tolerancia_adicional_db"] == 0.5 and criteria["tolerancia_acoplamiento_db"] == 1
+    editor.refresh_check()
+    assert "14 dB mínimo en el rango 2000 MHz a 8000 MHz" in editor.coupler_info.text() and "Tolerancia adicional" in editor.coupler_info.text()
+    editor.coupler_criteria["directividad_min_db"].edit.setText("catorce")
+    with pytest.raises(ValueError, match="Criterios del acoplador, Directividad mínima"):
+        editor.build()
     view._set_dirty(False)  # discard the change
+    # a template of a model with its specification by bands and points: the card shows what the model declares
+    view.reload(select="acoplador_0_9_9ghz_35db")
+    editor = view.editor
+    assert editor.coupler_criteria["acoplamiento_min_db"].edit.placeholderText() == "— (modelo: 33 hasta 1,05 GHz; 31 hasta 9 GHz)"
+    assert editor.build().coupler_criteria == {} and "22 dB mínimo a 900 MHz" in editor.coupler_info.text()
 
     view.reload(select="cable_292_insertable")
     editor = view.editor
@@ -762,17 +779,20 @@ def test_transmission_and_coupler_tests_in_the_window(window, qapp):
     )
     coupler.start()
     wait_for(lambda: not coupler.running)
-    pairs = {"In-Out", "In-Coupl. Fwd", "Out-Coupl. Fwd"}
+    pairs = {"In-Out", "In-Coupl. Fwd", "Out-Coupl. Rev", "In-Coupl. Rev"}
     assert coupler.record.verdict == "PASA" and set(coupler.plot.datasets) == pairs
     assert set(coupler.plot.uncertainty) == set(coupler.plot.datasets)
-    assert coupler.spec_table.rowCount() == 5 and coupler.tabs.tabText(coupler.tabs.indexOf(coupler.spec_table)) == "Pasa / falla — PASA"
-    assert not coupler.tabs.isTabVisible(coupler.tabs.indexOf(coupler.report_tables))  # «Tabla»: only the 2-port tests
+    # a row per quantity and port or sense: VSWR of the 4 ports, IL and coupling Fwd and Rev, isolation, directivity
+    assert coupler.spec_table.rowCount() == 10 and coupler.tabs.tabText(coupler.tabs.indexOf(coupler.spec_table)) == "Pasa / falla — PASA"
+    assert coupler.tabs.isTabVisible(coupler.tabs.indexOf(coupler.report_tables))  # «Tabla»: tables 4 and 5 of the certificate
     # two charts: the reflection of each port (In and Out from the In–Out pair) and the transmission of each pair
     plots = coupler.plot
     assert plots is coupler.plots.coupler and coupler.plots.currentWidget() is plots
     assert [plots.mode.itemText(i) for i in range(plots.mode.count())] == ["VSWR, Magnitud (dB)", "Magnitud (dB)", "Fase (°)"]
-    assert plots.reflection.labels() == ["In (In-Out, S11)", "Out (In-Out, S22)", "Coupl. Fwd (In-Coupl. Fwd, S22)"]
-    assert plots.transmission.labels() == ["In → Out · IL", "In → Coupl. Fwd · C", "Out → Coupl. Fwd · I"]
+    assert plots.reflection.labels() == [
+        "In (In-Out, S11)", "Out (In-Out, S22)", "Coupl. Fwd (In-Coupl. Fwd, S22)", "Coupl. Rev (Out-Coupl. Rev, S22)",
+    ]
+    assert plots.transmission.labels() == ["In → Out · IL", "In → Coupl. Fwd · C", "Out → Coupl. Rev · C", "In → Coupl. Rev · I"]
     assert "Pérdidas de retorno" in plots.reflection.heading.text()
     # the boxes of the specifications and the smoothing are there, also without smoothing in the template
     assert plots.show_limits.isVisibleTo(plots) and plots.show_limits.isEnabled()
@@ -781,23 +801,25 @@ def test_transmission_and_coupler_tests_in_the_window(window, qapp):
     rl = {trace.label.split(" (")[0]: trace for trace in plots.reflection_traces()}
     assert np.allclose(rl["Out"].values, -20 * np.log10(np.abs(s[:, 1, 1])))
     assert np.allclose(rl["Out"].band[1] - rl["Out"].values, plots.uncertainty["In-Out"]["S22"][0])
-    _, s = plots.datasets["Out-Coupl. Fwd"]
-    assert np.allclose(plots.transmission_traces()[2].values, -20 * np.log10(np.abs(s[:, 1, 0])))
+    _, s = plots.datasets["In-Coupl. Rev"]
+    assert np.allclose(plots.transmission_traces()[3].values, -20 * np.log10(np.abs(s[:, 1, 0])))
     for chart in (plots.reflection, plots.transmission):
         assert [item for item in chart.plot.getPlotItem().items if isinstance(item, pg.FillBetweenItem)]
-    # nominal values of the model: RL ≥ 14 dB, IL ≤ 1.2 dB, C 20 ± 1 dB, I ≥ 32 dB
+    # the criteria of the template: VSWR ≤ 1.4985 (RL 14 dB), IL ≤ 1.2 dB, coupling 20 ± 1 dB, isolation ≥ 19 + 12 dB
     reflection_lines, transmission_lines = plots.nominal_lines()
-    assert [line.label for line in reflection_lines] == ["Espec. RL ≥ 14 dB (In, Out)"] and np.allclose(reflection_lines[0].values, 14)
+    assert [line.label for line in reflection_lines] == ["Espec. RL línea principal (In, Out)", "Espec. RL puertos acoplados"]
+    assert np.allclose(reflection_lines[0].values, 14, atol=1e-3)
     labels = [line.label for line in transmission_lines if line.label]
-    assert labels == ["Espec. IL ≤ 1.2 dB", "Espec. C 20 ± 1 dB", "Espec. I ≥ 32 dB"]
-    assert len(transmission_lines) == 4 and {tuple(line.values) for line in transmission_lines[1:3]} == {(21, 21), (19, 19)}
+    assert labels == ["Espec. IL máx.", "Espec. acoplamiento mín. – máx.", "Espec. aislamiento mín."]
+    assert len(transmission_lines) == 4 and {float(np.nanmax(line.values)) for line in transmission_lines[1:3]} == {21.0, 19.0}
+    assert np.allclose(transmission_lines[3].values, 31)
     names = [item.opts.get("name") for item in plots.transmission.plot.getPlotItem().listDataItems()]
-    assert "Espec. C 20 ± 1 dB" in names
+    assert "Espec. acoplamiento mín. – máx." in names
     plots.mode.setCurrentIndex(plots.mode.findData("vswr_db"))  # VSWR of each port, TL of each pair
     assert "VSWR" in plots.reflection.heading.text() and "TL" in plots.transmission.heading.text()
     gamma = np.abs(plots.datasets["In-Out"][1][:, 0, 0])
     assert np.allclose(plots.reflection_traces()[0].values, smoothed((1 + gamma) / (1 - gamma)))  # over 1 % of the points
-    assert plots.nominal_lines()[0][0].label == "Espec. VSWR ≤ 1.5 (In, Out)"
+    assert plots.nominal_lines()[0][0].label == "Espec. VSWR línea principal (In, Out)"
     plots.mode.setCurrentIndex(plots.mode.findData("fase"))
     assert plots.nominal_lines() == ([], []) and not plots.show_limits.isEnabled()
     plots.mode.setCurrentIndex(plots.mode.findData("db"))
@@ -805,13 +827,13 @@ def test_transmission_and_coupler_tests_in_the_window(window, qapp):
     assert plots.nominal_lines() == ([], [])
     plots.show_limits.setChecked(True)
     plots.reflection.trace_boxes.itemAt(1).widget().setChecked(False)
-    assert len([i for i in plots.reflection.plot.getPlotItem().listDataItems() if not (i.opts.get("name") or "").startswith("Espec")]) == 2
+    assert len([i for i in plots.reflection.plot.getPlotItem().listDataItems() if not (i.opts.get("name") or "").startswith("Espec")]) == 3
     window.show_section("ensayos")
     window.tests_view.show_test(coupler.record.folder)
     process(qapp)
     detail = window.tests_view.detail
     assert set(detail.plot.datasets) == pairs
-    assert detail.plot is detail.plots.coupler and len(detail.plot.transmission.labels()) == 3 and detail.plot.nominal
+    assert detail.plot is detail.plots.coupler and len(detail.plot.transmission.labels()) == 4 and detail.plot.spec is not None
     assert "Caminos y medidas" in detail.info.text() and "Medida In-Coupl. Fwd" in detail.info.text()
     window.tests_view.show_test(transmission.record.folder)
     process(qapp)

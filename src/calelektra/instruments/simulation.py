@@ -99,12 +99,18 @@ def lisn_model(network: str, line_index: int = 0, z0: float = 50.0) -> OnePortMo
     return model
 
 
-def coupler_model(coupling_db: float = 20.0, directivity_db: float = 20.0, seed: int = 0) -> Callable[[np.ndarray], np.ndarray]:
+def coupler_model(
+    coupling_db: float = 20.0,
+    directivity_db: float = 20.0,
+    seed: int = 0,
+    insertion_loss: Callable[[np.ndarray], np.ndarray] | None = None,
+) -> Callable[[np.ndarray], np.ndarray]:
     """Directional coupler, ports In, Out, Coupl. Fwd, Coupl. Rev (S has shape (points, 4, 4)).
 
     Coupling ``coupling_db`` with a small ripple, main-line loss growing with
-    √f, directivity around ``directivity_db`` and input/output reflections of
-    about −25 dB. Reciprocal and symmetric (S32 = S41, S42 = S31).
+    √f (or ``insertion_loss(f)`` in dB), directivity around ``directivity_db``
+    and input/output reflections of about −25 dB. Reciprocal and symmetric
+    (S32 = S41, S42 = S31).
     """
     rng = np.random.default_rng(seed)
     phases = rng.uniform(-np.pi, np.pi, 6)
@@ -113,7 +119,7 @@ def coupler_model(coupling_db: float = 20.0, directivity_db: float = 20.0, seed:
         f_ghz = np.maximum(f, 0) / 1e9
         coupling = coupling_db + 0.4 * np.sin(f_ghz / 2.3 + phases[0])
         c = 10 ** (-coupling / 20)
-        loss_db = 0.15 + 0.12 * np.sqrt(f_ghz)
+        loss_db = insertion_loss(f) if insertion_loss is not None else 0.15 + 0.12 * np.sqrt(f_ghz)
         through = np.sqrt(1 - c**2) * 10 ** (-loss_db / 20)
         directivity = directivity_db + 3 * np.cos(f_ghz / 3.1 + phases[1]) - 0.1 * f_ghz
         leak = 10 ** (-(coupling + directivity) / 20)
@@ -169,8 +175,15 @@ def simulated_dut(library, equipment, line_index: int = 0) -> tuple[int, Callabl
     category = library.category_id_of(equipment)
     if category == "acoplador":
         coupling = float(library.field(equipment, "acoplamiento_nominal_db", 20.0) or 20.0)
-        directivity = float(library.field(equipment, "directividad_min_db", 15.0) or 15.0) + 9.0
-        return 4, coupler_model(coupling, directivity, seed=sum(map(ord, equipment.id)) % 997)
+        declared = library.field(equipment, "directividad_min_db", 15.0)
+        directivity = float(max(declared.values) if hasattr(declared, "values") else (declared or 15.0)) + 9.0  # the best band
+        loss = library.field(equipment, "perdidas_insercion_max_db")
+        insertion_loss = None
+        if hasattr(loss, "at"):  # 70 % of the declared maximum
+
+            def insertion_loss(f: np.ndarray, loss=loss) -> np.ndarray:
+                return 0.7 * np.nan_to_num(loss.at(f), nan=float(loss.values[-1]))
+        return 4, coupler_model(coupling, directivity, seed=sum(map(ord, equipment.id)) % 997, insertion_loss=insertion_loss)
     if equipment.s_parameters is not None:
         data = library.touchstone_of(equipment)
         if data.n_ports == 2:

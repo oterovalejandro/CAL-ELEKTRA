@@ -1,0 +1,35 @@
+# Acoplador bidireccional Mini-Circuits ZGBDC35-93HP+ (especificación de su hoja de datos):
+# el acoplamiento por bandas y la pérdida de inserción y la directividad en frecuencias
+# puntuales (cada valor vale hasta el punto medio con el siguiente, docs/20 §3).
+formato: calelektra/modelo@0.3
+id: zgbdc35_93hp
+categoria: acoplador
+grupo: acoplador_0_9_9ghz_35db
+fabricante: Mini-Circuits
+modelo: ZGBDC35-93HP+
+denominacion: Acoplador direccional bidireccional
+campos:
+  acoplamiento_min_db:
+    - { hasta: 1.05 GHz, valor: 33 }
+    - { hasta: 9 GHz, valor: 31 }
+  acoplamiento_max_db:
+    - { hasta: 8 GHz, valor: 37.5 }
+    - { hasta: 9 GHz, valor: 37 }
+  perdidas_insercion_max_db:
+    - { en: 900 MHz, valor: 0.20 }
+    - { en: 6 GHz, valor: 0.25 }
+    - { en: 9 GHz, valor: 0.30 }
+  directividad_min_db:
+    - { en: 900 MHz, valor: 22 }
+    - { en: 3 GHz, valor: 20 }
+    - { en: 6 GHz, valor: 14 }
+    - { en: 8 GHz, valor: 12 }
+    - { en: 9 GHz, valor: 8 }
+  vswr_linea_principal_max: 1.5
+  vswr_acoplados_max:
+    - { hasta: 6 GHz, valor: 1.43 }
+    - { hasta: 9 GHz, valor: 1.50 }
+  conector_entrada: { familia: N, genero: hembra }
+  conector_salida: { familia: N, genero: hembra }
+  conector_acoplado: { familia: N, genero: hembra }
+  conector_aislado: { familia: N, genero: hembra }

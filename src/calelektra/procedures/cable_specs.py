@@ -413,24 +413,62 @@ class CableSpecification:
             curves += [SpecCurve(RETURN_LOSS, p, "magnitud_db", "maximo", None, f[keep], limit[keep]) for p in ("S11", "S22") if p in traces]
         return curves
 
-    def evaluate(self, frequencies: np.ndarray, s: np.ndarray, traces: tuple[str, ...]) -> list[dict[str, Any]]:
-        """Entries of the record (``evaluacion``): insertion loss and return loss, as the S2P specifications."""
+    def evaluate(
+        self, frequencies: np.ndarray, s: np.ndarray, traces: tuple[str, ...], excluded: dict[str, np.ndarray] | None = None
+    ) -> list[dict[str, Any]]:
+        """Entries of the record (``evaluacion``): insertion loss and return loss, as the S2P specifications.
+
+        ``excluded``: parameter of a limitation of use (``LIMITED_PARAMETERS``) → points not evaluated.
+        """
         frequencies = np.asarray(frequencies, dtype=float)
         inside = self._inside(frequencies)
+        excluded = excluded or {}
+
+        def limited(criterion: str, parameter: str) -> np.ndarray | None:
+            return excluded.get(LIMITED_PARAMETERS[(criterion, parameter)])
+
         entries = []
         if self.has_attenuation:
             limit = -self.max_insertion_loss(frequencies)
-            parameters = [_compare(p, frequencies, s, limit, "minimo", inside) for p in ("S21", "S12") if p in traces]
+            parameters = [_compare(p, frequencies, s, limit, "minimo", inside, limited("perdida", p)) for p in ("S21", "S12") if p in traces]
             entries.append(_entry(self.insertion_loss_name, self.insertion_loss_criterion(), parameters))
         if self.has_return_loss:
             limit = -self.min_return_loss_db(frequencies)
-            parameters = [_compare(p, frequencies, s, limit, "maximo", inside) for p in ("S11", "S22") if p in traces]
+            parameters = [_compare(p, frequencies, s, limit, "maximo", inside, limited("vswr", p)) for p in ("S11", "S22") if p in traces]
             entries.append(_entry(RETURN_LOSS, self.return_loss_criterion(), parameters))
         if self.has_delay:
             low, high = self.delay_limits()
-            parameters = [_compare_delay(p, frequencies, s, low, high, inside) for p in ("S21", "S12") if p in traces]
+            parameters = [_compare_delay(p, frequencies, s, low, high, inside, limited("retardo", p)) for p in ("S21", "S12") if p in traces]
             entries.append(_entry(GROUP_DELAY, self.delay_criterion(), parameters, "ns"))
         return entries
+
+    def failing_points(self, frequencies: np.ndarray, s: np.ndarray) -> dict[str, np.ndarray]:
+        """Parameter of a limitation of use (``perdida_fwd``, ``vswr_rev``, ``retardo``…) → points that fail."""
+        frequencies = np.asarray(frequencies, dtype=float)
+        inside = self._inside(frequencies)
+        found: dict[str, np.ndarray] = {}
+
+        def add(key: str, mask: np.ndarray) -> None:
+            found[key] = found.get(key, np.zeros(len(frequencies), dtype=bool)) | (mask & inside)
+
+        with np.errstate(divide="ignore", invalid="ignore"):
+            if self.has_attenuation:
+                limit = -self.max_insertion_loss(frequencies)
+                for parameter in ("S21", "S12"):
+                    values = _db(s, parameter)
+                    add(LIMITED_PARAMETERS[("perdida", parameter)], np.isfinite(limit) & (values < limit))
+            if self.has_return_loss:
+                limit = -self.min_return_loss_db(frequencies)
+                for parameter in ("S11", "S22"):
+                    values = _db(s, parameter)
+                    add(LIMITED_PARAMETERS[("vswr", parameter)], np.isfinite(limit) & (values > limit))
+            if self.has_delay:
+                low, high = self.delay_limits()
+                for parameter in ("S21", "S12"):
+                    i, j = int(parameter[1]) - 1, int(parameter[2]) - 1
+                    values = group_delay(frequencies, s[:, i, j]) * 1e9
+                    add("retardo", np.isfinite(values) & ((values < low) | (values > high)))
+        return found
 
 
 DELAY_FIELDS = ("retardo_ns_m", "velocidad_propagacion_pct", "longitud_m")
@@ -572,42 +610,68 @@ def _bands(value: Any) -> BandValues | None:
     return None if value is None else BandValues.parse(value)
 
 
-def _compare(parameter: str, frequencies: np.ndarray, s: np.ndarray, limit: np.ndarray, criterion: str, inside: np.ndarray) -> ParameterResult:
+# (criterion, S-parameter) → the parameter of a limitation of use (procedures/limitations.py: CABLE_PARAMETERS)
+LIMITED_PARAMETERS = {
+    ("perdida", "S21"): "perdida_fwd",
+    ("perdida", "S12"): "perdida_rev",
+    ("vswr", "S11"): "vswr_fwd",
+    ("vswr", "S22"): "vswr_rev",
+    ("retardo", "S21"): "retardo",
+    ("retardo", "S12"): "retardo",
+}
+
+
+def _db(s: np.ndarray, parameter: str) -> np.ndarray:
+    i, j = int(parameter[1]) - 1, int(parameter[2]) - 1
+    if i >= s.shape[1] or j >= s.shape[1]:
+        return np.full(s.shape[0], np.nan)
+    return 20 * np.log10(np.maximum(np.abs(s[:, i, j]), 1e-15))
+
+
+def _compare(
+    parameter: str, frequencies: np.ndarray, s: np.ndarray, limit: np.ndarray, criterion: str, inside: np.ndarray, limited: np.ndarray | None = None
+) -> ParameterResult:
     i, j = int(parameter[1]) - 1, int(parameter[2]) - 1
     if i >= s.shape[1] or j >= s.shape[1]:
         return ParameterResult(parameter, None)
     with np.errstate(divide="ignore"):
         values = 20 * np.log10(np.maximum(np.abs(s[:, i, j]), 1e-15))
-    valid = inside & np.isfinite(values) & np.isfinite(limit)
+    limited = np.zeros(len(frequencies), dtype=bool) if limited is None else np.asarray(limited, dtype=bool)
+    out = int((limited & inside).sum())
+    valid = inside & np.isfinite(values) & np.isfinite(limit) & ~limited
     if not valid.any():
-        return ParameterResult(parameter, None, not_evaluated=len(frequencies))
+        return ParameterResult(parameter, None, not_evaluated=len(frequencies), limited=out)
     margin = values[valid] - limit[valid] if criterion == "minimo" else limit[valid] - values[valid]
     worst = int(np.argmin(margin))
     failed = int(np.sum(margin < 0))
     f = frequencies[valid]
     return ParameterResult(
-        parameter, failed == 0, evaluated=int(valid.sum()), failed=failed, not_evaluated=int((~valid).sum()),
-        worst_margin=float(margin[worst]), worst_frequency=float(f[worst]), frequencies=f, limit=limit[valid],
+        parameter, failed == 0, evaluated=int(valid.sum()), failed=failed, not_evaluated=int((~valid).sum()) - out,
+        worst_margin=float(margin[worst]), worst_frequency=float(f[worst]), frequencies=f, limit=limit[valid], limited=out,
     )
 
 
-def _compare_delay(parameter: str, frequencies: np.ndarray, s: np.ndarray, low: float, high: float, inside: np.ndarray) -> ParameterResult:
+def _compare_delay(
+    parameter: str, frequencies: np.ndarray, s: np.ndarray, low: float, high: float, inside: np.ndarray, limited: np.ndarray | None = None
+) -> ParameterResult:
     """The group delay of a transmission (ns, smoothed over 1 % of the points) within [low, high]."""
     i, j = int(parameter[1]) - 1, int(parameter[2]) - 1
     if i >= s.shape[1] or j >= s.shape[1]:
         return ParameterResult(parameter, None)
     with np.errstate(divide="ignore", invalid="ignore"):
         values = group_delay(frequencies, s[:, i, j]) * 1e9
-    valid = inside & np.isfinite(values)
+    limited = np.zeros(len(frequencies), dtype=bool) if limited is None else np.asarray(limited, dtype=bool)
+    out = int((limited & inside).sum())
+    valid = inside & np.isfinite(values) & ~limited
     if not valid.any():
-        return ParameterResult(parameter, None, not_evaluated=len(frequencies))
+        return ParameterResult(parameter, None, not_evaluated=len(frequencies), limited=out)
     margin = np.minimum(values[valid] - low, high - values[valid])
     worst = int(np.argmin(margin))
     failed = int(np.sum(margin < 0))
     f = frequencies[valid]
     return ParameterResult(
-        parameter, failed == 0, evaluated=int(valid.sum()), failed=failed, not_evaluated=int((~valid).sum()),
-        worst_margin=float(margin[worst]), worst_frequency=float(f[worst]), frequencies=f, limit=np.full(len(f), (low + high) / 2),
+        parameter, failed == 0, evaluated=int(valid.sum()), failed=failed, not_evaluated=int((~valid).sum()) - out,
+        worst_margin=float(margin[worst]), worst_frequency=float(f[worst]), frequencies=f, limit=np.full(len(f), (low + high) / 2), limited=out,
     )
 
 
@@ -615,24 +679,30 @@ def _state(passed: bool | None) -> str:
     return "PASA" if passed else ("FALLA" if passed is False else "NO_EVALUADO")
 
 
+def _parameter_state(p: ParameterResult) -> str:
+    return "LIMITADO" if p.passed is None and p.limited else _state(p.passed)
+
+
 def _entry(name: str, criterion: str, parameters: list[ParameterResult], unit: str = "dB") -> dict[str, Any]:
-    states = [p.passed for p in parameters]
+    states = [p.passed for p in parameters if not (p.passed is None and p.limited)]  # those a limitation leaves out do not count
     passed = False if any(state is False for state in states) else (True if states and all(states) else None)
+    result = "LIMITADO" if passed is None and any(p.limited for p in parameters) else _state(passed)
     return {
         "nombre": name,
         "criterio": criterion,
         "unidad": unit,
-        "resultado": _state(passed),
+        "resultado": result,
         "margen_minimo": min((round(p.worst_margin, 4) for p in parameters if p.worst_margin is not None), default=None),
         "parametros": [
             {
                 "parametro": p.parameter,
-                "resultado": _state(p.passed),
+                "resultado": _parameter_state(p),
                 "margen_minimo": None if p.worst_margin is None else round(p.worst_margin, 4),
                 "frecuencia": None if p.worst_frequency is None else format_frequency(p.worst_frequency, decimal="."),
                 "evaluados": p.evaluated,
                 "fallos": p.failed,
                 "fuera_de_rango": p.not_evaluated,
+                **({"limitados": p.limited} if p.limited else {}),
             }
             for p in parameters
         ],

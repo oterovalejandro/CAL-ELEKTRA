@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import html
 import re
+from types import SimpleNamespace
 from typing import Any
 
 import yaml
@@ -38,12 +39,14 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from calelektra.catalog.fields import FieldError
 from calelektra.catalog.library import Library, LibraryError, validation_message
 from calelektra.core.frequency import FrequencyRange
 from calelektra.core.networks import SMOOTHING_PCT
 from calelektra.core.units import UnitError, format_frequency, parse_frequency
 from calelektra.gui import style
 from calelektra.gui.cable_widgets import CableTolerancesEditor
+from calelektra.gui.field_form import FieldEditor
 from calelektra.gui.frequency_input import install_frequency_completion
 from calelektra.gui.icons import icon
 from calelektra.gui.setup_diagram import SetupDiagramView
@@ -59,10 +62,12 @@ from calelektra.procedures.cable_specs import (
 )
 from calelektra.procedures.engine import (
     compatible_setups,
+    coupler_values,
     eut_choices,
     prepare_run,
     suitable_setups,
 )
+from calelektra.procedures.coupler import EXTRA_TOLERANCE, SPEC_FIELDS, CouplerSpecification
 from calelektra.procedures.importing import IMPORT_ALGORITHMS
 from calelektra.procedures.model import (
     ALGORITHMS,
@@ -70,6 +75,7 @@ from calelektra.procedures.model import (
     COUPLER_PORTS,
     DEFAULT_COUPLER_PAIRS,
     DEFAULT_REPORT_TEMPLATE,
+    REPORT_TEMPLATES,
     PLANES_NEEDED,
     TRACES,
     ProcedureTemplate,
@@ -222,29 +228,39 @@ class ProcedureEditor(QWidget):
         eut_card.body.addWidget(self.cable_box)
 
         self.coupler_card = style.Card("Criterios de aceptación del acoplador", icon_name="veredicto")
-        coupler_note = QLabel("Un EUT con valores propios los sustituye; vacíos, los de su modelo o su grupo.")
+        coupler_note = QLabel(
+            "La especificación del fabricante es la del modelo del EUT (o su grupo), por bandas o en frecuencias puntuales. "
+            "La plantilla puede sustituir un valor (vacío: el del modelo) y añadir una tolerancia; un EUT con valores "
+            "propios manda sobre los de la plantilla."
+        )
         coupler_note.setObjectName("pageSubtitle")
         coupler_note.setWordWrap(True)
         coupler_form = QFormLayout()
-        self.coupler_criteria: dict[str, QDoubleSpinBox] = {}
-        for key, label in (
-            ("tolerancia_acoplamiento_db", "Tolerancia del acoplamiento (±)"),
-            ("directividad_min_db", "Directividad mínima"),
-            ("perdidas_insercion_max_db", "Pérdidas de inserción máximas"),
-            ("aislamiento_min_db", "Aislamiento mínimo"),
-            ("perdidas_retorno_min_db", "Pérdidas de retorno mínimas"),
-        ):
-            spin = QDoubleSpinBox()
-            spin.setRange(-0.01, 200.0)
-            spin.setDecimals(2)
-            spin.setSuffix(" dB")
-            spin.setSpecialValueText("— (del modelo o grupo)")
-            spin.setValue(spin.minimum())
-            spin.valueChanged.connect(self._edited)
-            coupler_form.addRow(label, spin)
-            self.coupler_criteria[key] = spin
+        self.coupler_extra = QDoubleSpinBox()
+        self.coupler_extra.setRange(0.0, 20.0)
+        self.coupler_extra.setDecimals(2)
+        self.coupler_extra.setSuffix(" dB")
+        self.coupler_extra.setSpecialValueText("ninguna")
+        self.coupler_extra.setToolTip("Ensancha los límites del acoplamiento, la pérdida de inserción y el aislamiento")
+        self.coupler_extra.valueChanged.connect(self._edited)
+        coupler_form.addRow("Tolerancia adicional", self.coupler_extra)
+        self.coupler_criteria: dict[str, FieldEditor] = {}
+        category = self.library.categories.get("acoplador")
+        for key in SPEC_FIELDS:
+            spec = category.fields.get(key) if category is not None else None
+            if spec is None:
+                continue
+            editor = FieldEditor(spec, origin="modelo")
+            editor.changed.connect(self._edited)
+            coupler_form.addRow(spec.label, editor)
+            self.coupler_criteria[key] = editor
+        self._coupler_other: dict[str, Any] = {}  # values of the template that the card does not show (before 0.16)
+        self.coupler_info = QLabel()
+        self.coupler_info.setWordWrap(True)
+        self.coupler_info.setObjectName("pageSubtitle")
         self.coupler_card.body.addWidget(coupler_note)
         self.coupler_card.body.addLayout(coupler_form)
+        self.coupler_card.body.addWidget(self.coupler_info)
 
         measurement = style.Card("Medida: potencia y trazas", icon_name="ajustes")
         self.power = QDoubleSpinBox()
@@ -319,8 +335,8 @@ class ProcedureEditor(QWidget):
         exp_form.addRow("Nombre de fichero", self.filename)
         exp_form.addRow(self.csv)
 
-        # calibration certificate of a cable (procedures/report.py): what the test record does not say
-        report = style.Card("Certificado de calibración (cables)", icon_name="certificado")
+        # calibration certificate of a cable or a coupler (procedures/report.py): what the test record does not say
+        report = style.Card("Certificado de calibración", icon_name="certificado")
         report_form = QFormLayout()
         report.body.addLayout(report_form)
         self.report_procedure = QLineEdit()
@@ -451,7 +467,8 @@ class ProcedureEditor(QWidget):
     def _algorithm_changed(self, *_args) -> None:
         algorithm = self.algorithm.currentData()
         self.traces.set_traces(TRACES[algorithm])
-        self.report_card.setVisible(algorithm == "vna_2_puertos")
+        self.report_card.setVisible(algorithm in REPORT_TEMPLATES)
+        self.report_template.setPlaceholderText(REPORT_TEMPLATES.get(algorithm, DEFAULT_REPORT_TEMPLATE))
         self.coupler_card.setVisible(algorithm == "vna_acoplador")
         self._fill_groups()
         current = self.setup.currentData()
@@ -524,14 +541,18 @@ class ProcedureEditor(QWidget):
         return [value for value in values if value] if all(values) else []
 
     def pair_values(self) -> list[tuple[str, str]]:
-        return [
+        """The pairs checked, in the order of the template (those checked here, after them)."""
+        checked = [
             self.pairs.item(row).data(Qt.ItemDataRole.UserRole)
             for row in range(self.pairs.count())
             if self.pairs.item(row).checkState() == Qt.CheckState.Checked
         ]
+        order = getattr(self, "_pair_order", [])
+        return sorted(checked, key=lambda pair: order.index(pair) if pair in order else len(order))
 
     def set_pairs(self, pairs: list[tuple[str, str]]) -> None:
-        wanted = {tuple(pair) for pair in pairs} or set(DEFAULT_COUPLER_PAIRS)
+        self._pair_order = [tuple(pair) for pair in pairs] or list(DEFAULT_COUPLER_PAIRS)
+        wanted = set(self._pair_order)
         self.pairs.blockSignals(True)
         for row in range(self.pairs.count()):
             item = self.pairs.item(row)
@@ -558,6 +579,7 @@ class ProcedureEditor(QWidget):
         self.specs_title.setText(title)
         self.specs.setVisible(not coupler and not formula_only)  # a cable specified by formula only: no S2P files
         self._show_cable_formula(equipment)
+        self._show_coupler_criteria(equipment)
         self.specs.set_traces(TRACES[self.algorithm.currentData()])
         self.specs.load(model.s_specifications if model else [])
         self.edit_specs.setEnabled(model is not None)
@@ -603,6 +625,43 @@ class ProcedureEditor(QWidget):
 
     def cable_tolerance_values(self) -> dict[str, Any]:
         return self.cable_tolerances.values()
+
+    def coupler_values(self) -> dict[str, Any]:
+        """``criterios_acoplador`` of the template: the values that replace those of the model, and the extra tolerance."""
+        values: dict[str, Any] = dict(self._coupler_other)
+        for key, editor in self.coupler_criteria.items():
+            try:
+                value = editor.value()
+            except FieldError as exc:
+                raise ValueError(f"Criterios del acoplador, {editor.spec.label}: {exc}") from exc
+            if value is not None:
+                values[key] = value.to_yaml() if hasattr(value, "to_yaml") else value
+        if self.coupler_extra.value() > 0:
+            values[EXTRA_TOLERANCE] = round(self.coupler_extra.value(), 4)
+        return values
+
+    def _show_coupler_criteria(self, equipment) -> None:
+        """What the model of the EUT declares (the hint of each value) and the criteria that result."""
+        if self.algorithm.currentData() != "vna_acoplador":
+            return
+        for key, editor in self.coupler_criteria.items():
+            value = self.library.field(equipment, key) if equipment is not None else None
+            text = str(value) if value is not None else ""
+            for widget in editor.widgets:
+                if isinstance(widget, QLineEdit):
+                    widget.setPlaceholderText(f"— (modelo: {text})" if text else "— (el modelo no lo declara)")
+        if equipment is None:
+            self.coupler_info.setText("Elija un EUT para ver los criterios que resultan.")
+            return
+        try:
+            values = coupler_values(self.library, SimpleNamespace(coupler_criteria=self.coupler_values()), equipment)
+            spec = CouplerSpecification.from_fields(values, values.get(EXTRA_TOLERANCE), self.library.frequency_range_of(equipment).range)
+        except (ValueError, FieldError) as exc:
+            self.coupler_info.setText(f"<span style='color:{style.ERROR.name()}'>{html.escape(str(exc))}</span>")
+            return
+        lines = "".join(f"<br>· <b>{html.escape(name)}:</b> {html.escape(', '.join(items))}" for name, items in spec.criteria_lines())
+        problems = "".join(f"<br><span style='color:{style.WARNING.name()}'>{html.escape(p)}</span>" for p in spec.problems)
+        self.coupler_info.setText(("Criterios con el EUT " + html.escape(equipment.id) + ":" + lines + problems) if lines else "Sin criterios: ni el modelo ni la plantilla dan especificación")
 
     def report_values(self) -> dict:
         """``informe`` of the template: the settings of the certificate of a cable."""
@@ -670,6 +729,7 @@ class ProcedureEditor(QWidget):
             self._show_diagram(None)
             return
         self._show_compatible(procedure)
+        self._show_coupler_criteria(self._current_eut())
         self.plan = prepare_run(self.library, procedure)
         self.check_summary.setText(plan_html(self.library, self.plan))
         for issue in sorted(self.plan.issues, key=lambda i: -int(i.severity)):
@@ -706,9 +766,12 @@ class ProcedureEditor(QWidget):
         test_range = procedure.test_range
         self.range_start.setText(format_frequency(test_range.start) if test_range else "")
         self.range_stop.setText(format_frequency(test_range.stop) if test_range else "")
-        for key, spin in self.coupler_criteria.items():
-            value = procedure.coupler_criteria.get(key)
-            spin.setValue(spin.minimum() if value is None else float(value))
+        for key, editor in self.coupler_criteria.items():
+            editor.set_value(procedure.coupler_criteria.get(key))
+        self.coupler_extra.setValue(float(procedure.coupler_criteria.get(EXTRA_TOLERANCE) or 0.0))
+        self._coupler_other = {
+            key: value for key, value in procedure.coupler_criteria.items() if key not in self.coupler_criteria and key != EXTRA_TOLERANCE
+        }
         # the wanted group, setup and EUT are kept as current data while the lists are filled
         for combo, value in ((self.group, procedure.group_id), (self.setup, procedure.setup_id), (self.eut, procedure.eut_id)):
             combo.blockSignals(True)
@@ -802,11 +865,7 @@ class ProcedureEditor(QWidget):
             "algoritmo": self.algorithm.currentData(),
             "grupo": self.group.currentData(),
             "rango_ensayo": self._test_range(),
-            "criterios_acoplador": (
-                {key: spin.value() for key, spin in self.coupler_criteria.items() if spin.value() > spin.minimum()}
-                if self.algorithm.currentData() == "vna_acoplador"
-                else {}
-            ),
+            "criterios_acoplador": self.coupler_values() if self.algorithm.currentData() == "vna_acoplador" else {},
             "hardware_setup": self.setup.currentData(),
             "eut": self.eut.currentData(),
             "puertos_eut": self.eut_port_values() if self.algorithm.currentData() != "vna_acoplador" else [],

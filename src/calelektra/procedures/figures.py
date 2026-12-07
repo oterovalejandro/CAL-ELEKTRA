@@ -18,6 +18,13 @@ The figures (keys of ``FIGURES`` in ``report.py``):
 * ``vswr_fwd`` / ``vswr_rev`` (Fig. 1 / 2): VSWR of port 1 (S11) / port 2 (S22), smoothed (1 %);
 * ``perdida_fwd`` / ``perdida_rev`` (Fig. 3 / 4): S21 / S12, magnitude (dB) with its limit and phase (º);
 * ``retardo`` (Fig. 5): group delay of S21 (ns), smoothed (1 %).
+
+The charts of a directional coupler (``coupler_figure``) follow the format of
+the chart code of its processing (``acoplador.py`` of the laboratory): a
+quantity with its uncertainty and its limits (``Limit``, light salmon, 1.0),
+the transmissions with their phase beside them (±360°), x over the range of
+use and y over the values and the limits, with half their span (at least a
+margin per quantity) above and below.
 """
 
 from __future__ import annotations
@@ -160,6 +167,72 @@ def delay_figure(results: CableResults, d: DirectionResults, scale: str = "linea
     _range_of_use(axes, f, mask, limits)
     figure.tight_layout()
     return figure
+
+
+COUPLER_LIMIT = {"color": "lightsalmon", "linewidth": 1.0}
+
+
+def _coupler_y(axes, series: list[np.ndarray], mask: np.ndarray | None, margin: float) -> None:
+    """y over the values and the limits (inside the range of use): half their span, at least ``margin``."""
+    data = np.concatenate([np.asarray(values, dtype=float)[mask] if mask is not None else np.asarray(values, dtype=float) for values in series])
+    data = data[np.isfinite(data)]
+    if len(data):
+        low, high = float(data.min()), float(data.max())
+        extra = max((high - low) * 0.5, margin)
+        axes.set_ylim(low - extra, high + extra)
+
+
+def coupler_figure(
+    f: np.ndarray,
+    values: np.ndarray,
+    uncertainty: np.ndarray | None,
+    label: str,
+    ylabel: str,
+    margin: float,
+    limits: list[np.ndarray] | None = None,
+    mask: np.ndarray | None = None,
+    scale: str = "linear",
+    phase: tuple[np.ndarray, np.ndarray | None] | None = None,
+):
+    """A chart of a quantity of a coupler, with its phase beside it when it is a transmission."""
+    from matplotlib.ticker import FuncFormatter
+
+    figure, axes_list = _figure(2 if phase is not None else 1)
+    panels = [(axes_list[0], values, uncertainty, list(limits or []), ylabel, margin)]
+    if phase is not None:
+        panels.append((axes_list[1], phase[0], phase[1], [], "º", 30.0))
+    for index, (axes, y, u, lines, name, extra) in enumerate(panels):
+        axes.set_xscale(scale)
+        unit = "º" if index == 1 else ("dB" if "(dB)" in name else ("ns" if "(ns)" in name else ""))
+        axes.plot(f, y, label=label, **TRACE)
+        if _finite(u):
+            u = np.asarray(u, dtype=float)
+            mean = _mean(u, mask)
+            axes.fill_between(f, y - u, y + u, label=f"u_exp({unit}) ±{mean:.3f}" if unit else f"u_exp ±{mean:.3f}", **BAND)
+        first = True
+        for limit in lines:
+            if _finite(limit):
+                axes.plot(f, limit, label="Limit" if first else None, **COUPLER_LIMIT)
+                first = False
+        axes.set_ylabel(name)
+        axes.set_xlabel("Frec (Hz)")
+        axes.grid(True, which="both", linestyle="--", linewidth=0.5)
+        axes.legend()
+        axes.xaxis.set_major_formatter(FuncFormatter(_sci))
+        if mask is not None and mask.any():
+            axes.set_xlim(float(f[mask].min()), float(f[mask].max()))
+        if index == 1:
+            axes.set_ylim(-360, 360)
+        else:
+            _coupler_y(axes, [y, *[limit for limit in lines if _finite(limit)]], mask if mask is not None and mask.any() else None, extra)
+    figure.tight_layout()
+    return figure
+
+
+def save_figure(figure, path: Path, dpi: int = DPI) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    figure.savefig(str(path), dpi=dpi)
+    return path
 
 
 def certificate_figures(results: CableResults, folder: Path, logarithmic: bool = False, dpi: int = DPI) -> dict[str, Path]:

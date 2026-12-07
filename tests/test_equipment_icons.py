@@ -29,7 +29,7 @@ from calelektra.setups.analysis import analyze_setup
 from calelektra.setups.model import ConfiguredSetup
 
 PORTS = ["In", "Out", "Coupl. Fwd", "Coupl. Rev"]
-PAIRS = ["In-Out", "In-Coupl. Fwd", "Out-Coupl. Fwd"]
+PAIRS = ["In-Out", "In-Coupl. Fwd", "Out-Coupl. Rev", "In-Coupl. Rev"]
 
 
 @pytest.fixture(scope="session")
@@ -121,7 +121,7 @@ def test_each_pair_of_a_coupler_with_its_connections(qapp, library):
 
 def test_test_window_shows_the_connection_of_each_pair(qapp, library):
     window = TestWindow(library, library.procedures["acoplador_2_18ghz_20db"], library.tests_folder, "Acoplador", "prueba", today=TODAY)
-    prompt = PromptRequest("Par In – Coupl. Fwd (2/3)", "Conecte el DUT…", step="medida", measurement="In-Coupl. Fwd")
+    prompt = PromptRequest("Par In – Coupl. Fwd (2/4)", "Conecte el DUT…", step="medida", measurement="In-Coupl. Fwd")
     assert window.prompt_picture(prompt) is not None
     window._prompted(prompt)  # the hardware setup tab: In on PR1, Coupl. Fwd on PR2
     corners = window.diagram.nodes["dut"].spec.coupler.corners

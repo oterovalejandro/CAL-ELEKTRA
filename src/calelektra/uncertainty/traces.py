@@ -6,7 +6,11 @@ laboratory):
 - magnitude: the value in dB is both the measured value and the level that
   selects the ranges of the file; the result is the expanded uncertainty in dB;
 - phase: the measured phase in degrees, with the magnitude in dB as level; the
-  result is the expanded uncertainty in degrees.
+  result is the expanded uncertainty in degrees;
+- a transmission (S21, S12) measured above 0 dB (the ripple of a passive device
+  almost without loss, a coupler or an adapter) takes the range of 0 dB: its
+  level is min(value, 0 dB), as ``NIVEL_MAX_TRANSMISION_DB`` of the laboratory
+  (``processing.py`` of ATN VNA Tools 1.2.0). The measured value is not changed.
 
 A point gets NaN when its value is not finite, when it is outside the ranges of
 the file (the engine does not extrapolate) or when the engine fails. The first
@@ -25,6 +29,8 @@ from calelektra.core.units import format_frequency
 from calelektra.uncertainty.engine import UncertaintyCalculationError, UncertaintyEngine
 
 PARAMETERS = ("S11", "S21", "S12", "S22")
+TRANSMISSIONS = ("S21", "S12")
+MAX_TRANSMISSION_LEVEL_DB = 0.0  # a passive device: |S21| ≤ 1; above, the uncertainty of the range of 0 dB
 
 
 @dataclass
@@ -134,12 +140,14 @@ def trace_uncertainty(
             problems.setdefault(unit, describe_problem(parameter, frequency, result.out_of_limits[0]))
         return result.expanded_uncertainty
 
+    transmission = parameter in TRANSMISSIONS
     for k, frequency in enumerate(frequencies):
         if not np.isfinite(magnitude[k]):
             continue
-        u_db[k] = one(frequency, magnitude[k], "dB", None)
+        level = min(float(magnitude[k]), MAX_TRANSMISSION_LEVEL_DB) if transmission else None  # the range of the level
+        u_db[k] = one(frequency, magnitude[k], "dB", level)
         if np.isfinite(phase[k]):
-            u_deg[k] = one(frequency, phase[k], "deg", magnitude[k])
+            u_deg[k] = one(frequency, phase[k], "deg", level if transmission else magnitude[k])
     return TraceUncertainty(parameter, u_db, u_deg, if_bandwidth, list(problems.values()))
 
 

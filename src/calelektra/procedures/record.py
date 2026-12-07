@@ -59,7 +59,7 @@ class TestRecord(BaseModel):
     operator: str | None = Field(default=None, alias="operador")
     started: datetime = Field(alias="inicio")
     finished: datetime | None = Field(default=None, alias="fin")
-    verdict: str | None = Field(default=None, alias="veredicto")  # PASA | FALLA | NO_EVALUADO | SIN_ESPECIFICACIONES
+    verdict: str | None = Field(default=None, alias="veredicto")  # PASA | PASA_CON_LIMITACIONES | FALLA | NO_EVALUADO | SIN_ESPECIFICACIONES
     procedure: dict[str, Any] = Field(default_factory=dict, alias="procedimiento")  # id, name, version, algorithm
     template: dict[str, Any] = Field(default_factory=dict, alias="plantilla")  # test template as launched
     setup: dict[str, Any] = Field(default_factory=dict)  # hardware setup: id, name, required range, frequencies, paths
@@ -78,6 +78,7 @@ class TestRecord(BaseModel):
     conditions: dict[str, Any] = Field(default_factory=dict, alias="condiciones")  # ambient temperature…
     uncertainty: dict[str, Any] = Field(default_factory=dict, alias="incertidumbre")  # file, k and summary per trace
     results: dict[str, Any] = Field(default_factory=dict, alias="resultados")
+    limitations: list[dict[str, Any]] = Field(default_factory=list, alias="limitaciones")  # of use (procedures/limitations.py)
     measurements: list[dict[str, Any]] = Field(default_factory=list, alias="medidas")  # name, file, format, ports of the EUT
     importation: dict[str, Any] = Field(default_factory=dict, alias="importacion")  # imported measurement files (procedures/importing.py)
     service: str | None = Field(default=None, alias="servicio")  # reference of the document of its service (LE…_AAAA_MM)

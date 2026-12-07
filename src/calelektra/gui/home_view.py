@@ -155,7 +155,7 @@ class HomeView(QWidget):
         for record in tests[:12]:
             row = self.tests.rowCount()
             self.tests.insertRow(row)
-            verdict = f" · {VERDICTS[record.verdict].upper()}" if record.verdict in ("PASA", "FALLA") else ""
+            verdict = f" · {VERDICTS[record.verdict].upper()}" if record.verdict in ("PASA", "PASA_CON_LIMITACIONES", "FALLA") else ""
             values = [
                 f"{record.started:%d/%m %H:%M}",
                 record.title,

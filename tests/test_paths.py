@@ -102,4 +102,4 @@ def test_dut_connectors_admitted_by_each_setup(library):
         "acoplador_N_18G": "PR1: N 50 Ω hembra; PR2: N 50 Ω hembra",
         "lisn_impedancia_VNA-BF": "PR1: Terminales / bornas (no coaxial)",
     }
-    assert library.references_to("ADP-NN-02") == ["acoplador_N_18G"]  # equipment of the paths are references too
+    assert library.references_to("ADP-NN-02") == ["acoplador_N_18G", "acoplador_N_9G"]  # equipment of the paths are references too

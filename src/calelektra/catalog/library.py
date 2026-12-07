@@ -70,6 +70,7 @@ from calelektra.kits.standards import (
 )
 from calelektra.procedures.model import ProcedureTemplate
 from calelektra.procedures.record import RECORD_FILE, TestRecord
+from calelektra.procedures.limitations import limitations_of
 from calelektra.sdata.files import load_sparam_data
 from calelektra.sdata.model import SParamData
 from calelektra.sdata.unclib import SDataError
@@ -1011,6 +1012,12 @@ class Library:
                 result.sources.append(
                     f"Datos S {Path(equipment.s_parameters.file).name}{reference}: {data.frequency_range}"
                 )
+        for limitation in limitations_of(equipment.limitations):  # the range of use of its last calibration
+            span = limitation.frequency_range if limitation.kind == "rango_frecuencia" else None
+            if span is not None:
+                ranges.append(span)
+                origin = f" ({limitation.source})" if limitation.source else ""
+                result.sources.append(f"Limitación de uso{origin}: {span}")
         if ranges:
             result.range = intersect_all(ranges)
             if result.range is None:
@@ -1018,7 +1025,7 @@ class Library:
                     Issue(
                         Severity.ERROR,
                         "equipo.rango_vacio",
-                        f"«{equipment.id}»: sus rangos de frecuencia (modelo, equipo, datos S) no se solapan",
+                        f"«{equipment.id}»: sus rangos de frecuencia (modelo, equipo, datos S, limitación de uso) no se solapan",
                         equipment_id=equipment.id,
                     )
                 )
@@ -1219,9 +1226,26 @@ class Library:
                 break
         due = _add_months(issued, months) if months else (twin.calibration.due if twin.calibration else None)
         laboratory = twin.calibration.laboratory if twin.calibration else None
-        twin.calibration = Calibration(certificate=service.report_name(report.version) if report else service.reference, laboratory=laboratory, issued=issued, due=due)
+        certificate = service.report_name(report.version) if report else service.reference
+        twin.calibration = Calibration(certificate=certificate, laboratory=laboratory, issued=issued, due=due)
+        # the limitations of use of the calibration reported (none: the equipment has none now)
+        record = self.reported_test(service)
+        twin.limitations = [
+            {**item, "desde": issued.isoformat(), "origen": certificate} for item in (record.limitations if record is not None else [])
+        ]
         self.save_equipment(twin)
         return twin
+
+    def reported_test(self, service: Service) -> TestRecord | None:
+        """The test of the last report of a service (the last test of the service without report)."""
+        tests = self.tests_of_service(service)
+        report = service.last_report
+        if report is not None and service.folder is not None:
+            for record in tests:
+                if record.folder is not None and self._inside(record.folder, service.folder):
+                    if record.folder.resolve().relative_to(service.folder.resolve()).as_posix() == report.test:
+                        return record
+        return max(tests, key=lambda r: r.started) if tests else None
 
     def inventory_twin(self, eut: Eut) -> Equipment | None:
         """The equipment of the inventory with the LE reference of an EUT (an own equipment calibrated by the laboratory)."""

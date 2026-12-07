@@ -26,6 +26,7 @@ from calelektra.core.frequency import CoverageResult, FrequencyRange, RangeContr
 from calelektra.core.issues import Issue, Severity, has_errors
 from calelektra.core.touchstone import TouchstoneError
 from calelektra.core.units import format_frequency
+from calelektra.procedures.limitations import limitations_of
 from calelektra.setups.connections import CalibrationDesign, ConnectionCheck, check_connections, design_calibration
 from calelektra.setups.frequencies import FrequencyError, FrequencyPlan, plan_frequencies
 from calelektra.setups.model import ConfiguredSetup, Role, Segment, SetupTemplate
@@ -105,6 +106,7 @@ class _Analyzer:
         self.template = expanded.template if expanded is not None else None
         self.setup = expanded.setup if expanded is not None else setup
         self.result = SetupAnalysis(setup=setup, template=template, expanded=expanded)
+        self._limited_ports: set[tuple[str, str]] = set()  # (equipment, port) with a limitation already reported
         self._checked: set[tuple[str, str]] = set()
 
     def run(self) -> SetupAnalysis:
@@ -143,6 +145,10 @@ class _Analyzer:
         if not expanded.paths:
             return
         for path in expanded.paths:
+            for element in path.elements:  # a two-port in a path uses both ports
+                for port in (element.vna_side, element.dut_side):
+                    if element.equipment is not None and port:
+                        self._check_limited_port(element.equipment, port, element.role, where=f" (camino {path.label})")
             problems = [i for i in path.issues if i.severity >= Severity.WARNING]
             status = "error" if any(i.severity is Severity.ERROR for i in problems) else ("aviso" if problems else "ok")
             detail = path.describe()
@@ -277,6 +283,9 @@ class _Analyzer:
                 if key in seen:
                     continue
                 seen.add(key)
+                for side in (check.a, check.b):
+                    if side.equipment is not None and side.endpoint.port:
+                        self._check_limited_port(side.equipment, side.endpoint.port, side.endpoint.role, segment_label)
                 self.result.connections.append(check)
                 state = self.template.connection_states[check.state].description or check.state
                 bridged = f" (sin {', '.join(check.bridged)})" if check.bridged else ""
@@ -300,6 +309,26 @@ class _Analyzer:
                         current = self.result.role_severity.get(other)
                         if current is None or check.severity > current:
                             self.result.role_severity[other] = check.severity
+
+    def _check_limited_port(self, equipment, port: str, role: str | None, segment_label: str | None = None, where: str = "") -> None:
+        """A port that a limitation of use of its equipment forbids, in a connection or a path of the setup: an error."""
+        key = (equipment.id, port.strip().lower())
+        if key in self._limited_ports:
+            return
+        for limitation in limitations_of(equipment.limitations):
+            if limitation.kind == "puerto" and (limitation.port or "").strip().lower() == key[1]:
+                self._limited_ports.add(key)
+                origin = f" ({limitation.source})" if limitation.source else ""
+                self.result.add(
+                    Issue(
+                        Severity.ERROR,
+                        "equipo.limitacion_puerto",
+                        f"«{equipment.id}» tiene una limitación de uso{origin}: no se puede utilizar su puerto {port}{where}",
+                        role=role,
+                        equipment_id=equipment.id,
+                        segment=segment_label,
+                    )
+                )
 
     # ── calibration of the VNA ports ───────────────────────────────────────
     def _check_vna_calibration(self) -> None:
@@ -409,6 +438,18 @@ class _Analyzer:
             add(Severity.ERROR, "equipo.estado", f"«{equipment_id}» no está en servicio ({equipment.status.replace('_', ' ')})")
         if not role.is_dut:
             self._check_calibration(equipment, category.requires_calibration, add)
+            for limitation in limitations_of(equipment.limitations):
+                origin = f" ({limitation.source})" if limitation.source else ""
+                if limitation.kind == "parametro":
+                    add(
+                        Severity.WARNING,
+                        "equipo.limitacion_parametro",
+                        f"«{equipment_id}» tiene una limitación de uso{origin}: {limitation.text()}",
+                    )
+                elif limitation.kind == "rango_frecuencia":
+                    add(Severity.INFO, "equipo.limitacion_rango", f"«{equipment_id}»: {limitation.text()} Su rango útil lo tiene en cuenta{origin}.")
+                elif limitation.kind == "puerto":
+                    add(Severity.INFO, "equipo.limitacion_puerto", f"«{equipment_id}» tiene una limitación de uso{origin}: {limitation.text()}")
             for issue in self.library.kit_issues(equipment):  # the standards of a calibration kit
                 add(issue.severity, issue.code, issue.message)
         if role.min_ports:

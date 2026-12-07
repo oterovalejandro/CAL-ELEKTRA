@@ -8,9 +8,8 @@ from calelektra.core.touchstone import read_touchstone
 from calelektra.instruments.dummy_vna import DummyVna
 from calelektra.catalog.model import Category
 from calelektra.procedures.coupler import (
-    coupler_quantities,
+    CouplerSpecification,
     current_pair_name,
-    nominal_values_from_record,
     pair_transmission_losses,
     port_return_losses,
     return_loss_sources,
@@ -198,30 +197,51 @@ def test_directional_coupler_by_port_pairs(library):
     result, operator, listener = run(library, "acoplador_2_18ghz_20db")
     record = result.record
     assert record.status == "completado" and record.verdict == "PASA"
-    assert listener.names[-3:] == ["In-Out", "In-Coupl. Fwd", "Out-Coupl. Fwd"]
+    assert listener.names[-4:] == ["In-Out", "In-Coupl. Fwd", "Out-Coupl. Rev", "In-Coupl. Rev"]
     prompts = [r for r in operator.requests if r.step == "medida"]
-    assert [p.title for p in prompts] == ["Par In – Out (1/3)", "Par In – Coupl. Fwd (2/3)", "Par Out – Coupl. Fwd (3/3)"]
+    assert [p.title for p in prompts] == [
+        "Par In – Out (1/4)", "Par In – Coupl. Fwd (2/4)", "Par Out – Coupl. Rev (3/4)", "Par In – Coupl. Rev (4/4)",
+    ]
     assert "Coupl. Fwd (N 50 Ω hembra) en «LOAD-N-01»" in prompts[0].message and "Out (N 50 Ω hembra) en PR2" in prompts[0].message
     assert [m["puertos_eut"] for m in record.measurements] == [
-        {"P1": "In", "P2": "Out"}, {"P1": "In", "P2": "Coupl. Fwd"}, {"P1": "Out", "P2": "Coupl. Fwd"},
+        {"P1": "In", "P2": "Out"}, {"P1": "In", "P2": "Coupl. Fwd"}, {"P1": "Out", "P2": "Coupl. Rev"}, {"P1": "In", "P2": "Coupl. Rev"},
     ]
     assert record.measurements[0]["puertos_en_carga"] == ["Coupl. Fwd", "Coupl. Rev"]
     assert any(name.endswith("_In-Coupl_Fwd.s2p") for name in record.files)  # file names without spaces
-    assert sum(name.endswith(".s2p") for name in record.files) == 3
+    assert sum(name.endswith(".s2p") for name in record.files) == 4
     entries = {entry["nombre"]: entry for entry in record.spec_results}
-    assert set(entries) == {"Pérdidas de inserción", "Acoplamiento", "Aislamiento", "Directividad", "Pérdidas de retorno"}
-    assert entries["Acoplamiento"]["criterio"].startswith("20 ± 1 dB") and all(e["resultado"] == "PASA" for e in entries.values())
-    coupling = record.results["acoplamiento_db"]
-    assert 19 <= coupling["min"] <= coupling["max"] <= 21
+    assert set(entries) == {
+        "VSWR de la línea principal", "VSWR de los puertos acoplados", "Pérdida de inserción", "Acoplamiento",
+        "Aislamiento (acoplamiento + directividad)", "Directividad",
+    }
+    assert entries["Acoplamiento"]["criterio"].startswith("20 dB ± 1 dB") and all(e["resultado"] == "PASA" for e in entries.values())
+    assert entries["VSWR de la línea principal"]["criterio"] == "≤ 1.50:1"
+    assert [p["parametro"] for p in entries["Acoplamiento"]["parametros"]] == ["Fwd", "Rev"]
+    coupling = record.results["cpl_fwd"]
+    assert -21 <= coupling["min"] <= coupling["max"] <= -19  # S21, in the sign of the measurement
+    assert record.results["directividad_minima"]["valor_db"] >= 12
     header, _ = read_csv_columns(record.folder / next(f for f in record.files if f.endswith("_acoplador.csv")))
-    assert header[1:] == [
-        "Pérdidas de inserción IL (dB)", "Acoplamiento C (dB)", "Aislamiento I (dB)", "Directividad D (dB)", "Pérdidas de retorno RL (dB)",
-        "RL In (dB)", "RL Out (dB)", "RL Coupl. Fwd (dB)",
-    ]
-    assert {m["medida"] for m in record.uncertainty["medidas"]} == {"In-Out", "In-Coupl. Fwd", "Out-Coupl. Fwd"}
-    # the nominal values used are kept, to draw them on the charts
-    limits, nominal_range = nominal_values_from_record(record.nominal_values)
-    assert limits["acoplamiento"].value == 20 and limits["acoplamiento"].tolerance == 1 and nominal_range is not None
+    assert header[:3] == ["Frecuencia (Hz)", "VSWR puerto In", "U VSWR puerto In (k=2)"]
+    assert "Directividad (dB)" in header and "Límite inferior acoplamiento (dB)" in header
+    assert {m["medida"] for m in record.uncertainty["medidas"]} == {"In-Out", "In-Coupl. Fwd", "Out-Coupl. Rev", "In-Coupl. Rev"}
+    # the specification used is kept, to draw it on the charts and in the certificate
+    spec = CouplerSpecification.from_record(record.nominal_values)
+    assert spec.nominal_coupling == 20 and spec.coupling_tolerance.values == [1.0] and spec.nominal_range is not None
+
+
+def test_coupler_with_the_specification_of_its_model_by_bands_and_points(library):
+    result, _, _ = run(library, "acoplador_0_9_9ghz_35db")
+    record = result.record
+    assert record.status == "completado" and record.verdict == "PASA"
+    assert record.dut["id"] == "LE9302.001" and record.setup["id"] == "acoplador_N_9G"
+    spec = CouplerSpecification.from_record(record.nominal_values)
+    assert spec.coupling_min.values == [33.0, 31.0] and spec.directivity_min.points[0] == (900e6, 22.0)
+    assert spec.has_points  # the midpoint rule of the laboratory
+    entries = {entry["clave"]: entry for entry in record.spec_results}
+    assert entries["perdida_insercion"]["criterio"] == "0.20 dB máximo a 900 MHz, 0.25 dB máximo a 6000 MHz, 0.30 dB máximo a 9000 MHz"
+    assert entries["vswr_acoplados"]["criterio"] == "≤ 1.43:1 (900-6000 MHz) y ≤ 1.50:1 (6000-9000 MHz)"  # as certificate LE0487.043
+    limits = spec.limits(np.array([1e9, 3.5e9, 5e9, 8.6e9]))
+    assert np.allclose(limits["dir_low"], [22, 20, 14, 8])  # 22 dB up to 1.95 GHz, 20 up to 4.5 GHz, 14 up to 7 GHz, 8 from 8.5 GHz
 
 
 def test_return_loss_of_each_coupler_port_comes_from_one_pair():
@@ -238,8 +258,6 @@ def test_return_loss_of_each_coupler_port_comes_from_one_pair():
     data["Out-In"][:, 1, 0] = 0.9
     losses = port_return_losses(data)
     assert np.allclose(losses["In"], 40) and np.allclose(losses["Out"], 20)
-    quantities = {q.symbol: q.values for q in coupler_quantities(data)}
-    assert np.allclose(quantities["RL"], 20)  # the worst of In and Out
     assert np.allclose(pair_transmission_losses(data)["Out-In"], -20 * np.log10(0.9))
     assert transmission_symbol("Out-In") == "IL" and transmission_symbol("Coupl. Fwd-Coupl. Rev") is None
     assert current_pair_name("ENTRADA-ACOPLADO") == "In-Coupl. Fwd" and current_pair_name("In-Out") == "In-Out"  # records before 0.8.3
@@ -303,7 +321,7 @@ def test_algorithm_and_vna_limits(library):
     assert {s.id for s in suitable_setups(library, "vna_1_puerto")} == {"lisn_impedancia_VNA-01", "lisn_impedancia_VNA-BF"}
     assert "cable_vna_292" in {s.id for s in suitable_setups(library, "vna_2_puertos")}
     assert {s.id for s in suitable_setups(library, "vna_transmision")} == {"transmision_N_18G"}
-    assert {s.id for s in suitable_setups(library, "vna_acoplador")} == {"acoplador_N_18G"}
+    assert {s.id for s in suitable_setups(library, "vna_acoplador")} == {"acoplador_N_18G", "acoplador_N_9G"}
     plan = prepare_run(library, template_with(library, "cable_292_mascara", setup_id="lisn_impedancia_VNA-BF"), TODAY)
     assert not plan.ok and any("no sirve para «Camino RF — 2 puertos — Reflexión y transmisión" in i.message for i in plan.issues)
     plan = prepare_run(library, template_with(library, "cable_coaxial_n", setup_id="sac_nsa_3m"), TODAY)

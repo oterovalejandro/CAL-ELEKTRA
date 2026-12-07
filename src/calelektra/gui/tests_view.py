@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
 from calelektra.catalog.library import Library, LibraryError
 from calelektra.gui import style
 from calelektra.gui.certificate_dialog import make_certificate
+from calelektra.gui.limitations_dialog import edit_limitations, limitations_problem
 from calelektra.gui.icons import icon
 from calelektra.gui.plots import ResultPlots
 from calelektra.gui.test_common import (
@@ -355,9 +356,15 @@ class TestsView(QWidget):
         self.action_save.setToolTip("Guardar toda la información del ensayo seleccionado en un .zip")
         self.action_certificate = QAction(icon("certificado", style.PRIMARY.name()), "Certificado", self)
         self.action_certificate.setToolTip(
-            "Certificado de calibración del cable (.docx) con la plantilla de Word del laboratorio: EUT, equipos, "
-            "condiciones ambientales, criterios de aceptación y tablas Fwd / Rev"
+            "Certificado de calibración (.docx) de un cable o un acoplador direccional con la plantilla de Word del "
+            "laboratorio: EUT, equipos, condiciones ambientales, criterios de aceptación, gráficas, tablas y limitaciones de uso"
         )
+        self.action_limitations = QAction(icon("aviso", style.PRIMARY.name()), "Limitaciones\nde uso", self)
+        self.action_limitations.setToolTip(
+            "Limitaciones de uso del equipo calibrado en el ensayo seleccionado (un puerto, un parámetro, un rango de "
+            "frecuencias): lo que dejan fuera no se evalúa y el certificado las recoge"
+        )
+        self.action_limitations.triggered.connect(lambda: self.edit_limitations())
         self.action_conditions.triggered.connect(lambda: self.load_conditions())
         self.action_save.triggered.connect(lambda: self.save_package())
         self.action_certificate.triggered.connect(lambda: self.make_certificate())
@@ -382,6 +389,7 @@ class TestsView(QWidget):
             None,
             self.action_conditions,
             self.action_save,
+            self.action_limitations,
             self.action_certificate,
             None,
             self.action_new_folder,
@@ -487,6 +495,7 @@ class TestsView(QWidget):
         self.action_conditions.setEnabled(done)
         self.action_save.setEnabled(done)
         self.action_certificate.setEnabled(has and certificate_problem(record) is None)
+        self.action_limitations.setEnabled(done and limitations_problem(record) is None)
 
     def _open(self) -> None:
         record = self._record()
@@ -512,8 +521,17 @@ class TestsView(QWidget):
         record = self._record()
         return save_package(self, record, path) if record is not None else None
 
+    def edit_limitations(self) -> bool:
+        """The limitations of use of the equipment calibrated in the selected test."""
+        record = self._record()
+        if record is None or not edit_limitations(self, self.library, record):
+            return False
+        self.reload(select=record_key(record))
+        self.record_changed.emit(str(record.folder))
+        return True
+
     def make_certificate(self, path: str | Path | None = None) -> Path | None:
-        """The calibration certificate of the cable of the selected test (.docx)."""
+        """The calibration certificate of the selected test (.docx): a cable or a directional coupler."""
         record = self._record()
         if record is None:
             return None

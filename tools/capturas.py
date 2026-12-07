@@ -31,6 +31,7 @@ from calelektra.gui.equipment_dialogs import EquipmentDialog, GroupDialog, Model
 from calelektra.gui.equipment_icons import GLYPH_NAMES, paint_icon
 from calelektra.gui.import_measurements import ImportMeasurementsDialog
 from calelektra.gui.kit_standards import StandardDialog
+from calelektra.gui.limitations_dialog import LimitationsDialog
 from calelektra.gui.main_window import MainWindow
 from calelektra.gui.plots import SParameterDialog
 from calelektra.gui.services_view import EutDialog
@@ -39,6 +40,7 @@ from calelektra.gui.style import apply_theme
 from calelektra.gui.test_window import LaunchTestDialog, PromptDialog, TestWindow
 from calelektra.procedures.ambient import AmbientReading, write_tph_workbook
 from calelektra.procedures.engine import AutoOperator, ProcedureRunner, PromptRequest
+from calelektra.procedures.limitations import apply_limitations
 from calelektra.procedures.record_uncertainty import load_ambient_conditions
 from calelektra.procedures.report import generate_certificate
 
@@ -270,6 +272,39 @@ def cable_captures(window: MainWindow, library: Library, out: Path) -> None:
     eut.close()
 
 
+def coupler_captures(window: MainWindow, library: Library, out: Path) -> None:
+    """Couplers and limitations of use (docs/20): the criteria of a template, the tables 4 and 5, the limitations."""
+    window.show_section("procedimientos")
+    window.procedures_view.reload(select="acoplador_0_9_9ghz_35db")
+    editor = window.procedures_view.editor
+    editor.refresh_check()
+    QApplication.processEvents()  # the layout with the coupler card shown
+    scroll = editor.parentWidget().parentWidget()
+    scroll.verticalScrollBar().setValue(editor.coupler_card.mapTo(editor, editor.coupler_card.rect().topLeft()).y() - 12)
+    grab(window, out / "61_plantilla_criterios_acoplador.png")
+    scroll.verticalScrollBar().setValue(0)
+    record = next(r for r in library.tests() if r.template_id == "acoplador_0_9_9ghz_35db")
+    test = window._add_test_window(TestWindow(library, record=record))
+    test.tabs.setCurrentWidget(test.report_tables)
+    grab(window, out / "63_acoplador_tablas.png")
+    # a coupler that fails a stricter directivity above 10 GHz: the range of use proposed
+    failed = next(r for r in library.tests() if r.template_id == "acoplador_2_18ghz_20db")
+    nominal = dict(failed.nominal_values)
+    nominal["directividad_min_db"] = [{"en": "2 GHz", "valor": 12}, {"en": "16 GHz", "valor": 40}]
+    failed.nominal_values = nominal
+    apply_limitations(library, failed, [])
+    dialog = LimitationsDialog(library, failed, window)
+    dialog.show()
+    dialog.proposals.setCurrentRow(dialog.proposals.count() - 1)
+    dialog.take_proposal()
+    dialog.kind.setCurrentIndex(dialog.kind.findData("puerto"))
+    dialog.port.setCurrentText("Coupl. Rev")
+    dialog.reason.setText("conector dañado")
+    dialog.add_new()
+    grab(dialog, out / "62_limitaciones.png")
+    dialog.close()
+
+
 def main() -> None:
     out = Path(sys.argv[1] if len(sys.argv) > 1 else "capturas")
     out.mkdir(parents=True, exist_ok=True)
@@ -292,6 +327,7 @@ def main() -> None:
         (library.tests_folder / "2026" / "LISN", "LE9201.001 verificación anual", "lisn_cispr16", date(2026, 7, 15)),
         (client, "Pérdidas cable N nº 1234", "transmision_coaxial_n", None),
         (client, "Acoplador nº 9001", "acoplador_2_18ghz_20db", None),
+        (client, "Acoplador ZGBDC35-93HP+ LE9302.001", "acoplador_0_9_9ghz_35db", None),
         (client, "Cable 2,92 mm nº 4001 (por fórmula)", "cable_292_formula", None),
         (client, "Cable SUCOFLEX_118_A nº 5001", "cable_sucoflex_118", None),
         (client, "Cable SUCOFLEX 526S LE2333.001", "cable_sucoflex_526s", None),
@@ -565,6 +601,7 @@ def main() -> None:
     s_dialog.show()
     grab(s_dialog, out / "32_parametros_s.png")
     kit_captures(library, window, out)
+    coupler_captures(window, library, out)  # the last: it makes the coupler of the example fail
     window.close()
     shutil.rmtree(work.parent, ignore_errors=True)
 

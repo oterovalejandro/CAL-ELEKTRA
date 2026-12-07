@@ -157,15 +157,36 @@ def read_results_csv_s21(path: Path) -> tuple[np.ndarray, np.ndarray]:
     return columns[0], s
 
 
-def write_coupler_csv(path: Path, f: np.ndarray, quantities: list, port_return_losses: dict[str, np.ndarray] | None = None) -> Path:
-    """Insertion loss, coupling, isolation, directivity and return loss of a directional coupler (dB), and the RL of each port."""
+def write_coupler_csv(path: Path, f: np.ndarray, traces: dict, spec=None, k: float = 2.0) -> Path:
+    """The quantities of a directional coupler (``procedures/coupler.py``), each with its uncertainty, and their limits."""
     header, columns = ["Frecuencia (Hz)"], [f]
-    for quantity in quantities:
-        if quantity.values is not None:
-            header.append(f"{quantity.name} {quantity.symbol} (dB)")
-            columns.append(quantity.values)
-    for port, values in (port_return_losses or {}).items():
-        header.append(f"RL {port} (dB)")
-        columns.append(values)
+    for trace in traces.values():
+        unit = f" ({trace.unit})" if trace.unit else ""
+        header += [f"{trace.name}{unit}", f"U {trace.name}{unit} (k={k:g})"]
+        columns += [trace.values, trace.uncertainty]
+    if spec is not None:
+        names = {
+            "cpl_low": "Límite inferior acoplamiento (dB)", "cpl_high": "Límite superior acoplamiento (dB)",
+            "il_low": "Límite pérdida de inserción (dB)", "iso_high": "Límite aislamiento (dB)", "dir_low": "Límite directividad (dB)",
+            "vswr_main": "Límite VSWR línea principal", "vswr_coupled": "Límite VSWR puertos acoplados",
+        }
+        for key, values in spec.limits(f).items():
+            if np.isfinite(values).any():
+                header.append(names[key])
+                columns.append(values)
     write_csv(path, header, columns)
+    return path
+
+
+def write_elektra_coupler_csv(path: Path, f: np.ndarray, traces: dict, spec=None) -> Path:
+    """The correction file of a coupler for ELEKTRA, as the laboratory exports it: S21 (dB) of the coupling and of the
+    main line, Fwd and Rev, in the range of use (``freq[Hz]; Cpl Fwd[dB]; Cpl Rev[dB]; IL Fwd[dB]; IL Rev[dB]``)."""
+    from datetime import datetime, timezone
+
+    inside = spec.inside(f) if spec is not None else np.ones(len(f), dtype=bool)
+    columns = [(name, traces[key].values) for name, key in (("Cpl Fwd[dB]", "cpl_fwd"), ("Cpl Rev[dB]", "cpl_rev"), ("IL Fwd[dB]", "il_fwd"), ("IL Rev[dB]", "il_rev")) if key in traces]
+    lines = ["! CAL-ELEKTRA", datetime.now(timezone.utc).strftime("! Created: UTC %m/%d/%Y %I:%M:%S %p"), "; ".join(["freq[Hz]"] + [name for name, _ in columns])]
+    for index in np.flatnonzero(inside):
+        lines.append("; ".join([f"{f[index]}"] + [f"{values[index]}" for _, values in columns]))
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return path

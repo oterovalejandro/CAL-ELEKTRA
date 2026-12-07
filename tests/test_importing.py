@@ -99,7 +99,7 @@ def test_a_coupler_imported_pair_by_pair(library, tmp_path):
     files = result_files(measured.record)
     procedure = library.procedures["acoplador_2_18ghz_20db"]
     plan = prepare_run(library, procedure, TODAY)
-    assert [m.name for m in plan.measurements] == ["In-Out", "In-Coupl. Fwd", "Out-Coupl. Fwd"]
+    assert [m.name for m in plan.measurements] == ["In-Out", "In-Coupl. Fwd", "Out-Coupl. Rev", "In-Coupl. Rev"]
     assigned = assign_files(plan.measurements, reversed(list(files.values())))  # by the names of their ports
     assert assigned == files
     result = ImportRunner(library, procedure, assigned, MEASURED, folder=tmp_path).run()

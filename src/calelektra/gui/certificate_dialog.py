@@ -1,4 +1,4 @@
-"""Calibration certificate of the cable of a test (``procedures/report.py``): reference, date and file."""
+"""Calibration certificate of a test, a cable or a directional coupler (``procedures/report.py``): reference, date and file."""
 
 from __future__ import annotations
 
@@ -168,7 +168,7 @@ class CertificateDialog(QDialog):
 
 
 def make_certificate(parent: QWidget, library: Library, record: TestRecord, path: str | Path | None = None) -> Path | None:
-    """The certificate of the cable of a test: from the dialog or, with ``path``, directly with the defaults.
+    """The certificate of a test: from the dialog or, with ``path``, directly with the defaults.
 
     The dialog can load the ambient conditions (the record changes even if the certificate is not made).
     """

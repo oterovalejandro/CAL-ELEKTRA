@@ -66,7 +66,7 @@ def group_keys(category: Category) -> list[str]:
     fields = {key: spec for key, spec in category.fields.items() if spec.in_form}
     own = [key for key, spec in fields.items() if spec.level == "grupo"]
     if own:
-        return own + [key for key, spec in fields.items() if spec.group == IDENTITY_BOX and spec.allowed_in("grupo")]
+        return own + [key for key, spec in fields.items() if spec.group == IDENTITY_BOX and spec.allowed_in("grupo") and key not in own]
     return [key for key, spec in fields.items() if spec.allowed_in("grupo")]
 
 

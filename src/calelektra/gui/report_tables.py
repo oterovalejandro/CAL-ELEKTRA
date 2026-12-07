@@ -1,9 +1,11 @@
-"""The tables Fwd and Rev of the certificate of a cable in the test window (tab «Tabla»).
+"""The tables of the certificate in the test window (tab «Tabla»): Fwd and Rev of a cable, main and secondary lines of a coupler.
 
-The rows are those of the certificate (``procedures/report.py``): one per
-report frequency of the template (``informe.frecuencias``, 21 by default),
-with the values of the nearest measured point, the VSWR and the group delay
-smoothed over 1 % of the points, and the formats of the certificate.
+The rows are those of the certificate (``procedures/report.py``,
+``procedures/coupler_report.py``): one per report frequency of the template
+(``informe.frecuencias``, 21 by default), with the values of the nearest
+measured point, the VSWR (and the group delay of a cable) smoothed over 1 % of
+the points, and the formats of the certificate. Those of a coupler add the
+insertion loss Rev and the directivity, which the certificate does not show.
 """
 
 from __future__ import annotations
@@ -46,11 +48,54 @@ DIRECTIONS = {
     "fwd": ("Fwd", 1, "VSWR del puerto 1 (S11), pérdida de inserción y desfase de grupo de S21"),
     "rev": ("Rev", 2, "VSWR del puerto 2 (S22), pérdida de inserción y desfase de grupo de S12"),
 }
+CABLE_TABLES = {
+    key: (name, f"<b>{name}</b> · {text}", tuple((column, header.format(port=port, direction=name)) for column, header in COLUMNS))
+    for key, (name, port, text) in DIRECTIONS.items()
+}
+COUPLER_TABLES = {
+    "principal": (
+        "Línea principal",
+        "<b>Línea principal</b> · VSWR de In y Out, pérdida de inserción Fwd y Rev y desfase de grupo (par In – Out)",
+        (
+            ("frecuencia", "Frecuencia"),
+            ("vswr_in", "VSWR\npuerto In"),
+            ("u_vswr_in", "Incertidumbre\nVSWR In"),
+            ("vswr_out", "VSWR\npuerto Out"),
+            ("u_vswr_out", "Incertidumbre\nVSWR Out"),
+            ("limite_vswr", "Límite\nVSWR"),
+            ("perdida", "Pérdida de\ninserción Fwd"),
+            ("u_perdida", "Incertidumbre\npérdida Fwd"),
+            ("perdida_rev", "Pérdida de\ninserción Rev"),
+            ("u_perdida_rev", "Incertidumbre\npérdida Rev"),
+            ("limite_perdida", "Límite\npérdida de\ninserción"),
+            ("retardo", "Desfase de\ngrupo"),
+            ("u_retardo", "Incertidumbre\ndesfase de\ngrupo"),
+        ),
+    ),
+    "secundaria": (
+        "Líneas secundarias",
+        "<b>Líneas secundarias</b> · acoplamiento Fwd y Rev, aislamiento (acoplamiento + directividad) y directividad",
+        (
+            ("frecuencia", "Frecuencia"),
+            ("cpl_fwd", "Acoplamiento\nFwd"),
+            ("u_cpl_fwd", "Incertidumbre\nacoplamiento\nFwd"),
+            ("cpl_rev", "Acoplamiento\nRev"),
+            ("u_cpl_rev", "Incertidumbre\nacoplamiento\nRev"),
+            ("limite_acoplamiento", "Límite\nacoplamiento"),
+            ("aislamiento", "Aislamiento"),
+            ("u_aislamiento", "Incertidumbre\naislamiento"),
+            ("limite_aislamiento", "Límite\naislamiento"),
+            ("directividad", "Directividad"),
+            ("u_directividad", "Incertidumbre\ndirectividad"),
+            ("limite_directividad", "Límite\ndirectividad"),
+        ),
+    ),
+}
 ROW_HEIGHT = 24
 
 
 class ReportTablesView(QWidget):
-    """Tables Fwd and Rev of a 2-port test at the frequencies of its certificate, one under the other."""
+    """The tables of the certificate of a test at its frequencies, one under the other (a cable or a coupler)."""
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -67,14 +112,33 @@ class ReportTablesView(QWidget):
         top.addWidget(self.copy_button, 0, Qt.AlignmentFlag.AlignTop)
         layout.addLayout(top)
         content = QWidget()
-        content_layout = QVBoxLayout(content)
-        content_layout.setContentsMargins(0, 0, 0, 0)
+        self.content_layout = QVBoxLayout(content)
+        self.content_layout.setContentsMargins(0, 0, 0, 0)
         self.titles: dict[str, QLabel] = {}
         self.tables: dict[str, QTableWidget] = {}
-        for key, (name, port, text) in DIRECTIONS.items():
-            title = QLabel(f"<b>{name}</b> · {text}")
-            headers = [header.format(port=port, direction=name) for _key, header in COLUMNS]
-            table = style.make_table(headers)
+        self.layout_kind = ""
+        self.columns: dict[str, tuple[tuple[str, str], ...]] = {}
+        self.names: dict[str, str] = {}
+        self._build(CABLE_TABLES, "cable")
+        self.content_layout.addStretch(1)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setWidget(content)
+        layout.addWidget(scroll, 1)
+        self.clear("Las tablas Fwd y Rev aparecen al terminar la medida")
+
+    def _build(self, tables: dict, kind: str) -> None:
+        """The tables of a cable or of a coupler (rebuilt when the kind of test changes)."""
+        if kind == self.layout_kind:
+            return
+        for widget in [*self.titles.values(), *self.tables.values()]:
+            self.content_layout.removeWidget(widget)
+            widget.deleteLater()
+        self.titles, self.tables, self.columns, self.names = {}, {}, {}, {}
+        for index, (key, (name, text, columns)) in enumerate(tables.items()):
+            title = QLabel(text)
+            table = style.make_table([header for _key, header in columns])
             table.setSelectionMode(QTableWidget.SelectionMode.ExtendedSelection)
             table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectItems)
             table.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -83,18 +147,11 @@ class ReportTablesView(QWidget):
             header.setDefaultAlignment(Qt.AlignmentFlag.AlignCenter)
             header.setMinimumSectionSize(90)
             header.setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-            content_layout.addWidget(title)
-            content_layout.addWidget(table)
-            content_layout.addSpacing(6)
-            self.titles[key] = title
-            self.tables[key] = table
-        content_layout.addStretch(1)
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setWidget(content)
-        layout.addWidget(scroll, 1)
-        self.clear("Las tablas Fwd y Rev aparecen al terminar la medida")
+            self.content_layout.insertWidget(2 * index, title)
+            self.content_layout.insertWidget(2 * index + 1, table)
+            self.titles[key], self.tables[key], self.columns[key], self.names[key] = title, table, columns, name
+            self._fit(table)
+        self.layout_kind = kind
 
     def clear(self, message: str) -> None:
         self.note.setText(message)
@@ -104,7 +161,10 @@ class ReportTablesView(QWidget):
         self.copy_button.setEnabled(False)
 
     def show_record(self, library: Library, record: TestRecord) -> bool:
-        """Fill the tables from the test; a message instead if it has no 2-port measurement."""
+        """Fill the tables from the test; a message instead if it has no measurement to give them."""
+        if record.algorithm == "vna_acoplador":
+            return self._show_coupler(library, record)
+        self._build(CABLE_TABLES, "cable")
         try:
             tables = report_tables(library, record)
         except ReportError as exc:
@@ -128,11 +188,37 @@ class ReportTablesView(QWidget):
             notes.append("Sin límites: el modelo del cable no tiene especificación por fórmula.")
         self.note.setText(" ".join(notes))
         for key, table in self.tables.items():
-            self._fill(table, tables.rows.get(key, []))
+            self._fill(key, tables.rows.get(key, []))
         self.copy_button.setEnabled(True)
         return True
 
-    def _fill(self, table: QTableWidget, rows: list[dict[str, str]]) -> None:
+    def _show_coupler(self, library: Library, record: TestRecord) -> bool:
+        from calelektra.procedures.coupler_report import coupler_tables
+
+        self._build(COUPLER_TABLES, "acoplador")
+        try:
+            tables = coupler_tables(library, record)
+        except ReportError as exc:
+            self.clear(str(exc))
+            return False
+        spacing = "logarítmicamente" if tables.logarithmic else "igualmente"
+        notes = [
+            f"Las tablas del certificado: {len(tables.nominal)} frecuencias {spacing} espaciadas en el rango de uso "
+            f"({format_frequency(tables.span.start)} a {format_frequency(tables.span.stop)}), con los valores del punto medido más cercano.",
+            f"VSWR suavizado al 1 %; las incertidumbres son expandidas (k = {tables.k:g}); N/A: sin incertidumbre (nivel fuera del fichero del VNA).",
+        ]
+        if not tables.results.has_uncertainty:
+            notes.append("El ensayo no tiene incertidumbre calculada.")
+        if tables.results.spec is None:
+            notes.append("Sin límites: el acoplador no tiene especificación.")
+        self.note.setText(" ".join(notes))
+        self._fill("principal", tables.main)
+        self._fill("secundaria", tables.secondary)
+        self.copy_button.setEnabled(True)
+        return True
+
+    def _fill(self, key: str, rows: list[dict[str, str]]) -> None:
+        table, columns = self.tables[key], self.columns[key]
         table.setRowCount(0)
         for row in rows:
             index = table.rowCount()
@@ -141,8 +227,8 @@ class ReportTablesView(QWidget):
             tip = f"Punto medido: {row.get('frecuencia_medida', '')}"
             if failed:
                 tip += ". Fuera de un límite (con el valor del punto, sin suavizar)"
-            for column, (key, _header) in enumerate(COLUMNS):
-                item = QTableWidgetItem(row.get(key, ""))
+            for column, (name, _header) in enumerate(columns):
+                item = QTableWidgetItem(row.get(name, ""))
                 item.setTextAlignment((Qt.AlignmentFlag.AlignRight if column else Qt.AlignmentFlag.AlignLeft) | Qt.AlignmentFlag.AlignVCenter)
                 if failed:
                     item.setForeground(style.ERROR)
@@ -160,7 +246,7 @@ class ReportTablesView(QWidget):
         """Both tables as tab-separated text, each with its title."""
         blocks = []
         for key, table in self.tables.items():
-            name = DIRECTIONS[key][0]
+            name = self.names[key]
             headers = [table.horizontalHeaderItem(column).text().replace("\n", " ") for column in range(table.columnCount())]
             lines = [name, "\t".join(headers)]
             for row in range(table.rowCount()):

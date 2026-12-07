@@ -1,0 +1,9 @@
+# Acoplador direccional de un cliente (ejemplo, referencia ficticia): ZGBDC35-93HP+.
+formato: calelektra/eut@0.3
+referencia: LE9302.001
+denominacion: Acoplador direccional
+fabricante: Mini-Circuits
+modelo: ZGBDC35-93HP+
+numero_serie: 'EJEMPLO-9302'
+grupo: acoplador_0_9_9ghz_35db
+modelo_catalogo: zgbdc35_93hp

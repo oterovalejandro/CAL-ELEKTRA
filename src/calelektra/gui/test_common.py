@@ -18,7 +18,7 @@ from calelektra.gui.plots import CouplerPlots, SParameterPlot
 from calelektra.instruments.factory import is_simulated
 from calelektra.procedures.ambient import AmbientError
 from calelektra.procedures.cable_specs import CableSpecification
-from calelektra.procedures.coupler import nominal_values_from_record
+from calelektra.procedures.coupler import CouplerSpecification
 from calelektra.procedures.engine import RunPlan
 from calelektra.procedures.model import ALGORITHMS, TRACES, SweepSettings
 from calelektra.procedures.package import save_test_package
@@ -97,9 +97,8 @@ def plan_html(library: Library, plan: RunPlan) -> str:
         planes = ", ".join(f"{p.name} → P{p.vna_port} ({p.connector.label() if p.connector else '?'})" for p in design.planes)
         kit = f" · kit {design.kit.id}" if design.kit else " · kit del VNA"
         lines.append(f"<b>Calibración:</b> {design.method}{kit}<br>&nbsp;&nbsp;{html.escape(design.reason)}<br>&nbsp;&nbsp;Planos: {html.escape(planes)}")
-    if plan.coupler_limits:
-        limits = "; ".join(f"{key.replace('_', ' ')} {limit.describe()}" for key, limit in plan.coupler_limits.items())
-        lines.append(f"<b>Valores nominales del acoplador</b> (pasa / falla): {html.escape(limits)}")
+    if plan.coupler_spec is not None:
+        lines.append(f"<b>Especificación del acoplador</b> (pasa / falla): {html.escape(plan.coupler_spec.describe())}")
     elif plan.specs or plan.cable_spec is not None:
         if plan.specs:
             specs = "; ".join(f"{spec.name} ({spec.describe()})" for spec, _ in plan.specs)
@@ -115,7 +114,7 @@ def plan_html(library: Library, plan: RunPlan) -> str:
                 parts.append(f"retardo de grupo {cable.delay_criterion()}")
             lines.append(f"<b>Especificación del cable</b> (grupo, modelo y cable, con las tolerancias): {html.escape('; '.join(parts))}")
     elif plan.dut is not None and procedure.algorithm == "vna_acoplador":
-        lines.append("<b>Valores nominales:</b> el modelo del acoplador no tiene (sin veredicto pasa / falla)")
+        lines.append("<b>Especificación del acoplador:</b> ni el modelo ni la plantilla la dan (sin veredicto pasa / falla)")
     elif plan.dut is not None:
         lines.append("<b>Especificaciones:</b> el modelo del EUT no tiene (sin veredicto pasa / falla)")
     if plan.cable_delay is not None:
@@ -379,7 +378,7 @@ def record_spec_curves(record: TestRecord) -> list[SpecCurve]:
 def show_specifications(plot: SParameterPlot | CouplerPlots, record: TestRecord) -> None:
     """Specifications of a test on its chart: the S2P specifications of the model of the EUT or the nominal values of a coupler."""
     if isinstance(plot, CouplerPlots):
-        plot.set_nominal_values(*nominal_values_from_record(record.nominal_values))
+        plot.set_nominal_values(CouplerSpecification.from_record(record.nominal_values))
     else:
         plot.set_limits(record_spec_curves(record))
 
@@ -387,7 +386,7 @@ def show_specifications(plot: SParameterPlot | CouplerPlots, record: TestRecord)
 def show_plan_specifications(plot: SParameterPlot | CouplerPlots, plan: RunPlan) -> None:
     """The same before the test is made, from what the run plan resolved."""
     if isinstance(plot, CouplerPlots):
-        plot.set_nominal_values(plan.coupler_limits, plan.coupler_range)
+        plot.set_nominal_values(plan.coupler_spec)
     else:
         curves = [curve for spec, path in plan.specs for curve in spec_curves(spec, path)]
         if plan.cable_spec is not None:

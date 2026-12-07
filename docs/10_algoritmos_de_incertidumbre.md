@@ -1,4 +1,4 @@
-# Algoritmos y fórmulas del cálculo de incertidumbres — versiones 0.8.4, 0.10, 0.11 y 0.12
+# Algoritmos y fórmulas del cálculo de incertidumbres — versiones 0.8.4, 0.10, 0.11, 0.12 y 0.16
 
 Este documento reúne todo lo que CAL-ELEKTRA calcula sobre incertidumbre y cómo lo calcula:
 
@@ -7,6 +7,7 @@ Este documento reúne todo lo que CAL-ELEKTRA calcula sobre incertidumbre y cóm
 - las conversiones a las unidades de las gráficas;
 - la incertidumbre de la impedancia, nueva en 0.8.4;
 - los resultados de un cable por sentido (VSWR, pérdida de inserción y retardo de grupo) y su incertidumbre, nuevos en 0.10;
+- los de un acoplador direccional (VSWR de cada puerto, pérdida de inserción, acoplamiento, aislamiento, directividad), nuevos en 0.16;
 - la incertidumbre con dependencias de los ficheros de METAS VNA Tools (`.sdatb`, `.sdatcv`), nueva en 0.11;
 - los patrones de los kits de calibración: el modelo de Keysight y la incertidumbre de sus especificaciones eléctricas, nuevos en 0.12, las desviaciones de sus valores reales en la calibración del kit, nuevas en 0.12.3, y la contribución del kit a una medida calibrada, nueva en 0.12.4.
 
@@ -19,6 +20,7 @@ Cada sección indica el código que la implementa y los tests que la comprueban.
 | U en VSWR y en pérdidas (RL, TL) | Conversión de la U de los parámetros S | `gui/plots.py` |
 | U de \|Z\| y ∠Z | Propagación a partir de la U de S11 | `uncertainty/impedance.py` |
 | U del VSWR, de la pérdida de inserción y del retardo de grupo de un cable (Fwd y Rev) | A partir de la U de S11, S21, S12 y S22 (§5) | `procedures/cable_results.py` |
+| U de las magnitudes de un acoplador direccional; directividad = aislamiento − acoplamiento Rev | A partir de la U de los parámetros S de cada par (§5.6) | `procedures/coupler.py` |
 | u y covarianzas de los datos de un `.sdatb` o un `.sdatcv` | Propagación lineal del presupuesto de METAS (§6) | `sdata/unclib.py`, `sdata/model.py` |
 | Covarianza y correlación entre frecuencias o en una frecuencia | Propagación lineal; ρ = V_ab/(u_a·u_b) (§6.5) | `sdata/correlation.py` |
 | Γ de un patrón de un kit y su u | Modelo de Keysight y especificaciones eléctricas, k = 2 (§7) | `kits/agilent.py`, `kits/specs.py` |
@@ -140,6 +142,7 @@ Si alguna fuente aplicable queda fuera de sus rangos (§2.3), u_c y U son NaN. S
 - La IFBW es la de cada traza (ajustes de trazas de la plantilla).
 - Solo se calculan las trazas del algoritmo: S21 en la transmisión, S11 en la impedancia.
 - El primer motivo de cada traza sin incertidumbre queda en el registro.
+- **Transmisión por encima de 0 dB (nuevo en 0.16):** el rizado de un dispositivo pasivo casi sin pérdidas (un acoplador, un adaptador) puede dar |S21| algo mayor que 1. El fichero del VNA no tiene ese rango de nivel. Una transmisión (S21, S12) toma entonces la incertidumbre del rango de 0 dB: el nivel con el que se busca es min(M, 0 dB), en la magnitud y en la fase. Es la regla del laboratorio (`NIVEL_MAX_TRANSMISION_DB` de `processing.py`, ATN VNA Tools 1.2.0). El valor medido no cambia. Una reflexión por encima de 0 dB conserva su nivel: queda fuera de los rangos y sin incertidumbre. `uncertainty/traces.py` (`MAX_TRANSMISSION_LEVEL_DB`); el algoritmo de `engine.py` no cambia; test `test_trace_uncertainty_point_by_point`.
 
 ### 2.8 Temperatura: incertidumbre pendiente y completa
 
@@ -444,6 +447,26 @@ límite de la pérdida de inserción (el punto no se evalúa).
 - **Recálculo:** al cargar las condiciones ambientales se reescriben el CSV y `sentidos` con la nueva U.
 - **Gráfica:** la unidad «Retardo de grupo (ns)» (§3).
 - **Certificado del cable:** [`13_certificado_de_cables.md`](13_certificado_de_cables.md).
+
+### 5.6 Acoplador direccional (nuevo en 0.16)
+
+`procedures/coupler.py` (`coupler_traces`). Cada par medido da una matriz S de 2 × 2 con los otros dos puertos en 50 Ω; las U de partida son las de sus trazas (§2.7), expandidas. Los pares y lo que da cada uno están en [`20_acopladores_y_limitaciones.md`](20_acopladores_y_limitaciones.md) §4.
+
+```
+VSWR de cada puerto:   ρ = |Sii| de la medida que lo da (In y Out: la línea principal)
+                       VSWR = (1 + ρ)/(1 − ρ),   U_VSWR = 2·U_ρ/(1 − ρ)²,   U_ρ = ρ·ln10/20·U_dB(Sii)      (§5.1)
+Transmisiones:         IL_fwd = 20·log10|S21(In–Out)|,  IL_rev = 20·log10|S12(In–Out)|
+                       C_fwd = 20·log10|S21(In–Coupl. Fwd)|,  C_rev = 20·log10|S21(Out–Coupl. Rev)|
+                       I = 20·log10|S21(In–Coupl. Rev)|                         U = U_dB del parámetro
+Directividad:          D = C_rev − I        (dB, los dos medidos en Coupl. Rev)
+                       U_D = √(U_I² + U_C²)  (sin correlación entre las dos medidas)
+Desfase de grupo:      el de S21 de la línea principal y su U, como §5.3
+```
+
+- **Ensayos de 0.8 a 0.15:** midieron el aislamiento Out → Coupl. Fwd. Para ellos D = C_fwd − I, con su U.
+- **VSWR mostrado** (tablas, figuras): suavizado al 1 % de los puntos, como en §5.1. El veredicto usa el de cada punto.
+- **Límites:** los de la especificación del fabricante, por bandas o en frecuencias puntuales (regla del punto medio), con la tolerancia adicional t de la plantilla. Están en docs/20 §5. Como en el resto del programa, el pasa / falla no usa la incertidumbre.
+- **Puntos sin incertidumbre:** un nivel fuera de los rangos del fichero del VNA, p. ej. un aislamiento por debajo de −60 dB, deja la U en NaN. La directividad de ese punto tampoco la tiene. El certificado escribe «N/A» y lo explica en un comentario.
 
 ## 6. Incertidumbre con dependencias: los ficheros de METAS VNA Tools (nuevo en 0.11)
 

@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import math
 import os
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
@@ -47,8 +48,10 @@ from calelektra.core.units import UnitError, format_frequency, parse_frequency
 from calelektra.procedures.cable_results import CableResults, report_frequencies
 from calelektra.procedures.cable_specs import CableSpecification
 from calelektra.procedures.figures import FiguresUnavailable, certificate_figures
+from calelektra.procedures.limitations import limitations_of, with_limitations
 from calelektra.procedures.model import (
     DEFAULT_REPORT_TEMPLATE,
+    REPORT_TEMPLATES,
     ProcedureTemplate,
     ReportSettings,
 )
@@ -65,7 +68,7 @@ FIGURES = {
     "retardo": "Retardo de grupo",
 }
 FIGURE_WIDTH_MM = 184.6  # the charts of the template, 184.6 × 46.2 mm
-VERDICTS = {"PASA": "PASA", "FALLA": "FALLA", "NO_EVALUADO": "NO EVALUADO", "SIN_ESPECIFICACIONES": "SIN ESPECIFICACIONES"}
+VERDICTS = {"PASA": "PASA", "PASA_CON_LIMITACIONES": "PASA CON LIMITACIONES", "FALLA": "FALLA", "NO_EVALUADO": "NO EVALUADO", "SIN_ESPECIFICACIONES": "SIN ESPECIFICACIONES"}
 PER_LENGTH = {"1 m": "m", "100 m": "100 m", "1 ft": "ft", "100 ft": "100 ft", "1 in": "in"}
 NONE = "—"
 
@@ -81,9 +84,21 @@ class Certificate:
     context: dict[str, Any]
     reference: str
     template: Path
-    results: CableResults
+    results: Any  # CableResults or CouplerResults: what the tables and the charts show
     warnings: list[str] = field(default_factory=list)
     logarithmic: bool = False  # sweep: the scale of the charts
+    figure_titles: dict[str, str] = field(default_factory=dict)  # key → title, in the order of the certificate
+    draw: Callable[[Path], dict[str, Path]] | None = None  # draws the charts (PNG) in a folder
+
+    def place_figure(self, key: str, value: Any) -> None:
+        """The chart ``key`` in the context: ``figuras.<key>`` (cable) or ``imagen`` of the figure ``key`` (coupler)."""
+        figures = self.context.get("figuras")
+        if isinstance(figures, dict):
+            figures[key] = value
+        else:
+            for item in figures or []:
+                if item.get("clave") == key:
+                    item["imagen"] = value
 
 
 # ── formats of the certificate ──────────────────────────────────────────────
@@ -356,9 +371,9 @@ def report_tables(library: Library, record: TestRecord) -> ReportTables:
 
 
 def certificate_problem(record: TestRecord) -> str | None:
-    """Why a test cannot give a certificate of a cable (None if it can)."""
-    if record.algorithm != "vna_2_puertos":
-        return "El certificado de cables es para los ensayos de 2 puertos (parámetros S → .s2p)"
+    """Why a test cannot give a certificate (None if it can): those of cables and of directional couplers."""
+    if record.algorithm not in REPORT_TEMPLATES:
+        return "El certificado es para los ensayos de cables (2 puertos, parámetros S → .s2p) y de acopladores direccionales"
     if record.folder is None:
         return "El ensayo no tiene carpeta"
     if record.status not in ("completado", "verificacion_fallida"):
@@ -372,25 +387,41 @@ def default_reference(record: TestRecord, eut_reference: str | None = None) -> s
     return f"{base}_{record.started:%Y_%m}"
 
 
-def prepare_certificate(
+def _changes(service: Service | None, version: int, issued: str) -> list[dict[str, str]]:
+    """The rows of «Control de cambios»: the versions of the report of the service and this one."""
+    rows = []
+    for item in sorted(service.reports, key=lambda r: r.version) if service is not None else []:
+        if item.version < version:
+            rows.append(_change(item.version, day(item.issued)))
+    rows.append(_change(version, issued))
+    return rows
+
+
+def _change(version: int, issued: str) -> dict[str, str]:
+    return {
+        "edicion": str(version),
+        "fecha": issued,
+        "modificada": "-" if version <= 1 else str(version - 1),
+        "modificacion": "Nuevo documento." if version <= 1 else "Nueva calibración del equipo.",
+    }
+
+
+LIMITATIONS_TITLE = "El equipo es apto para su uso con las siguientes limitaciones:"
+LIMITATIONS_TITLE_FAILED = "Limitaciones de uso consideradas en la evaluación (el equipo no cumple con ellas):"
+
+
+def common_context(
     library: Library,
     record: TestRecord,
-    reference: str | None = None,
-    report_date: date | None = None,
-) -> Certificate:
-    """The data of the certificate of the cable of ``record``, with what is missing in ``warnings``."""
-    problem = certificate_problem(record)
-    if problem:
-        raise ReportError(problem)
-    tables = _tables(library, record)
-    settings, spec, k, results, span = tables.settings, tables.spec, tables.k, tables.results, tables.span
-    criteria = span
-    if spec is not None and spec.nominal_range is not None:
-        low, high = max(span.start, spec.nominal_range.start), min(span.stop, spec.nominal_range.stop)
-        criteria = FrequencyRange(low, high) if high > low else span
+    settings: ReportSettings,
+    k: float,
+    reference: str | None,
+    report_date: date | None,
+    warnings: list[str],
+) -> dict[str, Any]:
+    """What every certificate has: cover, dates, equipment, ambient conditions, changes and limitations of use."""
     eut = _eut(library, record)
     service = library.service_of_record(record)
-    warnings = []
     if service is None and eut["referencia"] == eut["id"] and not LE_PATTERN.match(eut["id"]):
         warnings.append(f"El EUT «{eut['id']}» no tiene referencia de inventario (LENNNN.NNN)")
     if service is not None and service.reports:
@@ -408,10 +439,6 @@ def prepare_certificate(
         warnings.append("Faltan las condiciones ambientales del ensayo (fichero de la sonda TPH)")
     if record.uncertainty.get("estado") == "pendiente":
         warnings.append("La incertidumbre está pendiente: calculada sin la componente de temperatura")
-    if not tables.uncertainty:
-        warnings.append("El ensayo no tiene incertidumbre calculada")
-    if spec is None:
-        warnings.append("El modelo del cable no tiene especificación por fórmula: sin límites")
     if not settings.procedure:
         warnings.append("La plantilla de ensayo no indica el procedimiento de calibración (informe.procedimiento)")
     if not settings.interval:
@@ -419,10 +446,14 @@ def prepare_certificate(
     finished = record.finished.date() if record.finished else record.started.date()
     started = record.started.date()
     reference = (reference or "").strip() or (service.reference if service is not None else default_reference(record, eut["referencia"]))
-    context: dict[str, Any] = {
+    version = service.next_version() if service is not None else 1
+    issued = day(report_date or date.today())
+    limitations = limitations_of(record.limitations)
+    verdict = with_limitations(record.verdict, limitations)
+    return {
         "referencia_certificado": reference,
-        "version_informe": str(service.next_version()) if service is not None else "1",
-        "fecha_informe": day(report_date or date.today()),
+        "version_informe": str(version),
+        "fecha_informe": issued,
         "fecha_calibracion": day(started) if finished == started else f"{day(started)} – {day(finished)}",
         "eut": eut,
         "intervalo": settings.interval or NONE,
@@ -430,20 +461,71 @@ def prepare_certificate(
         "k": f"{k:g}",
         "nivel_confianza": confidence_level(k),
         "equipos": equipment,
-        "rango": {"inicio": format_frequency(span.start), "fin": format_frequency(span.stop)},
-        "rango_criterios": {"inicio": format_frequency(criteria.start), "fin": format_frequency(criteria.stop)},
-        **_tolerances(spec),
-        "cable": _cable(spec),
-        "nota_vswr": vswr_note(spec, criteria) if spec is not None else "El modelo del cable no declara el VSWR de sus conectores.",
         "ambiente": _ambient(record),
-        "figuras": {key: f"[Gráfica: {title}]" for key, title in FIGURES.items()},  # the PNG, when it is generated
-        "resultado_final": VERDICTS.get(str(record.verdict), str(record.verdict or NONE)),
-        **tables.rows,
+        "cambios": _changes(service, version, issued),
+        "limitaciones": [item.text(record.algorithm) for item in limitations],
+        "limitaciones_titulo": {"PASA_CON_LIMITACIONES": LIMITATIONS_TITLE, "FALLA": LIMITATIONS_TITLE_FAILED}.get(
+            str(verdict), "Limitaciones de uso consideradas en la evaluación:"
+        ),
+        "resultado_final": VERDICTS.get(str(verdict), str(verdict or NONE)),
     }
-    path = library.root / settings.template_path
-    if not path.is_file():
-        path = library.root / DEFAULT_REPORT_TEMPLATE
-    return Certificate(context, reference, path, results, warnings, tables.logarithmic)
+
+
+def template_file(library: Library, settings: ReportSettings, algorithm: str | None) -> Path:
+    """The Word template: that of the test template, or the one of the library for the algorithm."""
+    default = REPORT_TEMPLATES.get(str(algorithm), DEFAULT_REPORT_TEMPLATE)
+    path = library.root / (settings.template or default)
+    return path if path.is_file() else library.root / default
+
+
+def prepare_certificate(
+    library: Library,
+    record: TestRecord,
+    reference: str | None = None,
+    report_date: date | None = None,
+) -> Certificate:
+    """The data of the certificate of ``record`` (a cable or a directional coupler), with what is missing in ``warnings``."""
+    problem = certificate_problem(record)
+    if problem:
+        raise ReportError(problem)
+    if record.algorithm == "vna_acoplador":
+        from calelektra.procedures.coupler_report import prepare_coupler_certificate
+
+        return prepare_coupler_certificate(library, record, reference, report_date)
+    tables = _tables(library, record)
+    settings, spec, k, results, span = tables.settings, tables.spec, tables.k, tables.results, tables.span
+    criteria = span
+    if spec is not None and spec.nominal_range is not None:
+        low, high = max(span.start, spec.nominal_range.start), min(span.stop, spec.nominal_range.stop)
+        criteria = FrequencyRange(low, high) if high > low else span
+    warnings: list[str] = []
+    context = common_context(library, record, settings, k, reference, report_date, warnings)
+    if not tables.uncertainty:
+        warnings.append("El ensayo no tiene incertidumbre calculada")
+    if spec is None:
+        warnings.append("El modelo del cable no tiene especificación por fórmula: sin límites")
+    context.update(
+        {
+            "rango": {"inicio": format_frequency(span.start), "fin": format_frequency(span.stop)},
+            "rango_criterios": {"inicio": format_frequency(criteria.start), "fin": format_frequency(criteria.stop)},
+            **_tolerances(spec),
+            "cable": _cable(spec),
+            "nota_vswr": vswr_note(spec, criteria) if spec is not None else "El modelo del cable no declara el VSWR de sus conectores.",
+            "figuras": {key: f"[Gráfica: {title}]" for key, title in FIGURES.items()},  # the PNG, when it is generated
+            **tables.rows,
+        }
+    )
+    logarithmic = tables.logarithmic
+    return Certificate(
+        context,
+        context["referencia_certificado"],
+        template_file(library, settings, record.algorithm),
+        results,
+        warnings,
+        logarithmic,
+        figure_titles=dict(FIGURES),
+        draw=lambda folder: certificate_figures(results, folder, logarithmic),
+    )
 
 
 def figures_folder(certificate: Path) -> Path:
@@ -489,20 +571,19 @@ def generate_certificate(
     target.parent.mkdir(parents=True, exist_ok=True)
     charts = dict(figures or {})
     folder = figures_folder(target)
-    if any(key not in charts for key in FIGURES):
+    if certificate.draw is not None and any(key not in charts for key in certificate.figure_titles):
         try:
-            drawn = certificate_figures(certificate.results, folder, certificate.logarithmic)
+            drawn = certificate.draw(folder)
         except (FiguresUnavailable, OSError) as exc:
             certificate.warnings.append(f"Sin gráficas: {exc}")
         else:
             charts = {**drawn, **charts}
     document = DocxTemplate(str(certificate.template))
-    pictures = certificate.context["figuras"]
-    for key in FIGURES:
+    for key, title in certificate.figure_titles.items():
         if key in charts:
-            pictures[key] = InlineImage(document, str(charts[key]), width=Mm(FIGURE_WIDTH_MM))
+            certificate.place_figure(key, InlineImage(document, str(charts[key]), width=Mm(FIGURE_WIDTH_MM)))
         else:
-            pictures[key] = Listing(f"\n{pictures[key]}\n")  # on its own line, as the chart it stands for
+            certificate.place_figure(key, Listing(f"\n[Gráfica: {title}]\n"))  # on its own line, as the chart it stands for
     try:
         document.render(certificate.context, autoescape=True)
         document.save(str(target))

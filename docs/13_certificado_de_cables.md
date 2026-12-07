@@ -96,6 +96,8 @@ Cambios respecto al original:
 | Saltos de página manuales | «Salto de página anterior» en «Requisitos de calibración», «Resultados» y la tabla Rev: una tabla más larga ya no deja una página en blanco |
 | Numeración guardada de las figuras y tablas (Figura 5 dos veces, Tablas 5 y 5) | Figuras 1 – 5 y Tablas 1 – 5 |
 | La tabla Rev decía «Pérdida de inserción Fwd (dB)» | «Pérdida de inserción Rev (dB)» |
+| Control de cambios: una fila fija; «Edición» fija en el encabezado (0.16) | Una fila por versión del informe (`cambios`) y la versión del informe en el encabezado |
+| — (0.16) | Bloque «Limitaciones de uso» antes de «Comentarios», solo si el ensayo tiene limitaciones ([`20_acopladores_y_limitaciones.md`](20_acopladores_y_limitaciones.md) §7) |
 
 - **Editar la plantilla:** el laboratorio puede editarla en Word manteniendo las etiquetas. Cada etiqueta debe quedar entera, con el mismo formato.
 - **Otra plantilla:** una plantilla de ensayo puede usar otra con `informe.plantilla`, relativa a la biblioteca. Si no existe, se usa la de la biblioteca.
@@ -121,7 +123,7 @@ informe:
 | `frecuencias` | Filas de las tablas: un número n o una lista (§3.5). Por defecto, 21 |
 | `sonda_ambiental` | Equipo de la sonda de las condiciones ambientales; va en la tabla de equipos |
 
-- **Editor:** están en la tarjeta **«Certificado de calibración (cables)»** del editor de plantillas de ensayo, visible en los ensayos de parámetros S. La tarjeta recuerda el suavizado, que no es un ajuste.
+- **Editor:** están en la tarjeta **«Certificado de calibración»** del editor de plantillas de ensayo, visible en los ensayos de parámetros S y, desde 0.16, en los de acopladores (con `informes/certificado_acoplador.docx` como plantilla por defecto, docs/20 §6). La tarjeta recuerda el suavizado, que no es un ajuste.
 - **Claves de 0.10.1:** `apertura_retardo` y `suavizado_pct` se leen y se ignoran; al guardar la plantilla desaparecen.
 
 ![Ajustes del certificado en el editor de plantillas de ensayo](capturas/v10/07d_plantilla_certificado.png)
@@ -132,6 +134,8 @@ informe:
 |---|---|---|
 | `referencia_certificado` | «Ref.» y título | El diálogo |
 | `fecha_informe` | Fecha del informe (dd/mm/aaaa) | El diálogo |
+| `version_informe` | Edición del informe (1, 2…) en el encabezado | El servicio: una segunda calibración del mes es otra versión |
+| `cambios[]`: `edicion`, `fecha`, `modificada`, `modificacion` | Control de cambios: «Nuevo documento.» en la 1 y «Nueva calibración del equipo.» en las siguientes | Los informes del servicio |
 | `eut.referencia`, `eut.instrumento`, `eut.fabricante`, `eut.modelo`, `eut.serie` | Portada y encabezado | El EUT del registro: referencia, denominación, fabricante y modelo de su modelo, nº de serie |
 | `fecha_calibracion` | Fecha del ensayo; dos fechas si empezó y acabó en días distintos | Registro |
 | `intervalo`, `procedimiento` | — | `informe` de la plantilla de ensayo |
@@ -145,7 +149,8 @@ informe:
 | `ambiente.temperatura`, `.humedad`, `.presion` (`min`, `max`) | Condiciones ambientales; presión en Pa | Condiciones del registro (sonda TPH) |
 | `figuras.vswr_fwd`, `.vswr_rev`, `.perdida_fwd`, `.perdida_rev`, `.retardo` | Figuras 1 a 5 | Las gráficas del ensayo (§4) |
 | `fwd[]`, `rev[]`: `frecuencia`, `vswr`, `u_vswr`, `limite_vswr`, `perdida`, `u_perdida`, `limite_perdida`, `retardo`, `u_retardo` (y `frecuencia_medida`, `pasa`) | Tablas Fwd y Rev | §1, en las frecuencias del certificado (§3.5) |
-| `resultado_final` | PASA, FALLA, NO EVALUADO… | Veredicto del registro |
+| `limitaciones[]`, `limitaciones_titulo` | Bloque «Limitaciones de uso»: una frase por limitación y su título («El equipo es apto para su uso con las siguientes limitaciones:») | `limitaciones` del registro (docs/20 §7) |
+| `resultado_final` | PASA, PASA CON LIMITACIONES, FALLA, NO EVALUADO… | Veredicto del registro |
 
 - **Formatos, como en la plantilla del laboratorio:**
   - columnas de VSWR con 4 decimales y sin ceros finales (1.0748, 1.386);

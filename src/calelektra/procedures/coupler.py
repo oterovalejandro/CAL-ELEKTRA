@@ -1,46 +1,74 @@
-"""Directional coupler: quantities from the measured port pairs and pass / fail against its nominal values.
+"""Directional coupler: its quantities from the measured port pairs, its specification and its pass / fail.
 
-Ports In, Out, Coupl. Fwd (coupled forward) and Coupl. Rev (coupled reverse;
-the isolated port of a single coupler). Each measured pair (port on P1, port
-on P2) gives a 2 × 2 S matrix with the other two ports terminated in 50 Ω.
-From the pairs, in dB and as positive losses:
+Ports In, Out, Coupl. Fwd (coupled port of the forward wave) and Coupl. Rev
+(coupled port of the reflected wave; the isolated port of a single coupler).
+Each measured pair (port on P1, port on P2) gives a 2 × 2 S matrix with the
+other two ports terminated in 50 Ω. As the laboratory (``docs/20``):
 
-* pérdidas de inserción  IL = −|S(Out ← In)|
-* acoplamiento           C  = −|S(Coupl. Fwd ← In)|
-* aislamiento            I  = −|S(Coupl. Fwd ← Out)| (or −|S(Coupl. Rev ← In)| if that pair is measured instead)
-* directividad           D  = I − C
-* pérdidas de retorno    RL = the worst of the return losses of In and Out
+====================  ====================  ===============================================
+pair (P1 – P2)        what it gives          traces
+====================  ====================  ===============================================
+In – Out              main line             S21 = IL Fwd, S12 = IL Rev, S11 / S22 = VSWR In / Out,
+                                            group delay of S21
+In – Coupl. Fwd       coupling Fwd          S21 = coupling Fwd, S22 = VSWR Coupl. Fwd
+Out – Coupl. Rev      coupling Rev          S21 = coupling Rev, S22 = VSWR Coupl. Rev
+In – Coupl. Rev       isolation             S21 = coupling + directivity (both at Coupl. Rev)
+====================  ====================  ===============================================
 
-The return loss of each port comes from one measurement: In and Out from the
-In–Out pair (each of them is measured in two pairs), the other ports from
-the first pair that measures them. The transmission loss (TL) of each pair
-is −|S21|: from its port on P1 to its port on P2.
+The directivity is the isolation minus the coupling Rev (D = C_rev − I in dB of
+S21, both measured at Coupl. Rev), with U_D = √(U_I² + U_C²). A test of
+0.8–0.15 measured the isolation Out → Coupl. Fwd: then D = C_fwd − I. The VSWR
+of each port comes from one measurement (In and Out from the main line), with
+U_VSWR = 2·U_ρ/(1 − ρ)², U_ρ = ρ·ln10/20·U_dB; the uncertainty of a
+transmission is that of its S-parameter, U_τ = U_φ/(360°·f) that of the delay.
 
-The nominal values come from the fields of the model of the coupler
-(``acoplamiento_nominal_db`` ± ``tolerancia_acoplamiento_db``,
-``perdidas_insercion_max_db``, ``aislamiento_min_db``,
-``directividad_min_db``, ``perdidas_retorno_min_db``) and are evaluated
-inside its nominal frequency range. The margin is positive when a point
-passes.
+The specification (``CouplerSpecification``) is that of the manufacturer, in
+positive dB and VSWR, by bands or at single frequencies (``core/bands.py``):
+coupling window (minimum and maximum, or nominal ± tolerance), maximum insertion
+loss, minimum directivity, minimum isolation (by default the minimum coupling
+plus the minimum directivity, as the certificates of the laboratory), maximum
+VSWR of the main line and of the coupled ports. A tolerance of the test template
+widens the coupling, the insertion loss and the isolation. In the sign of the
+S-parameters (dB, negative):
+
+    −(C_max + t) ≤ C_fwd, C_rev ≤ −(C_min − t)     IL_fwd, IL_rev ≥ −(IL_max + t)
+    I ≤ −(I_min − t)                                 D ≥ D_min       VSWR ≤ VSWR_max
+
+Each point of the frequency range of use (the nominal range of the coupler,
+inside the frequencies of the test) is compared with its limit; the margin is
+positive when it passes. Points, ports or traces under a limitation of use
+(``procedures/limitations.py``) are not evaluated.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import math
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from typing import Any
 
 import numpy as np
 
 from calelektra.catalog.model import LEGACY_COUPLER_PORTS
+from calelektra.core.bands import BandValues
 from calelektra.core.frequency import FrequencyRange
+from calelektra.core.networks import group_delay, smoothed
 from calelektra.core.units import format_frequency
 from calelektra.procedures.model import COUPLER_PORTS
 from calelektra.procedures.results import db
 
 IN, OUT, FWD, REV = COUPLER_PORTS
+LN10_20 = math.log(10) / 20
 
 
+# ── pairs ──────────────────────────────────────────────────────────────────
 def pair_name(first: str, second: str) -> str:
     return f"{first}-{second}"
+
+
+def pair_ports(name: str) -> tuple[str, str]:
+    first, _, second = name.partition("-")
+    return first, second
 
 
 def current_pair_name(name: str) -> str:
@@ -51,30 +79,22 @@ def current_pair_name(name: str) -> str:
     return name
 
 
-@dataclass
-class CouplerQuantity:
-    key: str
-    name: str
-    symbol: str
-    values: np.ndarray | None  # dB; None: the pairs measured do not give it
+TRANSMISSION_SYMBOLS = {
+    frozenset({IN, OUT}): "IL",
+    frozenset({IN, FWD}): "C",
+    frozenset({OUT, REV}): "C",
+    frozenset({OUT, FWD}): "I",
+    frozenset({IN, REV}): "I",
+}
 
 
-def _transmission(data: dict[str, np.ndarray], source: str, target: str) -> np.ndarray | None:
-    """S(target ← source) from the pair that has both ports."""
-    if pair_name(source, target) in data:
-        return data[pair_name(source, target)][:, 1, 0]
-    if pair_name(target, source) in data:
-        return data[pair_name(target, source)][:, 0, 1]
-    return None
-
-
-def pair_ports(name: str) -> tuple[str, str]:
-    first, _, second = name.partition("-")
-    return first, second
+def transmission_symbol(name: str) -> str | None:
+    """IL, C or I: the quantity of the coupler given by the transmission of the pair (``None``: none)."""
+    return TRANSMISSION_SYMBOLS.get(frozenset(pair_ports(name)))
 
 
 def return_loss_sources(names: list[str]) -> dict[str, tuple[str, int]]:
-    """Port → (pair, 0 or 1: its position in the pair) whose reflection gives the return loss of the port.
+    """Port → (pair, 0 or 1: its position in the pair) whose reflection gives the VSWR of the port.
 
     In and Out come from the In–Out pair when it is measured; every other port (and In or Out
     without that pair) from the first measured pair that has it.
@@ -90,192 +110,580 @@ def return_loss_sources(names: list[str]) -> dict[str, tuple[str, int]]:
     return sources
 
 
-def port_return_losses(data: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
+def port_return_losses(data: Mapping[str, np.ndarray]) -> dict[str, np.ndarray]:
     """Return loss (dB, positive) of each port measured, from the pair given by :func:`return_loss_sources`."""
-    losses = {}
-    for port, (name, index) in return_loss_sources(list(data)).items():
-        losses[port] = -db(data[name][:, index, index])
-    return losses
+    return {port: -db(data[name][:, index, index]) for port, (name, index) in return_loss_sources(list(data)).items()}
 
 
-TRANSMISSION_SYMBOLS = {
-    frozenset({IN, OUT}): "IL",
-    frozenset({IN, FWD}): "C",
-    frozenset({OUT, FWD}): "I",
-    frozenset({IN, REV}): "I",
-}
-
-
-def transmission_symbol(name: str) -> str | None:
-    """IL, C or I: the quantity of the coupler given by the transmission of the pair (``None``: none)."""
-    return TRANSMISSION_SYMBOLS.get(frozenset(pair_ports(name)))
-
-
-def pair_transmission_losses(data: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
+def pair_transmission_losses(data: Mapping[str, np.ndarray]) -> dict[str, np.ndarray]:
     """Transmission loss (dB, positive) of each pair: −|S21|, from its port on P1 to its port on P2."""
     return {name: -db(s[:, 1, 0]) for name, s in data.items()}
 
 
-def coupler_quantities(data: dict[str, np.ndarray]) -> list[CouplerQuantity]:
-    """Insertion loss, coupling, isolation, directivity and return loss (dB) from the measured pairs."""
+def _transmission(names: list[str], source: str, target: str) -> tuple[str, str] | None:
+    """(pair, parameter) of S(target ← source): S21 of «source-target», S12 of «target-source»."""
+    if pair_name(source, target) in names:
+        return pair_name(source, target), "S21"
+    if pair_name(target, source) in names:
+        return pair_name(target, source), "S12"
+    return None
 
-    def loss(trace: np.ndarray | None) -> np.ndarray | None:
-        return None if trace is None else -db(trace)
 
-    insertion = loss(_transmission(data, IN, OUT))
-    coupling = loss(_transmission(data, IN, FWD))
-    isolation = loss(_transmission(data, OUT, FWD))
-    if isolation is None:
-        isolation = loss(_transmission(data, IN, REV))
-    directivity = isolation - coupling if isolation is not None and coupling is not None else None
-    ports = port_return_losses(data)
-    reflections = [ports[port] for port in (IN, OUT) if port in ports]
-    return_loss = np.min(reflections, axis=0) if reflections else None
-    return [
-        CouplerQuantity("perdidas_insercion", "Pérdidas de inserción", "IL", insertion),
-        CouplerQuantity("acoplamiento", "Acoplamiento", "C", coupling),
-        CouplerQuantity("aislamiento", "Aislamiento", "I", isolation),
-        CouplerQuantity("directividad", "Directividad", "D", directivity),
-        CouplerQuantity("perdidas_retorno", "Pérdidas de retorno", "RL", return_loss),
-    ]
+# ── quantities ─────────────────────────────────────────────────────────────
+@dataclass
+class CouplerTrace:
+    """A quantity of the coupler at each frequency, with its expanded uncertainty (NaN where there is none)."""
+
+    key: str  # vswr_in, vswr_out, vswr_cpl_fwd, vswr_cpl_rev, il_fwd, il_rev, cpl_fwd, cpl_rev, iso, dir, delay
+    name: str
+    unit: str  # «» (VSWR), «dB» or «ns»
+    values: np.ndarray
+    uncertainty: np.ndarray
+    source: str  # where it comes from: «S11 de In-Out»
+    phase: np.ndarray | None = None  # degrees, of a transmission
+    phase_uncertainty: np.ndarray | None = None
+
+    @property
+    def shown(self) -> np.ndarray:
+        """As the tables and the charts show it: the VSWR smoothed over 1 % of the points (the delay already is)."""
+        return smoothed(self.values) if self.key.startswith("vswr") else self.values
+
+
+TRACE_NAMES = {
+    "vswr_in": ("VSWR puerto In", ""),
+    "vswr_out": ("VSWR puerto Out", ""),
+    "vswr_cpl_fwd": ("VSWR puerto Coupl. Fwd", ""),
+    "vswr_cpl_rev": ("VSWR puerto Coupl. Rev", ""),
+    "il_fwd": ("Pérdida de inserción Fwd", "dB"),
+    "il_rev": ("Pérdida de inserción Rev", "dB"),
+    "cpl_fwd": ("Acoplamiento Fwd", "dB"),
+    "cpl_rev": ("Acoplamiento Rev", "dB"),
+    "iso": ("Aislamiento (acoplamiento + directividad)", "dB"),
+    "dir": ("Directividad", "dB"),
+    "delay": ("Desfase de grupo de la línea principal", "ns"),
+}
+PORT_TRACES = {IN: "vswr_in", OUT: "vswr_out", FWD: "vswr_cpl_fwd", REV: "vswr_cpl_rev"}
+
+
+def _uncertainty_of(uncertainty: Mapping[str, Any] | None, pair: str, parameter: str, points: int) -> tuple[np.ndarray, np.ndarray]:
+    """(U dB, U °) of a parameter of a pair: ``TraceUncertainty`` or (U dB, U °); NaN without uncertainty."""
+    trace = ((uncertainty or {}).get(pair) or {}).get(parameter)
+    if trace is None:
+        return np.full(points, np.nan), np.full(points, np.nan)
+    if hasattr(trace, "magnitude_db"):
+        u_db, u_deg = trace.magnitude_db, trace.phase_deg
+    else:
+        u_db, u_deg = trace
+    u_db, u_deg = np.asarray(u_db, dtype=float), np.asarray(u_deg, dtype=float)
+    if len(u_db) != points:
+        return np.full(points, np.nan), np.full(points, np.nan)
+    return u_db, u_deg
+
+
+INDEX = {"S11": (0, 0), "S21": (1, 0), "S12": (0, 1), "S22": (1, 1)}
+
+
+def coupler_traces(
+    frequencies: np.ndarray, data: Mapping[str, np.ndarray], uncertainty: Mapping[str, Mapping[str, Any]] | None = None
+) -> dict[str, CouplerTrace]:
+    """The quantities of the coupler that the measured pairs give (all of them on the frequencies of the test)."""
+    f = np.asarray(frequencies, dtype=float)
+    data = {current_pair_name(name): np.asarray(s) for name, s in data.items()}
+    uncertainty = {current_pair_name(name): value for name, value in (uncertainty or {}).items()}
+    names = list(data)
+    points = len(f)
+    traces: dict[str, CouplerTrace] = {}
+
+    def add(key: str, values: np.ndarray, u: np.ndarray, source: str, phase=None, phase_u=None) -> None:
+        name, unit = TRACE_NAMES[key]
+        traces[key] = CouplerTrace(key, name, unit, np.asarray(values, dtype=float), np.asarray(u, dtype=float), source, phase, phase_u)
+
+    with np.errstate(divide="ignore", invalid="ignore"):
+        for port, (pair, index) in return_loss_sources(names).items():
+            parameter = f"S{index + 1}{index + 1}"
+            rho = np.abs(data[pair][:, index, index])
+            u_db, _ = _uncertainty_of(uncertainty, pair, parameter, points)
+            u_rho = rho * LN10_20 * u_db
+            vswr = np.where(rho < 1, (1 + rho) / (1 - rho), np.inf)
+            add(PORT_TRACES[port], vswr, 2 * u_rho / (1 - rho) ** 2, f"{parameter} de {pair}")
+        for key, source, target in (("il_fwd", IN, OUT), ("il_rev", OUT, IN), ("cpl_fwd", IN, FWD), ("cpl_rev", OUT, REV), ("iso", IN, REV)):
+            found = _transmission(names, source, target)
+            if found is None and key == "iso":
+                found = _transmission(names, OUT, FWD)  # the isolation at Coupl. Fwd (tests of 0.8 – 0.15)
+            if found is None:
+                continue
+            pair, parameter = found
+            values = data[pair][:, INDEX[parameter][0], INDEX[parameter][1]]
+            u_db, u_deg = _uncertainty_of(uncertainty, pair, parameter, points)
+            add(key, db(values), u_db, f"{parameter} de {pair}", np.degrees(np.angle(values)), u_deg)
+        if "iso" in traces:
+            at_rev = traces["iso"].source.endswith(pair_name(IN, REV)) or traces["iso"].source.endswith(pair_name(REV, IN))
+            coupling = traces.get("cpl_rev" if at_rev else "cpl_fwd")
+            if coupling is not None:
+                add(
+                    "dir",
+                    coupling.values - traces["iso"].values,
+                    np.sqrt(traces["iso"].uncertainty ** 2 + coupling.uncertainty ** 2),
+                    f"{traces['iso'].name.split(' (')[0]} − {coupling.name.lower()}",
+                )
+        main = _transmission(names, IN, OUT)
+        if main is not None and points >= 3:
+            pair, parameter = main
+            values = data[pair][:, INDEX[parameter][0], INDEX[parameter][1]]
+            _, u_deg = _uncertainty_of(uncertainty, pair, parameter, points)
+            add("delay", group_delay(f, values) * 1e9, np.where(f > 0, u_deg / (360.0 * f) * 1e9, np.nan), f"{parameter} de {pair}")
+    return traces
+
+
+# ── specification ──────────────────────────────────────────────────────────
+SPEC_FIELDS = {
+    "acoplamiento_min_db": "coupling_min",
+    "acoplamiento_max_db": "coupling_max",
+    "tolerancia_acoplamiento_db": "coupling_tolerance",
+    "perdidas_insercion_max_db": "insertion_loss_max",
+    "directividad_min_db": "directivity_min",
+    "aislamiento_min_db": "isolation_min",
+    "vswr_linea_principal_max": "vswr_main_max",
+    "vswr_acoplados_max": "vswr_coupled_max",
+}
+COUPLER_FIELDS = ("acoplamiento_nominal_db", *SPEC_FIELDS, "perdidas_retorno_min_db")
+EXTRA_TOLERANCE = "tolerancia_adicional_db"  # of the test template: widens the coupling, the IL and the isolation
+
+
+def _bands(value: Any) -> BandValues | None:
+    if value is None or value == "":
+        return None
+    return BandValues.parse(value)
+
+
+def vswr_of_return_loss(return_loss_db: float) -> float:
+    gamma = 10 ** (-return_loss_db / 20)
+    return (1 + gamma) / (1 - gamma)
 
 
 @dataclass
-class CouplerLimit:
-    key: str
-    criterion: str  # maximo | minimo | tolerancia
-    value: float
-    tolerance: float | None = None
+class CouplerSpecification:
+    """The specification of the manufacturer (positive dB, VSWR) and the tolerance added by the test template."""
+
+    nominal_coupling: float | None = None
+    coupling_min: BandValues | None = None
+    coupling_max: BandValues | None = None
+    coupling_tolerance: BandValues | None = None
+    insertion_loss_max: BandValues | None = None
+    directivity_min: BandValues | None = None
+    isolation_min: BandValues | None = None
+    vswr_main_max: BandValues | None = None
+    vswr_coupled_max: BandValues | None = None
+    extra_tolerance_db: float = 0.0
+    nominal_range: FrequencyRange | None = None  # where it is evaluated
+    problems: list[str] = field(default_factory=list)
+
+    @classmethod
+    def from_fields(cls, fields: Mapping[str, Any], extra_tolerance_db: float | None = None, nominal_range: FrequencyRange | None = None) -> CouplerSpecification:
+        spec = cls(extra_tolerance_db=float(extra_tolerance_db or 0.0), nominal_range=nominal_range)
+        nominal = fields.get("acoplamiento_nominal_db")
+        spec.nominal_coupling = float(nominal) if nominal is not None else None
+        for key, attribute in SPEC_FIELDS.items():
+            try:
+                setattr(spec, attribute, _bands(fields.get(key)))
+            except ValueError as exc:
+                spec.problems.append(f"«{key}»: {exc}")
+        legacy = fields.get("perdidas_retorno_min_db")  # before 0.16: one return loss for every port
+        if legacy is not None:
+            vswr = BandValues.single(round(vswr_of_return_loss(float(legacy)), 4))
+            spec.vswr_main_max = spec.vswr_main_max or vswr
+            spec.vswr_coupled_max = spec.vswr_coupled_max or vswr
+        if spec.coupling_tolerance is not None and spec.nominal_coupling is None and spec.coupling_min is None:
+            spec.problems.append("hay tolerancia del acoplamiento pero no acoplamiento nominal: no se evalúa el acoplamiento")
+        return spec
+
+    # ── limits ─────────────────────────────────────────────────────────────
+    def coupling_window(self) -> tuple[BandValues | None, BandValues | None]:
+        """Minimum and maximum coupling (dB): those given or, without them, the nominal ± the tolerance."""
+        low, high = self.coupling_min, self.coupling_max
+        if low is None and high is None and self.coupling_tolerance is not None and self.nominal_coupling is not None:
+            nominal = self.nominal_coupling
+            return self.coupling_tolerance.map(lambda t: nominal - t), self.coupling_tolerance.map(lambda t: nominal + t)
+        return low, high
+
+    def isolation_limit(self) -> BandValues | None:
+        """Minimum isolation (dB): the one given or the minimum coupling + the minimum directivity."""
+        if self.isolation_min is not None:
+            return self.isolation_min
+        low, _ = self.coupling_window()
+        if low is None or self.directivity_min is None:
+            return None
+        return _combine(low, self.directivity_min, lambda a, b: a + b)
+
+    @property
+    def empty(self) -> bool:
+        low, high = self.coupling_window()
+        return all(
+            item is None
+            for item in (low, high, self.insertion_loss_max, self.directivity_min, self.isolation_limit(), self.vswr_main_max, self.vswr_coupled_max)
+        )
+
+    @property
+    def has_points(self) -> bool:
+        """Some value is declared at single frequencies (the midpoint rule applies)."""
+        return any(
+            item is not None and item.points
+            for item in (*self.coupling_window(), self.insertion_loss_max, self.directivity_min, self.isolation_min, self.vswr_main_max, self.vswr_coupled_max)
+        )
+
+    def inside(self, frequencies: np.ndarray) -> np.ndarray:
+        f = np.asarray(frequencies, dtype=float)
+        if self.nominal_range is None:
+            return np.ones(len(f), dtype=bool)
+        return (f >= self.nominal_range.start * (1 - 1e-12)) & (f <= self.nominal_range.stop * (1 + 1e-12))
+
+    def limits(self, frequencies: np.ndarray) -> dict[str, np.ndarray]:
+        """Limits at each frequency, in the sign of the S-parameters (dB) and in VSWR; NaN where there is none."""
+        f = np.asarray(frequencies, dtype=float)
+        nan = np.full(len(f), np.nan)
+        t = self.extra_tolerance_db
+
+        def at(bands: BandValues | None) -> np.ndarray:
+            return bands.at(f) if bands is not None else nan.copy()
+
+        low, high = self.coupling_window()
+        isolation = self.isolation_limit()
+        out = {
+            "cpl_low": -(at(high) + t),  # the coupling Fwd / Rev (S21) ≥ this
+            "cpl_high": -(at(low) - t),  # … and ≤ this
+            "il_low": -(at(self.insertion_loss_max) + t),
+            "iso_high": -(at(isolation) - t),
+            "dir_low": at(self.directivity_min),
+            "vswr_main": at(self.vswr_main_max),
+            "vswr_coupled": at(self.vswr_coupled_max),
+        }
+        outside = ~self.inside(f)
+        for values in out.values():
+            values[outside] = np.nan
+        return out
+
+    # ── texts ──────────────────────────────────────────────────────────────
+    def criteria_lines(self, span: FrequencyRange | None = None) -> list[tuple[str, list[str]]]:
+        """The acceptance criteria as the certificates of the laboratory write them: (quantity, lines)."""
+        span = span or self.nominal_range
+        found: list[tuple[str, list[str]]] = []
+        low, high = self.coupling_window()
+        if self.coupling_min is None and self.coupling_max is None and self.coupling_tolerance is not None and self.nominal_coupling is not None:
+            found.append(("Acoplamiento", [f"{_n(self.nominal_coupling)} dB ± {_n(v)} dB {where}" for where, v in _pieces(self.coupling_tolerance, span)]))
+        elif low is not None or high is not None:
+            lines = [f"{_n(v)} dB mínimo {where}" for where, v in _pieces(low, span)] if low is not None else []
+            lines += [f"{_n(v)} dB máximo {where}" for where, v in _pieces(high, span)] if high is not None else []
+            found.append(("Acoplamiento", lines))
+        for label, bands, word in (
+            ("Pérdida de inserción", self.insertion_loss_max, "máximo"),
+            ("Directividad", self.directivity_min, "mínimo"),
+            ("Aislamiento", self.isolation_min, "mínimo"),
+        ):
+            if bands is not None:
+                found.append((label, [f"{_n(v, 2 if label == 'Pérdida de inserción' else 1)} dB {word} {where}" for where, v in _pieces(bands, span)]))
+        vswr = []
+        if self.vswr_main_max is not None:
+            vswr.append(f"Línea principal (entrada/salida): {_vswr_text(self.vswr_main_max, span)}")
+        if self.vswr_coupled_max is not None:
+            vswr.append(f"Puertos acoplados: {_vswr_text(self.vswr_coupled_max, span)}")
+        if vswr:
+            found.append(("VSWR máximo", vswr))
+        if self.extra_tolerance_db:
+            found.append(("Tolerancia adicional", [f"{_n(self.extra_tolerance_db)} dB sobre el acoplamiento, la pérdida de inserción y el aislamiento"]))
+        return found
 
     def describe(self) -> str:
-        if self.criterion == "tolerancia":
-            return f"{self.value:g} ± {self.tolerance:g} dB"
-        return f"{'≤' if self.criterion == 'maximo' else '≥'} {self.value:g} dB"
+        return "; ".join(f"{name}: {', '.join(lines)}" for name, lines in self.criteria_lines())
 
-    def margin(self, values: np.ndarray) -> np.ndarray:
-        if self.criterion == "maximo":
-            return self.value - values
-        if self.criterion == "minimo":
-            return values - self.value
-        return (self.tolerance or 0.0) - np.abs(values - self.value)
+    # ── record ─────────────────────────────────────────────────────────────
+    def to_record(self) -> dict[str, Any]:
+        """As the test record keeps it (``valores_nominales``)."""
+        data: dict[str, Any] = {"acoplamiento_nominal_db": self.nominal_coupling}
+        for key, attribute in SPEC_FIELDS.items():
+            value = getattr(self, attribute)
+            data[key] = value.to_yaml() if value is not None else None
+        if self.extra_tolerance_db:
+            data[EXTRA_TOLERANCE] = self.extra_tolerance_db
+        if self.nominal_range is not None:
+            data["rango_hz"] = [self.nominal_range.start, self.nominal_range.stop]
+        return {key: value for key, value in data.items() if value is not None}
 
-
-def coupler_limits(fields: dict[str, float | None]) -> dict[str, CouplerLimit]:
-    """Limits from the nominal values of the model (only those given)."""
-    limits: dict[str, CouplerLimit] = {}
-    if fields.get("perdidas_insercion_max_db") is not None:
-        limits["perdidas_insercion"] = CouplerLimit("perdidas_insercion", "maximo", float(fields["perdidas_insercion_max_db"]))
-    if fields.get("acoplamiento_nominal_db") is not None and fields.get("tolerancia_acoplamiento_db") is not None:
-        limits["acoplamiento"] = CouplerLimit(
-            "acoplamiento", "tolerancia", float(fields["acoplamiento_nominal_db"]), float(fields["tolerancia_acoplamiento_db"])
-        )
-    if fields.get("aislamiento_min_db") is not None:
-        limits["aislamiento"] = CouplerLimit("aislamiento", "minimo", float(fields["aislamiento_min_db"]))
-    if fields.get("directividad_min_db") is not None:
-        limits["directividad"] = CouplerLimit("directividad", "minimo", float(fields["directividad_min_db"]))
-    if fields.get("perdidas_retorno_min_db") is not None:
-        limits["perdidas_retorno"] = CouplerLimit("perdidas_retorno", "minimo", float(fields["perdidas_retorno_min_db"]))
-    return limits
-
-
-def nominal_values_record(limits: dict[str, CouplerLimit], nominal_range: FrequencyRange | None) -> dict:
-    """Nominal values used for the pass / fail, as kept in the test record (``valores_nominales``)."""
-    data: dict = {}
-    if nominal_range is not None:
-        data["rango_hz"] = [nominal_range.start, nominal_range.stop]
-    data["limites"] = [
-        {"magnitud": limit.key, "criterio": limit.criterion, "valor": limit.value}
-        | ({"tolerancia": limit.tolerance} if limit.tolerance is not None else {})
-        for limit in limits.values()
-    ]
-    return data
-
-
-def nominal_values_from_record(data: dict) -> tuple[dict[str, CouplerLimit], FrequencyRange | None]:
-    """Limits and nominal range kept in a test record (none in records before 0.8.3)."""
-    limits = {}
-    for item in data.get("limites", []):
+    @classmethod
+    def from_record(cls, data: Mapping[str, Any] | None) -> CouplerSpecification | None:
+        """The specification kept in a test record (that of 0.8.3 – 0.15, scalar limits, too)."""
+        if not data:
+            return None
+        span = data.get("rango_hz")
         try:
-            limit = CouplerLimit(str(item["magnitud"]), str(item["criterio"]), float(item["valor"]), item.get("tolerancia"))
-        except (KeyError, TypeError, ValueError):
-            continue
-        limits[limit.key] = limit
-    span = data.get("rango_hz")
-    try:
-        nominal_range = FrequencyRange(float(span[0]), float(span[1])) if span else None
-    except (TypeError, ValueError, IndexError):
-        nominal_range = None
-    return limits, nominal_range
+            nominal_range = FrequencyRange(float(span[0]), float(span[1])) if span else None
+        except (TypeError, ValueError, IndexError):
+            nominal_range = None
+        fields = dict(data)
+        for item in data.get("limites", []) or []:  # before 0.16
+            key, value = item.get("magnitud"), item.get("valor")
+            if key == "acoplamiento":
+                fields.update(acoplamiento_nominal_db=value, tolerancia_acoplamiento_db=item.get("tolerancia"))
+            elif key == "perdidas_insercion":
+                fields["perdidas_insercion_max_db"] = value
+            elif key in ("aislamiento", "directividad"):
+                fields[f"{key}_min_db"] = value
+            elif key == "perdidas_retorno":
+                fields["perdidas_retorno_min_db"] = value
+        return cls.from_fields(fields, data.get(EXTRA_TOLERANCE), nominal_range)
+
+
+def _combine(a: BandValues, b: BandValues, function) -> BandValues:
+    """``function`` of two values by bands, band by band (the edges of both)."""
+    edges = sorted({upper for item in (a, b) for upper in item.limits})
+    last_open = a.bands[-1][0] is None and b.bands[-1][0] is None
+    uppers: list[float | None] = list(edges) + ([None] if last_open else [])
+    bands = []
+    for upper in uppers:
+        probe = upper if upper is not None else (edges[-1] * 2 if edges else 1.0)
+        x, y = float(a.at([probe])[0]), float(b.at([probe])[0])
+        if math.isfinite(x) and math.isfinite(y):
+            bands.append((upper, function(x, y)))
+    return BandValues(tuple(bands)) if bands else BandValues.single(function(a.values[0], b.values[0]))
+
+
+def _n(value: float, digits: int = 1) -> str:
+    """The figures of a datasheet: «33», «37.5», «0.20» (point, as the criteria of the certificates)."""
+    text = f"{value:.{digits}f}"
+    if digits == 1:
+        text = text.rstrip("0").rstrip(".") if text.endswith(".0") else text
+    return text
+
+
+def _mhz(value: float) -> str:
+    return f"{value / 1e6:g} MHz"
+
+
+def _pieces(bands: BandValues, span: FrequencyRange | None) -> list[tuple[str, float]]:
+    """(where, value) of each band or point: «a 900 MHz», «en el rango 900 MHz a 1050 MHz», «en el rango de frecuencias de …»."""
+    if bands.points:
+        return [(f"a {_mhz(f)}", value) for f, value in bands.points]
+    if bands.is_single:
+        where = f"en el rango de frecuencias de {format_frequency(span.start)} a {format_frequency(span.stop)}" if span else ""
+        return [(where, bands.values[0])]
+    found, lower = [], span.start if span else 0.0
+    for upper, value in bands.bands:
+        top = upper if upper is not None else (span.stop if span else lower)
+        found.append((f"en el rango {_mhz(lower)} a {_mhz(top)}", value))
+        lower = top
+    return found
+
+
+def _vswr_text(bands: BandValues, span: FrequencyRange | None) -> str:
+    if bands.is_single:
+        return f"≤ {bands.values[0]:.2f}:1"
+    if bands.points:
+        return " y ".join(f"≤ {value:.2f}:1 a {_mhz(f)}" for f, value in bands.points)
+    parts, lower = [], span.start if span else 0.0
+    for upper, value in bands.bands:
+        top = upper if upper is not None else (span.stop if span else lower)
+        parts.append(f"≤ {value:.2f}:1 ({lower / 1e6:g}-{top / 1e6:g} MHz)")
+        lower = top
+    return " y ".join(parts)
+
+
+# ── pass / fail ────────────────────────────────────────────────────────────
+@dataclass(frozen=True)
+class Criterion:
+    key: str
+    name: str
+    unit: str
+    traces: tuple[tuple[str, str], ...]  # (label, trace)
+    limits: tuple[str, ...]  # one limit (with ``kind``) or two: the coupling window
+    kind: str  # minimo | maximo | ventana
+
+
+CRITERIA = (
+    Criterion("vswr_linea_principal", "VSWR de la línea principal", "", (("In", "vswr_in"), ("Out", "vswr_out")), ("vswr_main",), "maximo"),
+    Criterion("vswr_acoplados", "VSWR de los puertos acoplados", "", (("Coupl. Fwd", "vswr_cpl_fwd"), ("Coupl. Rev", "vswr_cpl_rev")), ("vswr_coupled",), "maximo"),
+    Criterion("perdida_insercion", "Pérdida de inserción", "dB", (("Fwd", "il_fwd"), ("Rev", "il_rev")), ("il_low",), "minimo"),
+    Criterion("acoplamiento", "Acoplamiento", "dB", (("Fwd", "cpl_fwd"), ("Rev", "cpl_rev")), ("cpl_low", "cpl_high"), "ventana"),
+    Criterion("aislamiento", "Aislamiento (acoplamiento + directividad)", "dB", (("I", "iso"),), ("iso_high",), "maximo"),
+    Criterion("directividad", "Directividad", "dB", (("D", "dir"),), ("dir_low",), "minimo"),
+)
 
 
 def _state(passed: bool | None) -> str:
     return "PASA" if passed else ("FALLA" if passed is False else "NO_EVALUADO")
 
 
+def _margin(values: np.ndarray, limits: list[np.ndarray], kind: str) -> np.ndarray:
+    with np.errstate(invalid="ignore"):
+        if kind == "minimo":
+            return values - limits[0]
+        if kind == "maximo":
+            return limits[0] - values
+        low = values - limits[0]
+        high = limits[1] - values
+        return np.where(np.isnan(low), high, np.where(np.isnan(high), low, np.minimum(low, high)))
+
+
+def _limit_text(criterion: Criterion, limits: list[np.ndarray], index: int) -> str:
+    unit = f" {criterion.unit}" if criterion.unit else ""
+    values = [limit[index] for limit in limits if np.isfinite(limit[index])]
+    return ", ".join(f"{value:.4g}" for value in values) + unit
+
+
 def evaluate_coupler(
-    frequencies: np.ndarray, quantities: list[CouplerQuantity], limits: dict[str, CouplerLimit], nominal_range: FrequencyRange | None
+    frequencies: np.ndarray, traces: Mapping[str, CouplerTrace], spec: CouplerSpecification, excluded: Mapping[str, np.ndarray] | None = None
 ) -> list[dict]:
-    """Pass / fail of each quantity with a nominal value, as entries of the test record (``evaluacion``)."""
-    inside = np.ones(len(frequencies), dtype=bool)
-    if nominal_range is not None:
-        inside = (frequencies >= nominal_range.start * (1 - 1e-12)) & (frequencies <= nominal_range.stop * (1 + 1e-12))
+    """Pass / fail of each criterion with a limit, as entries of the test record (``evaluacion``).
+
+    ``excluded``: trace → points not evaluated (a limitation of use: its port, its trace or a frequency range).
+    """
+    f = np.asarray(frequencies, dtype=float)
+    limits = spec.limits(f)
+    inside = spec.inside(f)
     entries = []
-    for quantity in quantities:
-        limit = limits.get(quantity.key)
-        if limit is None:
-            continue
-        entry = {"nombre": quantity.name, "criterio": f"{limit.describe()} (valor nominal del modelo)", "unidad": "dB"}
-        if quantity.values is None:
-            entry.update(resultado="NO_EVALUADO", parametros=[], detalle=[f"{quantity.name}: los pares medidos no la dan"])
-            entries.append(entry)
-            continue
-        valid = inside & np.isfinite(quantity.values)
-        margins = limit.margin(quantity.values[valid])
-        evaluated, failed = int(valid.sum()), int((margins < 0).sum())
-        passed = None if evaluated == 0 else failed == 0
-        worst = int(np.argmin(margins)) if evaluated else None
-        worst_margin = float(margins[worst]) if worst is not None else None
-        worst_frequency = float(frequencies[valid][worst]) if worst is not None else None
-        parameter = {
-            "parametro": quantity.symbol,
-            "resultado": _state(passed),
-            "margen_minimo": None if worst_margin is None else round(worst_margin, 4),
-            "frecuencia": None if worst_frequency is None else format_frequency(worst_frequency, decimal="."),
-            "evaluados": evaluated,
-            "fallos": failed,
-            "fuera_de_rango": int((~inside).sum()),
-        }
-        if passed is None:
-            text = f"{quantity.symbol}: ningún punto dentro del rango nominal del acoplador"
+    for criterion in CRITERIA:
+        arrays = [limits[key] for key in criterion.limits]
+        if not any(np.isfinite(array).any() for array in arrays):
+            continue  # the manufacturer does not declare it
+        parameters = []
+        details = []
+        for label, key in criterion.traces:
+            trace = traces.get(key)
+            if trace is None:
+                continue
+            values = trace.values
+            limited = np.asarray((excluded or {}).get(key, np.zeros(len(f), dtype=bool)), dtype=bool)
+            given = np.zeros(len(f), dtype=bool)
+            for array in arrays:
+                given |= np.isfinite(array)
+            valid = inside & given & np.isfinite(values) & ~limited
+            margins = _margin(values, arrays, criterion.kind)
+            evaluated = int(valid.sum())
+            failed = int((margins[valid] < 0).sum()) if evaluated else 0
+            passed = None if evaluated == 0 else failed == 0
+            parameter: dict[str, Any] = {
+                "parametro": label,
+                "traza": key,
+                "resultado": "LIMITADO" if evaluated == 0 and limited.any() else _state(passed),
+                "evaluados": evaluated,
+                "fallos": failed,
+                "fuera_de_rango": int((~inside).sum()),
+                "limitados": int((limited & inside).sum()),
+            }
+            if evaluated:
+                worst = int(np.flatnonzero(valid)[np.argmin(margins[valid])])
+                parameter.update(
+                    margen_minimo=round(float(margins[worst]), 4),
+                    frecuencia=format_frequency(float(f[worst]), decimal="."),
+                    valor=round(float(values[worst]), 4),
+                    limite=_limit_text(criterion, arrays, worst),
+                )
+                state = "pasa" if passed else f"FALLA en {failed} de {evaluated} puntos"
+                unit = f" {criterion.unit}" if criterion.unit else ""
+                details.append(
+                    f"{criterion.name} {label}: {state}; peor {values[worst]:.4f}{unit} a {format_frequency(float(f[worst]))} "
+                    f"(límite {parameter['limite']}, margen {margins[worst]:+.4f})"
+                )
+            elif limited.any():
+                details.append(f"{criterion.name} {label}: no se evalúa (limitación de uso)")
+            parameters.append(parameter)
+        states = [p["resultado"] for p in parameters]
+        if not parameters:
+            result = "NO_EVALUADO"
+            details.append(f"{criterion.name}: los pares medidos no la dan")
+        elif "FALLA" in states:
+            result = "FALLA"
+        elif "PASA" in states:
+            result = "PASA"
         else:
-            state = "pasa" if passed else f"FALLA en {failed} de {evaluated} puntos"
-            text = f"{quantity.symbol}: {state}; margen mínimo {worst_margin:+.3f} dB a {format_frequency(worst_frequency)}"
-            values = quantity.values[valid]
-            text += f"; medido {values.min():.3f} – {values.max():.3f} dB"
-        entry.update(
-            resultado=_state(passed),
-            margen_minimo=parameter["margen_minimo"],
-            parametros=[parameter],
-            detalle=[text],
+            result = "LIMITADO" if "LIMITADO" in states else "NO_EVALUADO"
+        margins_found = [p["margen_minimo"] for p in parameters if p.get("margen_minimo") is not None]
+        entries.append(
+            {
+                "nombre": criterion.name,
+                "clave": criterion.key,
+                "criterio": _criterion_text(spec, criterion.key) or criterion.name,
+                "unidad": criterion.unit,
+                "resultado": result,
+                "margen_minimo": min(margins_found) if margins_found else None,
+                "parametros": parameters,
+                "detalle": details,
+            }
         )
-        entries.append(entry)
     return entries
 
 
+def coupler_failures(frequencies: np.ndarray, traces: Mapping[str, CouplerTrace], spec: CouplerSpecification) -> dict[str, np.ndarray]:
+    """Trace → points that fail a criterion (inside the range of the specification): the proposals of limitations."""
+    f = np.asarray(frequencies, dtype=float)
+    limits = spec.limits(f)
+    inside = spec.inside(f)
+    found: dict[str, np.ndarray] = {}
+    for criterion in CRITERIA:
+        arrays = [limits[key] for key in criterion.limits]
+        given = np.zeros(len(f), dtype=bool)
+        for array in arrays:
+            given |= np.isfinite(array)
+        for _label, key in criterion.traces:
+            trace = traces.get(key)
+            if trace is None:
+                continue
+            with np.errstate(invalid="ignore"):
+                failing = inside & given & np.isfinite(trace.values) & (_margin(trace.values, arrays, criterion.kind) < 0)
+            if failing.any():
+                found[key] = found.get(key, np.zeros(len(f), dtype=bool)) | failing
+    return found
+
+
+def _criterion_text(spec: CouplerSpecification, key: str) -> str:
+    """The criterion of an entry, as the certificate writes it."""
+    if key.startswith("vswr"):
+        start = "Línea principal" if key == "vswr_linea_principal" else "Puertos acoplados"
+        lines = [line for name, lines in spec.criteria_lines() if name == "VSWR máximo" for line in lines if line.startswith(start)]
+        return "; ".join(line.split(": ", 1)[-1] for line in lines)
+    text = "; ".join(", ".join(lines) for name, lines in spec.criteria_lines() if _matches(name, key))
+    if not text and key == "aislamiento" and spec.isolation_limit() is not None:
+        return "acoplamiento mínimo + directividad mínima" + (f" − {_n(spec.extra_tolerance_db)} dB" if spec.extra_tolerance_db else "")
+    return text
+
+
+def _matches(name: str, key: str) -> bool:
+    return {
+        "Acoplamiento": "acoplamiento",
+        "Pérdida de inserción": "perdida_insercion",
+        "Directividad": "directividad",
+        "Aislamiento": "aislamiento",
+    }.get(name) == key or (name == "VSWR máximo" and key.startswith("vswr"))
+
+
 def coupler_verdict(entries: list[dict]) -> str:
+    """FALLA if a criterion fails; PASA_CON_LIMITACIONES if what passes leaves points or parameters out by a limitation."""
     states = [entry.get("resultado") for entry in entries]
     if "FALLA" in states:
         return "FALLA"
+    limited = "LIMITADO" in states or any(p.get("limitados") for entry in entries for p in entry.get("parametros", []))
     if "PASA" in states:
-        return "PASA"
-    return "NO_EVALUADO" if entries else "SIN_ESPECIFICACIONES"
+        return "PASA_CON_LIMITACIONES" if limited else "PASA"
+    if limited:
+        return "PASA_CON_LIMITACIONES"
+    return "NO_EVALUADO" if states else "SIN_ESPECIFICACIONES"
 
 
-def coupler_summary(quantities: list[CouplerQuantity]) -> dict:
-    """Minimum and maximum of each quantity (record ``resultados``)."""
-    summary = {}
-    for quantity in quantities:
-        if quantity.values is not None and np.isfinite(quantity.values).any():
-            values = quantity.values[np.isfinite(quantity.values)]
-            summary[f"{quantity.key}_db"] = {"min": round(float(values.min()), 4), "max": round(float(values.max()), 4)}
-    return summary
+def coupler_summary(frequencies: np.ndarray, traces: Mapping[str, CouplerTrace], spec: CouplerSpecification | None) -> dict[str, Any]:
+    """``resultados.acoplador`` of the record: range of each quantity inside the range of use, and the minimum directivity."""
+    f = np.asarray(frequencies, dtype=float)
+    inside = spec.inside(f) if spec is not None else np.ones(len(f), dtype=bool)
+    data: dict[str, Any] = {}
+    for key, trace in traces.items():
+        values = trace.values[inside & np.isfinite(trace.values)]
+        if len(values):
+            data[key] = {"min": round(float(values.min()), 4), "max": round(float(values.max()), 4)}
+    directivity = traces.get("dir")
+    if directivity is not None:
+        valid = inside & np.isfinite(directivity.values)
+        if valid.any():
+            worst = int(np.flatnonzero(valid)[np.argmin(directivity.values[valid])])
+            data["directividad_minima"] = {
+                "valor_db": round(float(directivity.values[worst]), 4),
+                "U_db": None if not np.isfinite(directivity.uncertainty[worst]) else round(float(directivity.uncertainty[worst]), 4),
+                "frecuencia": format_frequency(float(f[worst]), decimal="."),
+            }
+    return data

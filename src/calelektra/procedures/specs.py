@@ -25,7 +25,7 @@ from calelektra.catalog.model import SpecFile
 from calelektra.core.touchstone import Touchstone, TouchstoneError, read_touchstone
 from calelektra.core.units import format_frequency
 
-VERDICTS = {"PASA": "Pasa", "FALLA": "Falla", "NO_EVALUADO": "No evaluado", "SIN_ESPECIFICACIONES": "Sin especificaciones"}
+VERDICTS = {"PASA": "Pasa", "PASA_CON_LIMITACIONES": "Pasa con limitaciones", "LIMITADO": "Limitado", "FALLA": "Falla", "NO_EVALUADO": "No evaluado", "SIN_ESPECIFICACIONES": "Sin especificaciones"}
 
 
 @dataclass
@@ -39,8 +39,11 @@ class ParameterResult:
     worst_frequency: float | None = None
     frequencies: np.ndarray = field(default_factory=lambda: np.empty(0))
     limit: np.ndarray = field(default_factory=lambda: np.empty(0))  # spec values (dB or °) at those frequencies
+    limited: int = 0  # points not evaluated because of a limitation of use
 
     def text(self, unit: str) -> str:
+        if self.passed is None and self.limited:
+            return f"{self.parameter}: no se evalúa (limitación de uso)"
         if self.passed is None:
             return f"{self.parameter}: sin puntos comunes con la especificación"
         state = "pasa" if self.passed else f"FALLA en {self.failed} de {self.evaluated} puntos"
@@ -194,13 +197,20 @@ def evaluate_spec(spec: SpecFile, path: Path, frequencies: np.ndarray, measured:
 
 
 def entries_verdict(entries: list[dict]) -> str:
-    """The verdict of the evaluations kept in the record (``evaluacion``), like :func:`verdict`."""
+    """The verdict of the evaluations kept in the record (``evaluacion``), like :func:`verdict`.
+
+    What a limitation of use leaves out (``LIMITADO``, ``limitados``) does not fail: PASA_CON_LIMITACIONES.
+    """
     states = [entry.get("resultado") for entry in entries]
     if not states:
         return "SIN_ESPECIFICACIONES"
     if "FALLA" in states:
         return "FALLA"
-    return "PASA" if all(state == "PASA" for state in states) else "NO_EVALUADO"
+    limited = "LIMITADO" in states or any(p.get("limitados") for entry in entries for p in entry.get("parametros", []) or [])
+    evaluated = [state for state in states if state != "LIMITADO"]
+    if all(state == "PASA" for state in evaluated):
+        return "PASA_CON_LIMITACIONES" if limited else "PASA"
+    return "NO_EVALUADO"
 
 
 def verdict(results: list[SpecResult]) -> str:

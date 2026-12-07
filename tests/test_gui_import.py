@@ -55,7 +55,7 @@ def test_the_import_dialog(qapp, library, tmp_path):
     importable = sorted(p.name for p in library.procedures.values() if p.algorithm in IMPORT_ALGORITHMS)
     assert sorted(dialog.procedure.itemText(i) for i in range(dialog.procedure.count())) == importable
     assert not dialog.automatic.isVisibleTo(dialog) and dialog.accept_button.text() == "Importar medidas"
-    assert [row[:2] for row in rows(dialog.table)] == [[f"Par {n}", "— sin fichero —"] for n in ("In – Out", "In – Coupl. Fwd", "Out – Coupl. Fwd")]
+    assert [row[:2] for row in rows(dialog.table)] == [[f"Par {n}", "— sin fichero —"] for n in ("In – Out", "In – Coupl. Fwd", "Out – Coupl. Rev", "In – Coupl. Rev")]
     assert not dialog.accept_button.isEnabled() and "Falta el fichero de la medida del par In – Out" in dialog.status.text()
     # the files, assigned by the names of their ports
     assigned = dialog.add_files(list(files.values()))

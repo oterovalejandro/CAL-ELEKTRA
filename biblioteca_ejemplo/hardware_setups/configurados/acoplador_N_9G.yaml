@@ -1,0 +1,19 @@
+# Acopladores direccionales con conectores N hembra de 0,9 a 9 GHz: el mismo banco que
+# acoplador_N_18G (cables de medida N y adaptadores N macho – N macho; los dos puertos
+# libres de cada medida en las cargas de 50 Ω), con 811 puntos (pasos de 10 MHz).
+formato: calelektra/setup@0.4
+id: acoplador_N_9G
+nombre: Acopladores direccionales N, 0,9 – 9 GHz
+plantilla: acoplador_4p
+rango_requerido: [900 MHz, 9 GHz]
+frecuencias:
+  modo: lineal
+  puntos: 811
+caminos:
+  P1: [CAB-PT-N-01, ADP-NN-01]
+  P2: [CAB-PT-N-02, ADP-NN-02]
+asignaciones:
+  vna: VNA-01
+  kit_cal: KIT-N-01
+  carga_1: LOAD-N-01
+  carga_2: LOAD-N-02

@@ -46,7 +46,8 @@ TRACES = {
 }
 PLANES_NEEDED = {"vna_2_puertos": 2, "vna_transmision": 2, "vna_1_puerto": 1, "vna_acoplador": 2}
 COUPLER_PORTS = ("In", "Out", "Coupl. Fwd", "Coupl. Rev")  # directional coupler: input, output, coupled forward and reverse
-DEFAULT_COUPLER_PAIRS = (("In", "Out"), ("In", "Coupl. Fwd"), ("Out", "Coupl. Fwd"))
+# as the laboratory: main line, coupling Fwd, coupling Rev and isolation (coupling + directivity, at Coupl. Rev)
+DEFAULT_COUPLER_PAIRS = (("In", "Out"), ("In", "Coupl. Fwd"), ("Out", "Coupl. Rev"), ("In", "Coupl. Rev"))
 # keys of earlier formats: the frequencies are now given by the hardware setup and
 # the specifications by the model of the EUT
 OBSOLETE_SWEEP_KEYS = ("modo", "tipo", "mode", "inicio", "fin", "definicion", "puntos", "paso", "fichero_lista")
@@ -177,10 +178,14 @@ class CableTolerances(_Section):
 
 
 DEFAULT_REPORT_TEMPLATE = "informes/certificado_cable.docx"
+REPORT_TEMPLATES = {  # the Word template of the library for each algorithm with a certificate
+    "vna_2_puertos": DEFAULT_REPORT_TEMPLATE,
+    "vna_acoplador": "informes/certificado_acoplador.docx",
+}
 
 
 class ReportSettings(_Section):
-    """Calibration certificate of a cable (``procedures/report.py``): what the test record does not say."""
+    """Calibration certificate of a cable or a coupler (``procedures/report.py``): what the test record does not say."""
 
     template: str | None = Field(default=None, alias="plantilla")  # Word template, relative to the library
     procedure: str | None = Field(default=None, alias="procedimiento")  # code of the calibration procedure of the lab
@@ -228,7 +233,7 @@ class ProcedureTemplate(BaseModel):
     # frequencies of the test: those of the hardware setup, reduced to this range (never widened)
     test_range: FrequencyRangeField | None = Field(default=None, alias="rango_ensayo")
     # acceptance criteria of a directional coupler: tolerance of the coupling, directivity, IL, isolation, RL
-    coupler_criteria: dict[str, float] = Field(default_factory=dict, alias="criterios_acoplador")
+    coupler_criteria: dict[str, Any] = Field(default_factory=dict, alias="criterios_acoplador")  # values of the specification, by bands, and tolerancia_adicional_db
     # preferred hardware setup (the one chosen by default among those compatible) and EUT by default
     setup_id: str | None = Field(default=None, alias="hardware_setup")
     eut_id: str | None = Field(default=None, alias="eut")
