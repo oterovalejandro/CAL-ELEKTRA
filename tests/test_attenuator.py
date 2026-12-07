@@ -47,7 +47,7 @@ def run(library, template: str, ambient=None):
 def test_the_category_and_the_models_of_the_datasheets(library):
     category = library.categories["atenuador"]
     assert category.group_required and category.group_criteria == ["conector"] and category.group_fields == []
-    assert [port.name for port in category.port_defs({})] == ["1", "2"]
+    assert [port.name for port in category.port_defs({})] == ["A", "B"]  # as a cable: the DUT of its setup names them
     group = library.groups["atenuadores_sma"]
     assert group.criterion == "conector" and group.connectors == ["SMA"] and not group.values
     vat, bw = library.models["vat_20a"], library.models["bw_s20w2"]

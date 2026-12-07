@@ -27,5 +27,5 @@ campos:
     - { hasta: 3 GHz, valor: 1.5 }
     - { hasta: 5 GHz, valor: 1.6 }
     - { hasta: 6 GHz, valor: null }
-  conector_1: { familia: SMA, genero: hembra }
-  conector_2: { familia: SMA, genero: macho }
+  conector_a: { familia: SMA, genero: hembra }
+  conector_b: { familia: SMA, genero: macho }

@@ -20,8 +20,8 @@ requiere_grupo: true            # todo modelo de atenuador va en un grupo: el de
 criterios_grupo: [conector]     # se agrupan únicamente por conector
 campos_grupo: []                # el grupo no da ningún campo: sus conectores, nada más
 puertos:
-  - { nombre: "1", conector: conector_1 }
-  - { nombre: "2", conector: conector_2 }
+  - { nombre: A, conector: conector_a }     # los extremos, como un cable: A en PR1 (Fwd), B en PR2 (Rev)
+  - { nombre: B, conector: conector_b }
 campos:
   rango_frecuencia:
     etiqueta: Rango de frecuencia
@@ -111,5 +111,5 @@ campos:
     grupo: Especificación
     descripcion: Un valor o por bandas («1,20 hasta 4 GHz; 1,25 hasta 8 GHz»).
   # ── modelo: los conectores ──
-  conector_1: { etiqueta: Conector del puerto 1, tipo: conector, nivel: modelo, obligatorio: true, grupo: Conectores }
-  conector_2: { etiqueta: Conector del puerto 2, tipo: conector, nivel: modelo, obligatorio: true, grupo: Conectores }
+  conector_a: { etiqueta: Conector del extremo A, tipo: conector, nivel: modelo, obligatorio: true, grupo: Conectores }
+  conector_b: { etiqueta: Conector del extremo B, tipo: conector, nivel: modelo, obligatorio: true, grupo: Conectores }

@@ -52,12 +52,12 @@ Sus especificaciones son las de sus hojas de datos.
 | Atenuación nominal y frecuencia a la que la da la hoja | Modelo · Especificación (encima de la tabla) | `modelo` |
 | Especificación por bandas: tolerancias − y + (o mínimo y máximo), planitud máxima, VSWR máximo | Modelo: tabla «Especificación del fabricante por bandas de frecuencia» | `ambos` |
 | Tolerancias propias de un equipo concreto | Unidad del inventario o EUT: tarjeta «Parámetros RF y tolerancias» | `ambos` |
-| Conectores del puerto 1 y del puerto 2 | Modelo · Conectores | `modelo` |
+| Conectores de los extremos A y B | Modelo · Conectores | `modelo` |
 | Tolerancias adicionales | Plantilla de ensayo (`criterios_atenuador.tolerancias_adicionales`) | — |
 
 - **Signos:** la atenuación en dB positivos, como el fabricante; el VSWR como relación (1,20 = 1,20:1). En el signo de los parámetros S, S21 = −A.
 - **La impedancia** distinta de la del VNA da el aviso `ensayo.impedancia`, como en los cables.
-- **Puertos:** se llaman `1` y `2`. El puerto 1 va en PR1 (Fwd, S11 y S21) y el puerto 2 en PR2 (Rev, S22 y S12).
+- **Extremos:** se llaman A y B, como los de un cable. A va en PR1: es el puerto 1 del ensayo (Fwd, S11 y S21). B va en PR2: es el puerto 2 (Rev, S22 y S12).
 
 ## 2. La especificación por bandas
 
@@ -77,8 +77,8 @@ campos:
     - { hasta: 8 GHz, valor: 1.25 }
     - { hasta: 12.4 GHz, valor: 1.30 }
     - { hasta: 18 GHz, valor: null }          # 12,4 – 18 GHz: solo el típico (1,6): no se evalúa
-  conector_1: { familia: SMA, genero: hembra }
-  conector_2: { familia: SMA, genero: macho }
+  conector_a: { familia: SMA, genero: hembra }
+  conector_b: { familia: SMA, genero: macho }
 ```
 
 - **Las bandas** son las de los acopladores (docs/20 §2, `core/bands.py`):
@@ -152,8 +152,8 @@ plantilla: camino_rf_2p_s
 rango_requerido: [10 MHz, 18 GHz]
 frecuencias: { modo: lineal, definicion: paso, paso: 10 MHz }   # 1800 puntos
 caminos:
-  P1: [CAB-PT-292-01]        # PR1: 2,92 mm macho → el puerto 1 del atenuador, hembra
-  P2: [CAB-PT-292-02]        # PR2: 2,92 mm hembra → el puerto 2, macho
+  P1: [CAB-PT-292-01]        # PR1: 2,92 mm macho → el extremo A del atenuador, hembra
+  P2: [CAB-PT-292-02]        # PR2: 2,92 mm hembra → el extremo B, macho
 asignaciones: { vna: VNA-01, kit_cal: KIT-292-01 }
 ```
 
@@ -280,7 +280,7 @@ Las de los acopladores y los cables (docs/20 §7), con los parámetros del atenu
   - `vswr_rev` (VSWR del puerto 2);
   - `atenuacion_fwd`, `atenuacion_rev`;
   - `retardo`.
-- **Puertos:** `1` y `2`.
+- **Puertos:** `1` y `2`, los del ensayo, como en un cable.
 - **Clave de las tablas de parámetros y puertos:** `atenuador`. Es `limitation_key(record)`: un ensayo de 2 puertos de un atenuador no usa las de un cable.
 - **«Limitaciones…»** propone las que cubrirían los fallos: la atenuación de un sentido, la banda de planitud que falla y el rango donde todo pasa. Después vuelve a evaluar el ensayo (`apply_limitations`).
 

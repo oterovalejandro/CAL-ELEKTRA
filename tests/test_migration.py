@@ -84,7 +84,7 @@ def test_a_library_of_014_is_migrated(library_copy, tmp_path):
     assert (group.name, group.manufacturer, group.connectors) == ("Cables Sainty-Tech", "Sainty-Tech", ["NMD 2.92 mm", "2.92 mm"])
     assert library.field(library.equipment["CAB-PT-NMD-01"], "longitud_m") == 0.63
     assert library.groups["sucoflex_118"].category == "cable_coaxial" and "capacidad_pf_m" not in library.groups["sucoflex_118"].values
-    assert library.templates["camino_rf_2p_s"].roles["dut"].categories == ["cable_coaxial", "adaptador", "path"]
+    assert library.templates["camino_rf_2p_s"].roles["dut"].categories == ["cable_coaxial", "adaptador", "path", "atenuador"]  # 0.19
     # the originals are kept; a second run does nothing
     backup = library_copy / BACKUP_FOLDER
     assert (backup / "catalogo" / "categorias" / "cable_medida.yaml").is_file()
