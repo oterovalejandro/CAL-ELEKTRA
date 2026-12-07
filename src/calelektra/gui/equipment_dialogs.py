@@ -1025,10 +1025,11 @@ class ModelDialog(QDialog):
             return
         layout = self.coupler_card.body
         index = layout.indexOf(self.coupler_table)
-        layout.removeWidget(self.coupler_table)
-        self.coupler_table.setParent(None)
-        self.coupler_table.deleteLater()
-        self.coupler_table = CouplerSpecTable(profile=profile)
+        old = self.coupler_table
+        layout.removeWidget(old)
+        old.hide()
+        old.deleteLater()  # Qt deletes it (it keeps its parent): no second deletion from Python
+        self.coupler_table = CouplerSpecTable(profile=profile, parent=self.coupler_card)
         layout.insertWidget(index, self.coupler_table)
 
     def import_specifications(self, path: str | Path | None = None) -> bool:
