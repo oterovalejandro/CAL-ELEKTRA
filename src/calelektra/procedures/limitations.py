@@ -52,8 +52,21 @@ CABLE_PARAMETERS: dict[str, tuple[str, tuple[str, ...]]] = {
     "perdida_rev": ("Pérdida de inserción Rev", ("1", "2")),
     "retardo": ("Retardo de grupo", ("1", "2")),
 }
-PARAMETERS = {"vna_acoplador": COUPLER_PARAMETERS, "vna_2_puertos": CABLE_PARAMETERS}
-PORTS = {"vna_acoplador": ("In", "Out", "Coupl. Fwd", "Coupl. Rev"), "vna_2_puertos": ("1", "2")}
+ATTENUATOR_PARAMETERS: dict[str, tuple[str, tuple[str, ...]]] = {  # 0.19: the traces of procedures/attenuator.py
+    "vswr_fwd": ("VSWR del puerto 1 (Fwd)", ("1",)),
+    "vswr_rev": ("VSWR del puerto 2 (Rev)", ("2",)),
+    "atenuacion_fwd": ("Atenuación Fwd", ("1", "2")),
+    "atenuacion_rev": ("Atenuación Rev", ("1", "2")),
+    "retardo": ("Retardo de grupo", ("1", "2")),
+}
+ATTENUATOR = "atenuador"  # the key of the tables of an attenuator: a 2-port test of the category «atenuador»
+PARAMETERS = {"vna_acoplador": COUPLER_PARAMETERS, "vna_2_puertos": CABLE_PARAMETERS, ATTENUATOR: ATTENUATOR_PARAMETERS}
+PORTS = {"vna_acoplador": ("In", "Out", "Coupl. Fwd", "Coupl. Rev"), "vna_2_puertos": ("1", "2"), ATTENUATOR: ("1", "2")}
+
+
+def limitation_key(record) -> str | None:
+    """The key of the parameters and ports of a test: its algorithm, or «atenuador» for an attenuator (0.19)."""
+    return ATTENUATOR if getattr(record, "is_attenuator", False) else record.algorithm
 
 
 def _frequency(value: Any) -> float:
@@ -253,9 +266,29 @@ def _cable_data(record):
     return frequencies, s, spec, traces
 
 
+def _attenuator_data(record):
+    """(frequencies, traces, specification) of an attenuator test; None without its specification."""
+    from calelektra.procedures.attenuator import AttenuatorSpecification, attenuator_traces
+    from calelektra.procedures.report import _measurement
+
+    spec = AttenuatorSpecification.from_record(record.attenuator_specification)
+    if spec is None:
+        return None
+    frequencies, s, uncertainty = _measurement(record)
+    return frequencies, attenuator_traces(frequencies, s, uncertainty), spec
+
+
 def limitation_proposals(record) -> list[UsageLimitation]:
     """The limitations that would cover the failures of a test (``ReportError`` if its measurements cannot be read)."""
     algorithm = record.algorithm
+    if getattr(record, "is_attenuator", False):
+        from calelektra.procedures.attenuator import attenuator_failures
+
+        data = _attenuator_data(record)
+        if data is None:
+            return []
+        frequencies, traces, spec = data
+        return proposals(ATTENUATOR, frequencies, attenuator_failures(frequencies, traces, spec), spec.inside(frequencies))
     if algorithm == "vna_acoplador":
         from calelektra.procedures.coupler import coupler_failures
         from calelektra.procedures.coupler_report import coupler_results
@@ -281,13 +314,24 @@ def apply_limitations(library, record, limitations: list[UsageLimitation]) -> st
     when the rest passes. The tests of other algorithms keep their evaluation and only get the verdict.
     """
     algorithm = record.algorithm
+    key = limitation_key(record)
     for limitation in limitations:
-        problem = limitation.problem(algorithm)
+        problem = limitation.problem(key)
         if problem:
-            raise ValueError(f"{limitation.short(algorithm)}: {problem}")
+            raise ValueError(f"{limitation.short(key)}: {problem}")
     record.limitations = [limitation.to_yaml() for limitation in limitations]
     verdict = record.verdict
-    if algorithm == "vna_acoplador" and record.nominal_values:
+    if key == ATTENUATOR and record.attenuator_specification:
+        from calelektra.procedures.attenuator import evaluate_attenuator
+        from calelektra.procedures.coupler import coupler_verdict
+
+        data = _attenuator_data(record)
+        if data is not None:
+            frequencies, traces, spec = data
+            excluded = excluded_points(frequencies, limitations, ATTENUATOR_PARAMETERS)
+            record.spec_results = evaluate_attenuator(frequencies, traces, spec, excluded)
+            verdict = coupler_verdict(record.spec_results)
+    elif algorithm == "vna_acoplador" and record.nominal_values:
         from calelektra.procedures.coupler import coupler_verdict, evaluate_coupler
         from calelektra.procedures.coupler_report import coupler_results
 

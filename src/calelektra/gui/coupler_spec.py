@@ -14,12 +14,17 @@ bands with the same value are joined.
 * A unit of the inventory or an EUT (``CouplerSpecCard``) shows that of its
   model and can have its own tolerances, other than those of the manufacturer:
   then the certificate says so in a comment (``procedures/conformity.py``).
+
+An attenuator (0.19, ``docs/21``) has the same table with its own columns
+(``ATTENUATOR``: tolerances − and + of the attenuation or its minimum and
+maximum, maximum flatness, maximum VSWR): a ``SpecProfile`` per category.
 """
 
 from __future__ import annotations
 
 import math
 from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
@@ -75,12 +80,83 @@ COUPLING_MODES = {"minmax": "Mínimo y máximo", "nominal": "Nominal ± toleranc
 MODE_KEYS = {"minmax": ("acoplamiento_min_db", "acoplamiento_max_db"), "nominal": ("tolerancia_acoplamiento_db",)}
 
 
-def coupling_mode(values: Mapping[str, Any]) -> str:
-    """«nominal» when the coupling is the nominal ± a tolerance (without minimum nor maximum), else «minmax»."""
-    given = {key for key, value in values.items() if value not in (None, "")}
-    if "tolerancia_acoplamiento_db" in given and not given & set(MODE_KEYS["minmax"]):
-        return "nominal"
-    return "minmax"
+@dataclass(frozen=True)
+class SpecProfile:
+    """The table of the specification of a category: its columns, its nominal value and its two ways."""
+
+    category: str
+    nominal: str  # the key of the nominal value
+    quantity: str  # «Acoplamiento», «Atenuación»: the label of the way
+    nominal_name: str  # «Acoplamiento nominal»
+    columns: Mapping[str, str]
+    names: Mapping[str, str]
+    modes: Mapping[str, str]
+    mode_keys: Mapping[str, tuple[str, ...]]
+    default_mode: str = "minmax"
+    nominal_tip: str = ""
+
+    @property
+    def spec_keys(self) -> tuple[str, ...]:
+        return tuple(self.columns)
+
+    @property
+    def table_keys(self) -> tuple[str, ...]:
+        """What the table edits (the forms of the fields leave them out)."""
+        return (self.nominal, *self.spec_keys)
+
+    def mode_of(self, values: Mapping[str, Any]) -> str:
+        """«nominal» when the quantity is the nominal with its tolerances (without minimum nor maximum)."""
+        given = {key for key, value in values.items() if value not in (None, "")}
+        if given & set(self.mode_keys["minmax"]):
+            return "minmax"
+        if given & set(self.mode_keys["nominal"]):
+            return "nominal"
+        return self.default_mode
+
+
+COUPLER = SpecProfile(
+    "acoplador", NOMINAL, "Acoplamiento", "Acoplamiento nominal", COLUMNS, NAMES, COUPLING_MODES, MODE_KEYS,
+    nominal_tip="Acoplamiento nominal del modelo (dB): con la tolerancia, la ventana del acoplamiento",
+)
+ATTENUATOR = SpecProfile(
+    "atenuador",
+    "atenuacion_nominal_db",
+    "Atenuación",
+    "Atenuación nominal",
+    {
+        "tolerancia_atenuacion_inferior_db": "Tol. −\n(dB)",
+        "tolerancia_atenuacion_superior_db": "Tol. +\n(dB)",
+        "atenuacion_min_db": "Atenuación\nmín. (dB)",
+        "atenuacion_max_db": "Atenuación\nmáx. (dB)",
+        "planitud_max_db": "Planitud\nmáx. (dB)",
+        "vswr_max": "VSWR máx.\n(puertos 1 y 2)",
+    },
+    {
+        "tolerancia_atenuacion_inferior_db": "Tolerancia de la atenuación por debajo de la nominal, − (dB)",
+        "tolerancia_atenuacion_superior_db": "Tolerancia de la atenuación por encima de la nominal, + (dB); vacía: la −",
+        "atenuacion_min_db": "Atenuación mínima (dB)",
+        "atenuacion_max_db": "Atenuación máxima (dB)",
+        "planitud_max_db": "Planitud máxima: variación de la atenuación en la banda dividida por 2 (dB)",
+        "vswr_max": "VSWR máximo de los puertos 1 y 2",
+    },
+    {"nominal": "Nominal y tolerancias (−, +)", "minmax": "Mínimo y máximo"},
+    {"minmax": ("atenuacion_min_db", "atenuacion_max_db"), "nominal": ("tolerancia_atenuacion_inferior_db", "tolerancia_atenuacion_superior_db")},
+    default_mode="nominal",
+    nominal_tip="Atenuación nominal del modelo (dB): con sus tolerancias, la ventana de la atenuación",
+)
+PROFILES = {profile.category: profile for profile in (COUPLER, ATTENUATOR)}
+
+
+def profile_of(category_id: str | None) -> SpecProfile | None:
+    """The table of the specification by bands of a category (None: it has none)."""
+    return PROFILES.get(str(category_id))
+
+
+def coupling_mode(values: Mapping[str, Any], profile: SpecProfile | None = None) -> str:
+    """«nominal» when the coupling (the attenuation) is the nominal ± a tolerance (without minimum nor maximum), else «minmax»."""
+    return (profile or COUPLER).mode_of(values)
+
+
 FROM, UP_TO = 0, 1
 FIRST_VALUE = 2
 
@@ -98,9 +174,9 @@ def _parse(value: Any) -> BandValues | None:
         return None
 
 
-def specification_rows(values: Mapping[str, Any]) -> list[tuple[float | None, dict[str, float]]]:
+def specification_rows(values: Mapping[str, Any], keys: tuple[str, ...] = SPEC_KEYS) -> list[tuple[float | None, dict[str, float]]]:
     """The bands of the table: the edges of every value; ``(upper or None, key → value or NaN)``."""
-    bands = {key: item for key in SPEC_KEYS if (item := _parse(values.get(key))) is not None}
+    bands = {key: item for key in keys if (item := _parse(values.get(key))) is not None}
     edges = merge_limits(*bands.values())
     open_end = not edges or any(not item.is_single and item.bands[-1][0] is None for item in bands.values())
     uppers: list[float | None] = list(edges) + ([None] if open_end else [])
@@ -127,31 +203,34 @@ def same_values(a: Any, b: Any) -> bool:
 
 
 class CouplerSpecTable(QWidget):
-    """The bands of the specification of a coupler: «Desde», «Hasta» and a column per value."""
+    """The bands of the specification of a coupler (or an attenuator): «Desde», «Hasta» and a column per value."""
 
     changed = Signal()
 
-    def __init__(self, specs: Mapping[str, FieldSpec] | None = None, editable: bool = True, parent: QWidget | None = None):
+    def __init__(
+        self, specs: Mapping[str, FieldSpec] | None = None, editable: bool = True, parent: QWidget | None = None, profile: SpecProfile = COUPLER,
+    ):
         super().__init__(parent)
+        self.profile = profile
         self.specs = dict(specs or {})
-        self.keys = [key for key in SPEC_KEYS if not self.specs or key in self.specs]
+        self.keys = [key for key in profile.spec_keys if not self.specs or key in self.specs]
         self.editable = editable
         self.start: float | None = None  # the first band starts there (the range of the coupler)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         coupling = QHBoxLayout()
-        coupling.addWidget(QLabel("Acoplamiento:"))
+        coupling.addWidget(QLabel(f"{profile.quantity}:"))
         self.coupling_mode = QComboBox()
-        for key, text in COUPLING_MODES.items():
+        for key, text in profile.modes.items():
             self.coupling_mode.addItem(text, key)
-        self.coupling_mode.setToolTip("O el mínimo y el máximo, o el nominal ± una tolerancia: no las dos cosas")
+        self.coupling_mode.setToolTip("O el mínimo y el máximo, o el nominal con su tolerancia: no las dos cosas")
         self.coupling_mode.setEnabled(editable)
         self.coupling_mode.currentIndexChanged.connect(lambda _i: self._mode_changed())
         self.nominal = QLineEdit()
         self.nominal.setPlaceholderText("p. ej. 35")
         self.nominal.setMaximumWidth(90)
         self.nominal.setReadOnly(not editable)
-        self.nominal.setToolTip("Acoplamiento nominal del modelo (dB): con la tolerancia, la ventana del acoplamiento")
+        self.nominal.setToolTip(profile.nominal_tip)
         self.nominal.textEdited.connect(lambda _t: self.changed.emit())
         coupling.addWidget(self.coupling_mode)
         coupling.addSpacing(16)
@@ -160,9 +239,9 @@ class CouplerSpecTable(QWidget):
         coupling.addStretch(1)
         layout.addLayout(coupling)
         self.table = QTableWidget(0, FIRST_VALUE + len(self.keys))
-        self.table.setHorizontalHeaderLabels(["Desde", "Hasta"] + [COLUMNS[key] for key in self.keys])
+        self.table.setHorizontalHeaderLabels(["Desde", "Hasta"] + [profile.columns[key] for key in self.keys])
         for index, key in enumerate(self.keys):
-            self.table.horizontalHeaderItem(FIRST_VALUE + index).setToolTip(NAMES[key])
+            self.table.horizontalHeaderItem(FIRST_VALUE + index).setToolTip(profile.names[key])
         self.table.setItemDelegateForColumn(UP_TO, FrequencyDelegate(self.table))
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
@@ -197,8 +276,8 @@ class CouplerSpecTable(QWidget):
         self.coupling_mode.setCurrentIndex(max(self.coupling_mode.findData(mode), 0))
 
     def _mode_changed(self) -> None:
-        """Only the columns of the definition of the coupling chosen."""
-        hidden = MODE_KEYS["nominal" if self.mode == "minmax" else "minmax"]
+        """Only the columns of the definition of the coupling (the attenuation) chosen."""
+        hidden = self.profile.mode_keys["nominal" if self.mode == "minmax" else "minmax"]
         for index, key in enumerate(self.keys):
             self.table.setColumnHidden(FIRST_VALUE + index, key in hidden)
         self.changed.emit()
@@ -209,12 +288,12 @@ class CouplerSpecTable(QWidget):
 
     def load(self, values: Mapping[str, Any]) -> None:
         self.table.setRowCount(0)
-        nominal = values.get(NOMINAL)
+        nominal = values.get(self.profile.nominal)
         self.nominal.setText(_text(float(nominal)) if isinstance(nominal, (int, float)) else ("" if nominal is None else str(nominal)))
         self.coupling_mode.blockSignals(True)
-        self.set_mode(coupling_mode(values))
+        self.set_mode(self.profile.mode_of(values))
         self.coupling_mode.blockSignals(False)
-        for upper, cells in specification_rows(values):
+        for upper, cells in specification_rows(values, tuple(self.keys)):
             self.add_band(format_frequency(upper) if upper is not None else "", {key: _text(value) for key, value in cells.items()})
         if not self.table.rowCount():
             self.add_band()
@@ -305,9 +384,9 @@ class CouplerSpecTable(QWidget):
         try:
             value = float(text.replace(",", "."))
         except ValueError as exc:
-            raise FieldError(f"Acoplamiento nominal: «{text}» no es un número") from exc
+            raise FieldError(f"{self.profile.nominal_name}: «{text}» no es un número") from exc
         if value < 0:
-            raise FieldError("Acoplamiento nominal: en dB positivos, como el fabricante")
+            raise FieldError(f"{self.profile.nominal_name}: en dB positivos, como el fabricante")
         return value
 
     def values(self) -> dict[str, Any]:
@@ -317,8 +396,9 @@ class CouplerSpecTable(QWidget):
         not kept); the nominal coupling is kept in both ways.
         """
         uppers = self.uppers()
-        found: dict[str, Any] = {NOMINAL: self.nominal_value()}
-        hidden = MODE_KEYS["nominal" if self.mode == "minmax" else "minmax"]
+        profile = self.profile
+        found: dict[str, Any] = {profile.nominal: self.nominal_value()}
+        hidden = profile.mode_keys["nominal" if self.mode == "minmax" else "minmax"]
         for key in self.keys:
             if key in hidden:
                 found[key] = None
@@ -329,11 +409,12 @@ class CouplerSpecTable(QWidget):
                 try:
                     numbers.append(float(text.replace(",", ".")) if text else math.nan)
                 except ValueError as exc:
-                    raise FieldError(f"«{NAMES[key]}», banda {row + 1}: «{text}» no es un número") from exc
+                    raise FieldError(f"«{profile.names[key]}», banda {row + 1}: «{text}» no es un número") from exc
             found[key] = self._column(key, uppers, numbers)
-        if self.mode == "nominal" and "tolerancia_acoplamiento_db" in self.keys and found.get("tolerancia_acoplamiento_db") is not None:
-            if found[NOMINAL] is None:
-                raise FieldError("Con nominal ± tolerancia hace falta el acoplamiento nominal")
+        if self.mode == "nominal" and any(found.get(key) is not None for key in profile.mode_keys["nominal"]):
+            if found[profile.nominal] is None:
+                article = "la" if profile.nominal_name.startswith("Atenuación") else "el"
+                raise FieldError(f"Con nominal ± tolerancia hace falta {article} {profile.nominal_name[:1].lower() + profile.nominal_name[1:]}")
         return found
 
     def _column(self, key: str, uppers: list[float | None], numbers: list[float]) -> Any:
@@ -366,15 +447,16 @@ class CouplerSpecCard(QWidget):
 
     changed = Signal()
 
-    def __init__(self, specs: Mapping[str, FieldSpec], parent: QWidget | None = None):
+    def __init__(self, specs: Mapping[str, FieldSpec], parent: QWidget | None = None, profile: SpecProfile = COUPLER):
         super().__init__(parent)
         self.specs = specs
+        self.profile = profile
         self.model_values: dict[str, Any] = {}
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         self.model_title = QLabel("<b>Parámetros RF del modelo</b> (especificación del fabricante)")
         layout.addWidget(self.model_title)
-        self.model_table = CouplerSpecTable(specs, editable=False)
+        self.model_table = CouplerSpecTable(specs, editable=False, profile=profile)
         layout.addWidget(self.model_table)
         self.own = QCheckBox("Tolerancias propias de este equipo (distintas de las del fabricante)")
         self.own.toggled.connect(self._own_toggled)
@@ -387,23 +469,24 @@ class CouplerSpecCard(QWidget):
         self.note.setObjectName("pageSubtitle")
         self.note.setWordWrap(True)
         layout.addWidget(self.note)
-        self.own_table = CouplerSpecTable(specs, editable=True)
+        self.own_table = CouplerSpecTable(specs, editable=True, profile=profile)
         self.own_table.changed.connect(self.changed)
         layout.addWidget(self.own_table)
         self._own_toggled(False)
 
     def load(self, model_values: Mapping[str, Any], own_values: Mapping[str, Any], start: float | None = None) -> None:
         """``model_values``: those of the model (or its group); ``own_values``: those of the equipment."""
-        self.model_values = {key: model_values.get(key) for key in TABLE_KEYS}
+        keys = self.profile.table_keys
+        self.model_values = {key: model_values.get(key) for key in keys}
         self.model_table.load(self.model_values)
         self.model_table.set_start(start)
         self.own_table.set_start(start)
-        own = {key: value for key, value in own_values.items() if key in TABLE_KEYS and value not in (None, "")}
+        own = {key: value for key, value in own_values.items() if key in keys and value not in (None, "")}
         self.own.blockSignals(True)
         self.own.setChecked(bool(own))
         self.own.blockSignals(False)
         self.own_table.load({**self.model_values, **own})
-        self.own_table.set_mode(coupling_mode(self.model_values))  # the way of the model: the own values only change values
+        self.own_table.set_mode(self.profile.mode_of(self.model_values))  # the way of the model: the own values only change values
         self.own_table.coupling_mode.setEnabled(False)
         self._own_toggled(bool(own))
 
@@ -420,6 +503,6 @@ class CouplerSpecCard(QWidget):
     def values(self) -> dict[str, Any]:
         """The own values of the equipment: those that differ from the model (``None``: that of the model)."""
         if not self.own.isChecked():
-            return {key: None for key in TABLE_KEYS}
+            return {key: None for key in self.profile.table_keys}
         written = self.own_table.values()
         return {key: (None if same_values(value, self.model_values.get(key)) else value) for key, value in written.items()}

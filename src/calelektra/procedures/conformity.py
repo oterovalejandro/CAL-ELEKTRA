@@ -1,4 +1,4 @@
-"""Comments of a certificate on the evaluation of conformity (cables and directional couplers).
+"""Comments of a certificate on the evaluation of conformity (cables, directional couplers and attenuators).
 
 * **Uncertainty not taken into account.** The verdict compares each measured
   value with its limit; the uncertainty is not added (the decision rule of the
@@ -29,7 +29,7 @@ import numpy as np
 from calelektra.core.units import format_frequency
 from calelektra.procedures.limitations import PORTS, UsageLimitation
 
-FEMININE = ("pérdida", "directividad", "tolerancia")
+FEMININE = ("pérdida", "directividad", "tolerancia", "atenuación", "planitud")
 
 
 def of_the(name: str) -> str:
@@ -100,6 +100,45 @@ def coupler_uncertainty_parameters(frequencies, traces, spec, excluded: Mapping[
 COUPLER_NAMES = {"aislamiento": "aislamiento"}  # «Aislamiento (acoplamiento + directividad)» in the comment
 
 
+def attenuator_uncertainty_parameters(frequencies, traces, spec, excluded: Mapping[str, np.ndarray] | None = None) -> list[str]:
+    """The criteria of an attenuator (atenuación, planitud, VSWR) with points (or bands) that pass only without the
+    uncertainty."""
+    from calelektra.procedures.attenuator import CRITERIA, flatness_rows
+    from calelektra.procedures.coupler import _margin
+
+    f = np.asarray(frequencies, dtype=float)
+    limits = spec.limits(f)
+    inside = spec.inside(f)
+    names = {"atenuacion": "atenuación", "vswr": "VSWR"}
+    found = []
+    for criterion in CRITERIA:
+        arrays = [limits[key] for key in criterion.limits]
+        given = np.zeros(len(f), dtype=bool)
+        for array in arrays:
+            given |= np.isfinite(array)
+        for _label, key in criterion.traces:
+            trace = traces.get(key)
+            if trace is None:
+                continue
+            limited = np.asarray((excluded or {}).get(key, np.zeros(len(f), dtype=bool)), dtype=bool)
+            with np.errstate(invalid="ignore"):
+                margins = _margin(trace.values, arrays, criterion.kind)
+            if depends_on_uncertainty(margins, trace.uncertainty, inside & given & ~limited).any():
+                found.append(names[criterion.key])
+                break
+        if criterion.key == "atenuacion":  # the flatness, band by band, after the attenuation
+            for key in ("atenuacion_fwd", "atenuacion_rev"):
+                trace = traces.get(key)
+                if trace is None or "planitud" in found:
+                    continue
+                for row in flatness_rows(f, trace, spec, (excluded or {}).get(key)):
+                    margin, u = row.get("margen", np.nan), row.get("u", np.nan)
+                    if np.isfinite(margin) and np.isfinite(u) and margin >= 0 and margin - u < 0:
+                        found.append("planitud")
+                        break
+    return found
+
+
 def cable_uncertainty_parameters(results, excluded: Mapping[str, np.ndarray] | None = None) -> list[str]:
     """The quantities of a cable (VSWR, pérdida de inserción, retardo de grupo) that pass only without the uncertainty."""
     found: list[str] = []
@@ -166,6 +205,13 @@ TOLERANCE_TEXTS = {
     "aislamiento_min_db": ("aislamiento", "{} dB mínimo"),
     "vswr_linea_principal_max": ("VSWR de la línea principal", "{}:1 máximo"),
     "vswr_acoplados_max": ("VSWR de las líneas acopladas", "{}:1 máximo"),
+    # an attenuator (0.19)
+    "tolerancia_atenuacion_inferior_db": ("atenuación", "−{} dB"),
+    "tolerancia_atenuacion_superior_db": ("atenuación", "+{} dB"),
+    "atenuacion_min_db": ("atenuación", "{} dB mínimo"),
+    "atenuacion_max_db": ("atenuación", "{} dB máximo"),
+    "planitud_max_db": ("planitud", "{} dB máximo"),
+    "vswr_max": ("VSWR", "{}:1 máximo"),
 }
 TOLERANCE_SENTENCE = (
     "Para la evaluación del cumplimiento de los criterios de aceptación, en el rango de frecuencia de {span}, "
@@ -187,32 +233,39 @@ def _differs(declared, value: float, low: float, high: float) -> bool:
 
 
 def tolerance_comments(spec, span=None) -> list[str]:
-    """The comments of the criteria of a coupler that are not those declared by its manufacturer.
+    """The comments of the criteria of a coupler (or an attenuator) that are not those declared by its manufacturer.
 
     For each value that is an own tolerance of the equipment or one of the test template (``spec.origin``) and that
     differs from the one declared by the manufacturer, one sentence per band; and one for the additional tolerance.
     """
-    from calelektra.procedures.coupler import SPEC_FIELDS, _spans
+    from calelektra.procedures.attenuator import AttenuatorSpecification
+    from calelektra.procedures.attenuator import SPEC_FIELDS as ATTENUATOR_FIELDS
+    from calelektra.procedures.attenuator import TOLERANCES as ATTENUATOR_TOLERANCES
+    from calelektra.procedures.coupler import SPEC_FIELDS, TOLERANCES, _spans
+
+    attenuator = isinstance(spec, AttenuatorSpecification)
+    fields, tolerances = (ATTENUATOR_FIELDS, ATTENUATOR_TOLERANCES) if attenuator else (SPEC_FIELDS, TOLERANCES)
 
     manufacturer = spec.manufacturer_specification()
     if manufacturer is None:
         return []
     span = span or spec.nominal_range
     sentences: list[str] = []
-    for key, attribute in SPEC_FIELDS.items():
+    for key, attribute in fields.items():
         own, declared = getattr(spec, attribute), getattr(manufacturer, attribute)
-        if own is None or declared is None or spec.origin.get(key) not in ("equipo", "plantilla"):
+        if own is None or spec.origin.get(key) not in ("equipo", "plantilla"):
             continue
         parameter, pattern = TOLERANCE_TEXTS[key]
         for low, high, value in _spans(own, span):
-            if not (np.isfinite(low) and np.isfinite(high)) or not _differs(declared, value, low, high):
+            if not (np.isfinite(low) and np.isfinite(high)) or (declared is not None and not _differs(declared, value, low, high)):
                 continue
             number = f"{value:.2f}" if key.startswith("vswr") else f"{value:g}"
-            sentences.append(TOLERANCE_SENTENCE.format(span=_span_text(low, high), value=pattern.format(number), parameter=the(parameter)))
+            sentence = TOLERANCE_SENTENCE.format(span=_span_text(low, high), value=pattern.format(number), parameter=the(parameter))
+            if declared is None:  # the manufacturer does not declare it at all
+                sentence = sentence.replace("distinta a la declarada por el fabricante", "no declarada por el fabricante")
+            sentences.append(sentence)
     if span is not None:  # the additional tolerances of the template, on the extreme values
-        from calelektra.procedures.coupler import TOLERANCES
-
-        for key, (parameter, unit) in TOLERANCES.items():
+        for key, (parameter, unit) in tolerances.items():
             value = spec.tolerances.get(key, 0.0)
             if value:
                 quantity = f"{value:g} %" if unit == "%" else f"{value:g} dB"

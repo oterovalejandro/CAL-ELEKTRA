@@ -1,0 +1,40 @@
+# Plantilla de ensayo: atenuadores SMA de precisión hasta 18 GHz (p. ej. el Mini-Circuits
+# BW-S20W2+ LE9402.001) con el setup de los cables de medida (TOSM). Como la del VAT-20A+, en todo
+# el rango del setup. La plantilla añade 0,1 dB sobre los extremos de la atenuación (ejemplo).
+formato: calelektra/procedimiento@0.3
+id: atenuador_bw_s20w2
+nombre: Atenuador SMA de precisión hasta 18 GHz → certificado
+version: "1.0"
+estado: borrador
+descripcion: >
+  Calibración TOSM en el extremo de los cables de medida, medida de los parámetros S del
+  atenuador, VSWR de sus dos puertos y atenuación Fwd y Rev frente a la especificación del
+  fabricante, retardo de grupo (caracterización) y certificado de calibración.
+algoritmo: vna_2_puertos
+grupo: atenuadores_sma
+hardware_setup: atenuador_sma_tosm
+eut: LE9402.001
+criterios_atenuador:
+  tolerancias_adicionales:
+    atenuacion_db: 0.1
+barrido:
+  potencia_dbm: -10
+  ifbw: 1 kHz
+  promedios: 1
+  suavizado_activo: true
+calibracion:
+  metodo: automatico
+verificacion:
+  activa: true
+  tolerancia_s21_db: 0.1
+  s11_max_db: -30
+informe:
+  procedimiento: ATN-Q-IO-22-181
+  intervalo: Bienal
+  frecuencias: 21
+  sonda_ambiental: TPH-01
+exportacion:
+  formato: RI
+  unidad_frecuencia: HZ
+  nombre_fichero: "{dut}_{fecha}"
+  csv: true

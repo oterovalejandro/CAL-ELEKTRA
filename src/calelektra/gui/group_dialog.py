@@ -64,6 +64,8 @@ def _scrolling(widget: QWidget) -> QScrollArea:
 def group_keys(category: Category) -> list[str]:
     """The fields a group of the category gives: those of level ``grupo`` when it has them, else those of the models."""
     fields = {key: spec for key, spec in category.fields.items() if spec.in_form}
+    if category.group_fields is not None:  # the category says them (an attenuator: none, only its connector)
+        return [key for key in category.group_fields if key in fields]
     own = [key for key, spec in fields.items() if spec.level == "grupo"]
     if own:
         return own + [key for key, spec in fields.items() if spec.group == IDENTITY_BOX and spec.allowed_in("grupo") and key not in own]
@@ -234,6 +236,16 @@ class GroupDialog(QDialog):
 
     def _category_changed(self, values: dict[str, Any]) -> None:
         category = self.current_category
+        # what the groups go by: those of the category (an attenuator: only its connector), or any
+        chosen = self.criterion.currentText()
+        criteria = list(category.group_criteria) if category is not None and category.group_criteria else CRITERIA
+        self.criterion.blockSignals(True)
+        self.criterion.clear()
+        self.criterion.addItems(criteria)
+        self.criterion.setEditable(not (category is not None and category.group_criteria))
+        if chosen in criteria or self.criterion.isEditable():
+            self.criterion.setEditText(chosen) if self.criterion.isEditable() else self.criterion.setCurrentIndex(criteria.index(chosen))
+        self.criterion.blockSignals(False)
         if self.identity_form is not None:
             self.identity_form.setParent(None)
             self.identity_form.deleteLater()

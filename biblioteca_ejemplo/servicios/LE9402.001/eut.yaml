@@ -1,0 +1,9 @@
+# Atenuador de un cliente (ejemplo, referencia ficticia): BW-S20W2+.
+formato: calelektra/eut@0.3
+referencia: LE9402.001
+denominacion: Atenuador
+fabricante: Mini-Circuits
+modelo: BW-S20W2+
+numero_serie: 'EJEMPLO-9402'
+grupo: atenuadores_sma
+modelo_catalogo: bw_s20w2

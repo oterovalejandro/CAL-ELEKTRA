@@ -380,3 +380,63 @@ def migrate_coupler_category(root: str | Path, category_file: str | Path | None 
     if template_file is None:
         template_file = EXAMPLE_LIBRARY / "hardware_setups" / "plantillas" / f"{COUPLER_SETUP_TEMPLATE}.yaml"
     return CouplerMigration(Path(root), Path(category_file), Path(template_file)).run()
+
+
+# ── attenuators (0.19) ──────────────────────────────────────────────────────
+ATTENUATOR_CATEGORY = "atenuador"
+ATTENUATOR_BACKUP_FOLDER = "copia_antes_de_0.19"
+TWO_PORT_TEMPLATES = ("camino_rf_2p_s", "camino_rf_2p_s21")  # the hardware setups of a cable: also those of an attenuator
+ATTENUATOR_REPORT = "informes/certificado_atenuador.docx"
+
+
+def migrate_attenuators(root: str | Path, example: str | Path | None = None) -> list[str]:
+    """Add the attenuators to a library of before 0.19 (``docs/21``): the category «atenuador» and the Word template of
+    its certificate of the example library, and «atenuador» in the paths and the DUT of the setup templates of 2 ports
+    (its EUT in ``camino_rf_2p_s``). What it changes is copied before to ``copia_antes_de_0.19/``; nothing twice."""
+    root = Path(root)
+    if example is None:
+        from calelektra.gui.app import EXAMPLE_LIBRARY
+
+        example = EXAMPLE_LIBRARY
+    example = Path(example)
+    done: list[str] = []
+
+    def backup(path: Path) -> None:
+        target = root / ATTENUATOR_BACKUP_FOLDER / path.relative_to(root)
+        if path.is_file() and not target.exists():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(path, target)
+
+    category = root / "catalogo" / "categorias" / f"{ATTENUATOR_CATEGORY}.yaml"
+    if not category.is_file():
+        category.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(example / "catalogo" / "categorias" / f"{ATTENUATOR_CATEGORY}.yaml", category)
+        done.append(f"{category.relative_to(root)}: categoría «Atenuador»")
+    report = root / ATTENUATOR_REPORT
+    if not report.is_file() and (example / ATTENUATOR_REPORT).is_file():
+        report.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(example / ATTENUATOR_REPORT, report)
+        done.append(f"{report.relative_to(root)}: plantilla del certificado del atenuador")
+    for name in TWO_PORT_TEMPLATES:
+        path = root / "hardware_setups" / "plantillas" / f"{name}.yaml"
+        if not path.is_file():
+            continue
+        data = _load(path)
+        changed = []
+        for key, path_def in (data.get("caminos") or {}).items():
+            categories = list(path_def.get("categorias") or [])
+            if categories and ATTENUATOR_CATEGORY not in categories:
+                path_def["categorias"] = categories + [ATTENUATOR_CATEGORY]
+                changed.append(f"camino {key}")
+        if name == "camino_rf_2p_s":
+            role = (data.get("roles") or {}).get("dut") or {}
+            categories = role.get("categoria")
+            categories = [categories] if isinstance(categories, str) else list(categories or [])
+            if categories and ATTENUATOR_CATEGORY not in categories:
+                role["categoria"] = categories + [ATTENUATOR_CATEGORY]
+                changed.append("DUT")
+        if changed:
+            backup(path)
+            dump_yaml(data, path, header="Migrado a 0.19: los atenuadores, con el hardware setup de un cable")
+            done.append(f"{path.relative_to(root)}: atenuador en {', '.join(changed)}")
+    return done

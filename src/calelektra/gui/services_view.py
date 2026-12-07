@@ -38,7 +38,7 @@ from calelektra.catalog.library import Library, LibraryError
 from calelektra.catalog.model import Eut
 from calelektra.gui import style
 from calelektra.gui.cable_widgets import CableNominalCard, CableTolerancesEditor
-from calelektra.gui.coupler_spec import TABLE_KEYS, CouplerSpecCard
+from calelektra.gui.coupler_spec import CouplerSpecCard, profile_of
 from calelektra.gui.equipment_dialogs import COUPLER_CATEGORY, export_specifications_dialog, model_specification, range_start
 from calelektra.gui.field_form import FieldForm
 from calelektra.gui.icons import icon
@@ -223,8 +223,9 @@ class EutDialog(QDialog):
         model = self.library.models.get(self.model.currentData() or "")
         specs = category.fields if category else {}
         self.inherited = resolve(specs, model.values if model else {}, None, group.values if group else {})  # its model, its group
-        coupler = category is not None and category.id == COUPLER_CATEGORY
-        keys = [key for key in specs if key not in TABLE_KEYS] if coupler else None
+        profile = profile_of(category.id if category is not None else None)  # a coupler or an attenuator: by bands
+        coupler = profile is not None
+        keys = [key for key in specs if key not in profile.table_keys] if profile else None
         # its own values: those of the cable first; what its group gives, folded (own nominal values, optional)
         self.form = FieldForm(specs, "eut", values, self.inherited, keys=keys, collapsed=("Hoja de datos", "Más datos de la hoja", "Especificación"))
         self.form.changed.connect(self._update_nominal)
@@ -240,10 +241,10 @@ class EutDialog(QDialog):
             self.coupler_spec.deleteLater()
             self.coupler_spec = None
         self.coupler_card.setVisible(coupler)
-        if coupler:
-            self.coupler_spec = CouplerSpecCard({key: specs[key] for key in TABLE_KEYS if key in specs})
+        if profile:
+            self.coupler_spec = CouplerSpecCard({key: specs[key] for key in profile.table_keys if key in specs}, profile=profile)
             span = self.inherited.get("rango_frecuencia")
-            self.coupler_spec.load(model_specification(model, group), values, range_start(span.value) if span else None)
+            self.coupler_spec.load(model_specification(model, group, profile.table_keys), values, range_start(span.value) if span else None)
             self.coupler_card.body.addWidget(self.coupler_spec)
         self.tolerances.set_length_unit(self.inherited["longitud_normalizacion_k"].value if "longitud_normalizacion_k" in self.inherited else None)
         self._update_nominal()
@@ -314,7 +315,7 @@ class EutDialog(QDialog):
                 own = self.coupler_spec.values()
             except FieldError as exc:
                 raise FieldError(f"Tolerancias propias: {exc}") from exc
-            values = {k: v for k, v in values.items() if k not in TABLE_KEYS} | {k: v for k, v in own.items() if v is not None}
+            values = {k: v for k, v in values.items() if k not in self.coupler_spec.profile.table_keys} | {k: v for k, v in own.items() if v is not None}
         return values
 
     def export_specifications(self, path: str | Path | None = None) -> Path | None:

@@ -121,6 +121,7 @@ exportacion: { formato: RI, unidad_frecuencia: HZ, nombre_fichero: "{dut}_{fecha
 - **Por línea y por columna** (0.18): una fila por línea de transmisión del EUT (la medida del DUT; en un acoplador, la línea principal, las de acoplamiento y el aislamiento, docs/20 §4.3) y dos columnas, RL (reflexiones) y TL (transmisiones). Solo se ven las columnas que mide el algoritmo. Ya no hay suavizado por traza: el de todas las trazas (`suavizado_pct`) o por traza (`por_traza`, `trazas`) de las plantillas anteriores se lee como RL = el mayor de S11 y S22 y TL = el mayor de S21 y S12, y desaparece al guardarlas.
 - **Editor:** en la tarjeta «Medida: potencia y trazas», la potencia, el IFBW y los promedios; debajo, la casilla «Suavizado de la visualización» y la tabla del suavizado, con una fila por línea y las columnas RL y TL.
 - **Hardware setup:** un doble clic en el diagrama del setup de la plantilla lo abre en su propia pestaña.
+- **Criterios de aceptación** (0.19): las tarjetas del cable, del acoplador (docs/20) y del atenuador (docs/21) van en la columna izquierda del editor, bajo la del EUT; se ve la que corresponde al algoritmo y al grupo de la plantilla.
 - Las plantillas de versiones anteriores se siguen leyendo: se ignoran las claves de frecuencias, `plantillas_compatibles` y `especificaciones`, y el IFBW y los promedios por traza.
 
 ![La tabla del suavizado por línea de una plantilla de acopladores (0.18)](capturas/v18/78_suavizado_por_lineas.png)

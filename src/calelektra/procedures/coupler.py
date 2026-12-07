@@ -616,10 +616,24 @@ def evaluate_coupler(
     ``excluded``: trace → points not evaluated (a limitation of use: its port, its trace or a frequency range).
     """
     f = np.asarray(frequencies, dtype=float)
-    limits = spec.limits(f)
-    inside = spec.inside(f)
+    return evaluate_points(f, traces, spec.limits(f), spec.inside(f), CRITERIA, lambda key: _criterion_text(spec, key), excluded)
+
+
+def evaluate_points(
+    frequencies: np.ndarray,
+    traces: Mapping[str, CouplerTrace],
+    limits: Mapping[str, np.ndarray],
+    inside: np.ndarray,
+    criteria: tuple[Criterion, ...],
+    criterion_text,
+    excluded: Mapping[str, np.ndarray] | None = None,
+    missing: str = "los pares medidos no la dan",
+) -> list[dict]:
+    """Each point of the range of use (``inside``) of each trace against the limits of its criterion (a coupler, an
+    attenuator): an entry of the record per criterion whose limit is declared somewhere, with its parameters."""
+    f = np.asarray(frequencies, dtype=float)
     entries = []
-    for criterion in CRITERIA:
+    for criterion in criteria:
         arrays = [limits[key] for key in criterion.limits]
         if not any(np.isfinite(array).any() for array in arrays):
             continue  # the manufacturer does not declare it
@@ -668,7 +682,7 @@ def evaluate_coupler(
         states = [p["resultado"] for p in parameters]
         if not parameters:
             result = "NO_EVALUADO"
-            details.append(f"{criterion.name}: los pares medidos no la dan")
+            details.append(f"{criterion.name}: {missing}")
         elif "FALLA" in states:
             result = "FALLA"
         elif "PASA" in states:
@@ -680,7 +694,7 @@ def evaluate_coupler(
             {
                 "nombre": criterion.name,
                 "clave": criterion.key,
-                "criterio": _criterion_text(spec, criterion.key) or criterion.name,
+                "criterio": criterion_text(criterion.key) or criterion.name,
                 "unidad": criterion.unit,
                 "resultado": result,
                 "margen_minimo": min(margins_found) if margins_found else None,
@@ -694,10 +708,16 @@ def evaluate_coupler(
 def coupler_failures(frequencies: np.ndarray, traces: Mapping[str, CouplerTrace], spec: CouplerSpecification) -> dict[str, np.ndarray]:
     """Trace → points that fail a criterion (inside the range of the specification): the proposals of limitations."""
     f = np.asarray(frequencies, dtype=float)
-    limits = spec.limits(f)
-    inside = spec.inside(f)
+    return failing_points(f, traces, spec.limits(f), spec.inside(f), CRITERIA)
+
+
+def failing_points(
+    frequencies: np.ndarray, traces: Mapping[str, CouplerTrace], limits: Mapping[str, np.ndarray], inside: np.ndarray, criteria: tuple[Criterion, ...]
+) -> dict[str, np.ndarray]:
+    """Trace → points that fail a criterion of ``criteria`` inside ``inside``."""
+    f = np.asarray(frequencies, dtype=float)
     found: dict[str, np.ndarray] = {}
-    for criterion in CRITERIA:
+    for criterion in criteria:
         arrays = [limits[key] for key in criterion.limits]
         given = np.zeros(len(f), dtype=bool)
         for array in arrays:

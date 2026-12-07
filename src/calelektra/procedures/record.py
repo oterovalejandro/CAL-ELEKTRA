@@ -75,6 +75,7 @@ class TestRecord(BaseModel):
     spec_results: list[dict[str, Any]] = Field(default_factory=list, alias="evaluacion")  # pass / fail per specification
     nominal_values: dict[str, Any] = Field(default_factory=dict, alias="valores_nominales")  # of a coupler, as used
     cable_specification: dict[str, Any] = Field(default_factory=dict, alias="especificacion_cable")  # cable by formula, as used
+    attenuator_specification: dict[str, Any] = Field(default_factory=dict, alias="especificacion_atenuador")  # as used (0.19)
     conditions: dict[str, Any] = Field(default_factory=dict, alias="condiciones")  # ambient temperature…
     uncertainty: dict[str, Any] = Field(default_factory=dict, alias="incertidumbre")  # file, k and summary per trace
     results: dict[str, Any] = Field(default_factory=dict, alias="resultados")
@@ -119,6 +120,11 @@ class TestRecord(BaseModel):
     @property
     def algorithm(self) -> str | None:
         return self.procedure.get("algoritmo") or self.template.get("algoritmo")
+
+    @property
+    def is_attenuator(self) -> bool:
+        """A 2-port test of an attenuator (0.19): its EUT is of the category «atenuador»."""
+        return self.algorithm == "vna_2_puertos" and (self.dut.get("categoria") == "atenuador" or bool(self.attenuator_specification))
 
     def launched_template(self) -> ProcedureTemplate | None:
         """The test template as it was launched (``None`` if the record does not keep it)."""

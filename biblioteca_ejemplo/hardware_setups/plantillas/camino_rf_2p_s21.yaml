@@ -14,10 +14,10 @@ algoritmos: [vna_transmision]
 caminos:
   P1:
     etiqueta: Camino P1
-    categorias: [cable_coaxial, adaptador, path]
+    categorias: [cable_coaxial, adaptador, path, atenuador]
   P2:
     etiqueta: Camino P2
-    categorias: [cable_coaxial, adaptador, path]
+    categorias: [cable_coaxial, adaptador, path, atenuador]
 roles:
   vna:
     categoria: vna

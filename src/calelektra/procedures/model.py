@@ -238,6 +238,7 @@ REPORT_TEMPLATES = {  # the Word template of the library for each algorithm with
     "vna_2_puertos": DEFAULT_REPORT_TEMPLATE,
     "vna_acoplador": "informes/certificado_acoplador.docx",
 }
+ATTENUATOR_REPORT_TEMPLATE = "informes/certificado_atenuador.docx"  # a 2-port test of an attenuator (0.19)
 
 
 class ReportSettings(_Section):
@@ -291,6 +292,8 @@ class ProcedureTemplate(BaseModel):
     # acceptance criteria of a directional coupler: tolerance of the coupling, directivity, IL, isolation, RL
     # the additional tolerances on the extreme values of the specification of a coupler (0.18): «tolerancias_adicionales»
     coupler_criteria: dict[str, Any] = Field(default_factory=dict, alias="criterios_acoplador")
+    # the additional tolerances on the extreme values of the specification of an attenuator (0.19): «tolerancias_adicionales»
+    attenuator_criteria: dict[str, Any] = Field(default_factory=dict, alias="criterios_atenuador")
     # preferred hardware setup (the one chosen by default among those compatible) and EUT by default
     setup_id: str | None = Field(default=None, alias="hardware_setup")
     eut_id: str | None = Field(default=None, alias="eut")

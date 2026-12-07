@@ -59,8 +59,10 @@ from calelektra.procedures.cable_specs import (
     cable_delay,
     cable_specification,
 )
+from calelektra.procedures.attenuator import ATTENUATOR_CATEGORY, TOLERANCES as ATTENUATOR_TOLERANCES, AttenuatorSpecification, attenuator_tolerances
 from calelektra.procedures.coupler import COUPLER_FIELDS, TOLERANCES as COUPLER_TOLERANCES, TOLERANCES_KEY, CouplerSpecification, coupler_tolerances
 from calelektra.procedures.engine import (
+    attenuator_values,
     compatible_setups,
     coupler_values,
     eut_choices,
@@ -87,6 +89,11 @@ COUPLER_TOLERANCE_ROWS = {  # the additional tolerances of a template of coupler
     "perdida_insercion_db": ("Pérdida de inserción", "dB", 10.0),
     "acoplamiento_db": ("Acoplamiento", "dB", 10.0),
     "directividad_db": ("Directividad", "dB", 20.0),
+    "vswr_pct": ("VSWR", "%", 100.0),
+}
+ATTENUATOR_TOLERANCE_ROWS = {  # the additional tolerances of a template of attenuators (0.19): label, unit, maximum
+    "atenuacion_db": ("Atenuación", "dB", 10.0),
+    "planitud_db": ("Planitud", "dB", 10.0),
     "vswr_pct": ("VSWR", "%", 100.0),
 }
 
@@ -210,11 +217,8 @@ class ProcedureEditor(QWidget):
         eut_card.body.addWidget(self.specs)
         eut_card.body.addWidget(self.edit_specs, 0, Qt.AlignmentFlag.AlignLeft)
         # cable by formula: K1, K2 and the VSWR of the connectors come from the model; the tolerances from the template
-        self.cable_box = QWidget()
-        cable_layout = QVBoxLayout(self.cable_box)
-        cable_layout.setContentsMargins(0, 6, 0, 0)
-        cable_title = QLabel("Criterios de aceptación — cable coaxial")
-        cable_title.setObjectName("cardTitle")
+        self.cable_box = style.Card("Criterios de aceptación del cable coaxial", icon_name="veredicto")
+        cable_layout = self.cable_box.body
         self.cable_info = QLabel()
         self.cable_info.setObjectName("pageSubtitle")
         self.cable_info.setWordWrap(True)
@@ -226,11 +230,9 @@ class ProcedureEditor(QWidget):
         cable_note = QLabel("Sobre la especificación del grupo y el modelo del EUT. Un EUT con tolerancias propias las sustituye.")
         cable_note.setObjectName("pageSubtitle")
         cable_note.setWordWrap(True)
-        cable_layout.addWidget(cable_title)
         cable_layout.addWidget(cable_note)
         cable_layout.addWidget(self.cable_info)
         cable_layout.addWidget(self.cable_tolerances)
-        eut_card.body.addWidget(self.cable_box)
 
         self.coupler_card = style.Card("Criterios de aceptación del acoplador", icon_name="veredicto")
         coupler_note = QLabel(
@@ -260,6 +262,36 @@ class ProcedureEditor(QWidget):
         self.coupler_card.body.addWidget(coupler_note)
         self.coupler_card.body.addLayout(coupler_form)
         self.coupler_card.body.addWidget(self.coupler_info)
+
+        # an attenuator (0.19): its specification by bands (model of the EUT), the tolerances of the template on its extremes
+        self.attenuator_card = style.Card("Criterios de aceptación del atenuador", icon_name="veredicto")
+        attenuator_note = QLabel(
+            "La especificación es la del fabricante (modelo del EUT), por bandas de frecuencia, o las tolerancias propias "
+            "del equipo. La plantilla solo añade tolerancias sobre sus valores extremos, en todas las frecuencias: la "
+            "atenuación mínima y máxima (o nominal y tolerancias), la planitud máxima y el VSWR máximo. El retardo de "
+            "grupo no tiene criterio: es una caracterización."
+        )
+        attenuator_note.setObjectName("pageSubtitle")
+        attenuator_note.setWordWrap(True)
+        attenuator_form = QFormLayout()
+        self.attenuator_tolerances: dict[str, QDoubleSpinBox] = {}
+        for key, (label, unit, maximum) in ATTENUATOR_TOLERANCE_ROWS.items():
+            box = QDoubleSpinBox()
+            box.setRange(0.0, maximum)
+            box.setDecimals(2)
+            box.setSuffix(f" {unit}")
+            box.setSpecialValueText("ninguna")
+            box.setToolTip(f"Tolerancia adicional sobre {ATTENUATOR_TOLERANCES[key][0]} (valores extremos de la especificación)")
+            box.valueChanged.connect(self._edited)
+            attenuator_form.addRow(label, box)
+            self.attenuator_tolerances[key] = box
+        self.attenuator_info = QLabel()
+        self.attenuator_info.setWordWrap(True)
+        self.attenuator_info.setObjectName("pageSubtitle")
+        self.attenuator_card.body.addWidget(attenuator_note)
+        self.attenuator_card.body.addLayout(attenuator_form)
+        self.attenuator_card.body.addWidget(self.attenuator_info)
+        self.attenuator_card.setVisible(False)  # shown with a group of attenuators (``_show_attenuator_criteria``)
 
         measurement = style.Card("Medida: potencia y trazas", icon_name="ajustes")
         self.power = QDoubleSpinBox()
@@ -387,8 +419,11 @@ class ProcedureEditor(QWidget):
         options.body.addWidget(self.options)
 
         left_column, right_column = QVBoxLayout(), QVBoxLayout()
-        right_cards = (check, self.coupler_card, measurement, calibration, verification, uncertainty, export, report)
-        for column, cards in ((left_column, (general, setup_card, eut_card)), (right_column, right_cards)):
+        # the acceptance criteria under the EUT, in the left column (0.19: the right one was much longer)
+        left_cards = (general, setup_card, eut_card, self.cable_box, self.coupler_card, self.attenuator_card)
+        self.left_cards = left_cards
+        right_cards = (check, measurement, calibration, verification, uncertainty, export, report)
+        for column, cards in ((left_column, left_cards), (right_column, right_cards)):
             column.setSpacing(12)
             for card in cards:
                 column.addWidget(card)
@@ -462,6 +497,11 @@ class ProcedureEditor(QWidget):
 
     def _group_changed(self, *_args) -> None:
         self._setup_changed()
+
+    def is_attenuator(self) -> bool:
+        """A template of attenuators (0.19): a 2-port test of a group of the category «atenuador»."""
+        group = self.library.groups.get(self.group.currentData() or "")
+        return self.algorithm.currentData() == "vna_2_puertos" and group is not None and group.category == ATTENUATOR_CATEGORY
 
     def _algorithm_changed(self, *_args) -> None:
         algorithm = self.algorithm.currentData()
@@ -569,17 +609,21 @@ class ProcedureEditor(QWidget):
         model = self.library.model_of(equipment) if equipment else None
         self._update_ports()
         coupler = self.algorithm.currentData() == "vna_acoplador"
+        attenuator = self.is_attenuator()
         formula_only = model is not None and not model.s_specifications and self._has_cable_formula(equipment)
         if coupler:
             title = "Valores nominales del modelo del acoplador (pasa / falla)"
+        elif attenuator:
+            title = "Especificación del modelo del atenuador, por bandas (pasa / falla)"
         elif formula_only:
             title = "Especificaciones del modelo del EUT (pasa / falla): por fórmula, sin ficheros S2P"
         else:
             title = "Especificaciones S del modelo del EUT (pasa / falla)"
         self.specs_title.setText(title)
-        self.specs.setVisible(not coupler and not formula_only)  # a cable specified by formula only: no S2P files
+        self.specs.setVisible(not coupler and not attenuator and not formula_only)  # a cable specified by formula only: no S2P files
         self._show_cable_formula(equipment)
         self._show_coupler_criteria(equipment)
+        self._show_attenuator_criteria(equipment)
         self.specs.set_traces(TRACES[self.algorithm.currentData()])
         self.specs.load(model.s_specifications if model else [])
         self.edit_specs.setEnabled(model is not None)
@@ -596,7 +640,7 @@ class ProcedureEditor(QWidget):
     def _show_cable_formula(self, equipment) -> None:
         """Tolerances of the specification by formula: for the S-parameter and transmission tests."""
         algorithm = self.algorithm.currentData()
-        self.cable_box.setVisible(algorithm in ("vna_2_puertos", "vna_transmision"))
+        self.cable_box.setVisible(algorithm in ("vna_2_puertos", "vna_transmision") and not self.is_attenuator())
         self.cable_tolerances.set_reflection(algorithm == "vna_2_puertos")
         spec = None
         if equipment is not None:
@@ -630,6 +674,32 @@ class ProcedureEditor(QWidget):
         """``criterios_acoplador`` of the template: its additional tolerances (``tolerancias_adicionales``)."""
         tolerances = {key: round(box.value(), 4) for key, box in self.coupler_tolerances.items() if box.value() > 0}
         return {TOLERANCES_KEY: tolerances} if tolerances else {}
+
+    def attenuator_values(self) -> dict[str, Any]:
+        """``criterios_atenuador`` of the template: its additional tolerances (``tolerancias_adicionales``)."""
+        tolerances = {key: round(box.value(), 4) for key, box in self.attenuator_tolerances.items() if box.value() > 0}
+        return {TOLERANCES_KEY: tolerances} if tolerances else {}
+
+    def _show_attenuator_criteria(self, equipment) -> None:
+        """The criteria that result with the EUT: its specification by bands and the tolerances of the template."""
+        self.attenuator_card.setVisible(self.is_attenuator())
+        if not self.is_attenuator():
+            return
+        if equipment is None:
+            self.attenuator_info.setText("Elija un EUT para ver los criterios que resultan.")
+            return
+        try:
+            procedure = SimpleNamespace(attenuator_criteria=self.attenuator_values())
+            values = attenuator_values(self.library, procedure, equipment)
+            spec = AttenuatorSpecification.from_fields(values, values[TOLERANCES_KEY], self.library.frequency_range_of(equipment).range)
+        except (ValueError, FieldError) as exc:
+            self.attenuator_info.setText(f"<span style='color:{style.ERROR.name()}'>{html.escape(str(exc))}</span>")
+            return
+        lines = "".join(f"<br>· <b>{html.escape(name)}:</b> {html.escape(', '.join(items))}" for name, items in spec.criteria_lines())
+        problems = "".join(f"<br><span style='color:{style.WARNING.name()}'>{html.escape(p)}</span>" for p in spec.problems)
+        self.attenuator_info.setText(
+            ("Criterios con el EUT " + html.escape(equipment.id) + ":" + lines + problems) if lines else "Sin criterios: el modelo del EUT no da especificación"
+        )
 
     def _show_coupler_criteria(self, equipment) -> None:
         """The criteria that result with the EUT: its specification and the tolerances of the template."""
@@ -721,6 +791,7 @@ class ProcedureEditor(QWidget):
             return
         self._show_compatible(procedure)
         self._show_coupler_criteria(self._current_eut())
+        self._show_attenuator_criteria(self._current_eut())
         self.plan = prepare_run(self.library, procedure)
         self.check_summary.setText(plan_html(self.library, self.plan))
         for issue in sorted(self.plan.issues, key=lambda i: -int(i.severity)):
@@ -763,6 +834,11 @@ class ProcedureEditor(QWidget):
             box.setValue(tolerances.get(key, 0.0))
             box.blockSignals(False)
         self._coupler_other = {key: value for key, value in procedure.coupler_criteria.items() if key not in (TOLERANCES_KEY, "tolerancia_adicional_db")}
+        tolerances = attenuator_tolerances(procedure.attenuator_criteria)
+        for key, box in self.attenuator_tolerances.items():
+            box.blockSignals(True)
+            box.setValue(tolerances.get(key, 0.0))
+            box.blockSignals(False)
         # the wanted group, setup and EUT are kept as current data while the lists are filled
         for combo, value in ((self.group, procedure.group_id), (self.setup, procedure.setup_id), (self.eut, procedure.eut_id)):
             combo.blockSignals(True)
@@ -857,6 +933,7 @@ class ProcedureEditor(QWidget):
             "grupo": self.group.currentData(),
             "rango_ensayo": self._test_range(),
             "criterios_acoplador": self.coupler_values() if self.algorithm.currentData() == "vna_acoplador" else {},
+            "criterios_atenuador": self.attenuator_values() if self.is_attenuator() else {},
             "hardware_setup": self.setup.currentData(),
             "eut": self.eut.currentData(),
             "puertos_eut": self.eut_port_values() if self.algorithm.currentData() != "vna_acoplador" else [],

@@ -41,6 +41,7 @@ from calelektra.procedures.limitations import (
     PORTS,
     UsageLimitation,
     apply_limitations,
+    limitation_key,
     limitation_proposals,
     limitations_of,
 )
@@ -52,7 +53,7 @@ from calelektra.procedures.specs import VERDICTS
 def limitations_problem(record: TestRecord) -> str | None:
     """Why a test cannot have limitations of use (None if it can)."""
     if record.algorithm not in PARAMETERS:
-        return "Las limitaciones de uso son de los ensayos de cables (2 puertos) y de acopladores direccionales"
+        return "Las limitaciones de uso son de los ensayos de cables y atenuadores (2 puertos) y de acopladores direccionales"
     if record.folder is None or record.status in ("en_curso",):
         return "El ensayo no ha terminado"
     return None
@@ -63,7 +64,7 @@ class LimitationsDialog(QDialog):
         super().__init__(parent)
         self.library = library
         self.record = record
-        self.algorithm = str(record.algorithm)
+        self.algorithm = str(limitation_key(record))  # «atenuador» for an attenuator: its parameters
         self.items: list[UsageLimitation] = limitations_of(record.limitations)
         self.verdict: str | None = None
         self.setWindowTitle("Limitaciones de uso")

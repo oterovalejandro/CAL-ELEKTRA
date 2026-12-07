@@ -21,6 +21,7 @@ Cada sección indica el código que la implementa y los tests que la comprueban.
 | U de \|Z\| y ∠Z | Propagación a partir de la U de S11 | `uncertainty/impedance.py` |
 | U del VSWR, de la pérdida de inserción y del retardo de grupo de un cable (Fwd y Rev) | A partir de la U de S11, S21, S12 y S22 (§5) | `procedures/cable_results.py` |
 | U de las magnitudes de un acoplador direccional; directividad = aislamiento − acoplamiento Rev | A partir de la U de los parámetros S de cada par (§5.6) | `procedures/coupler.py` |
+| U de la atenuación, del VSWR y de la planitud de un atenuador | A partir de la U de S11, S21, S12 y S22 (§5.7) | `procedures/attenuator.py` |
 | u y covarianzas de los datos de un `.sdatb` o un `.sdatcv` | Propagación lineal del presupuesto de METAS (§6) | `sdata/unclib.py`, `sdata/model.py` |
 | Covarianza y correlación entre frecuencias o en una frecuencia | Propagación lineal; ρ = V_ab/(u_a·u_b) (§6.5) | `sdata/correlation.py` |
 | Γ de un patrón de un kit y su u | Modelo de Keysight y especificaciones eléctricas, k = 2 (§7) | `kits/agilent.py`, `kits/specs.py` |
@@ -469,6 +470,22 @@ Desfase de grupo:      el de S21 de la línea principal y su U, como §5.3
 - **El pasa / falla no usa la incertidumbre**, como en el resto del programa. Cuando un punto pasa con su valor (margen m ≥ 0) pero no con su intervalo (m − U < 0), el certificado dice que no se tiene en cuenta la incertidumbre en ese criterio (`procedures/conformity.py`, docs/20 §6.2). Lo mismo en los cables, con el VSWR, la pérdida de inserción y el retardo de grupo de cada sentido. Los puntos sin U (N/A) no cuentan.
 - **Directividad en la tabla 5 y en su figura** (0.17): D y U_D de cada fila, en el punto medido más cercano; en lugar del aislamiento.
 - **Puntos sin incertidumbre:** un nivel fuera de los rangos del fichero del VNA, p. ej. un aislamiento por debajo de −60 dB, deja la U en NaN. La directividad de ese punto tampoco la tiene. El certificado escribe «N/A» y lo explica en un comentario.
+
+### 5.7 Atenuador (nuevo en 0.19)
+
+`procedures/attenuator.py` (`attenuator_traces`, `flatness_rows`). El atenuador se mide como un cable (§5.1 a §5.3): las U de partida son las de sus trazas, expandidas. Ver [`21_atenuadores.md`](21_atenuadores.md).
+
+```
+VSWR de cada puerto:   el de §5.1, de S11 (puerto 1, Fwd) y de S22 (puerto 2, Rev)
+Atenuación:            A_fwd = −20·log10|S21|,  A_rev = −20·log10|S12|  (dB, positiva)      U_A = U_dB del parámetro
+Planitud de una banda: F = (máx A − mín A)/2 en los puntos de la banda (desde el final de la anterior hasta su «Hasta»)
+                       U_F = √(U_A(f_máx)² + U_A(f_mín)²)/2   (sin correlación entre los dos puntos)
+Desfase de grupo:      el de S21 y su U, como §5.3: caracterización, sin límite
+```
+
+- **Límites:** los de la especificación del fabricante por bandas (o las tolerancias propias del equipo), con las tolerancias adicionales de la plantilla sobre los valores extremos: [A_min − t_A, A_max + t_A] (con nominal y tolerancias, A_min y A_max son nominal ∓ tolerancias), F_max + t_F y VSWR_max · (1 + t_V/100).
+- **El pasa / falla no usa la incertidumbre.** Un punto (o una banda de planitud) que pasa con su valor y no con valor ± U da el comentario de la incertidumbre no tenida en cuenta (docs/20 §6.2).
+- **Tablas y figuras:** el VSWR y el desfase de grupo suavizados al 1 % (§5.1); la atenuación, la del punto.
 
 ## 6. Incertidumbre con dependencias: los ficheros de METAS VNA Tools (nuevo en 0.11)
 

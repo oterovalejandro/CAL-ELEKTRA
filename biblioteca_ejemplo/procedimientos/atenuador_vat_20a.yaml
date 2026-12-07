@@ -1,0 +1,42 @@
+# Plantilla de ensayo: atenuadores SMA hasta 6 GHz (p. ej. el Mini-Circuits VAT-20A+ LE9401.001)
+# con el setup de los cables de medida (TOSM). Como un cable: VSWR de los dos puertos, atenuación
+# Fwd y Rev y retardo de grupo, que en los atenuadores es una caracterización (sin límite). La
+# especificación es la del modelo del EUT (por bandas); la plantilla solo añade tolerancias sobre
+# sus valores extremos. El certificado sale de informes/certificado_atenuador.docx (docs/21).
+formato: calelektra/procedimiento@0.3
+id: atenuador_vat_20a
+nombre: Atenuador SMA hasta 6 GHz → certificado
+version: "1.0"
+estado: borrador
+descripcion: >
+  Calibración TOSM en el extremo de los cables de medida, medida de los parámetros S del
+  atenuador, VSWR de sus dos puertos y atenuación Fwd y Rev frente a la especificación del
+  fabricante, retardo de grupo (caracterización) y certificado de calibración.
+algoritmo: vna_2_puertos
+grupo: atenuadores_sma
+hardware_setup: atenuador_sma_tosm
+eut: LE9401.001
+rango_ensayo: [10 MHz, 6 GHz]
+criterios_atenuador:           # tolerancias adicionales sobre los valores extremos de la especificación
+  tolerancias_adicionales: {}
+barrido:
+  potencia_dbm: -10
+  ifbw: 1 kHz
+  promedios: 1
+  suavizado_activo: true
+calibracion:
+  metodo: automatico
+verificacion:
+  activa: true
+  tolerancia_s21_db: 0.1
+  s11_max_db: -30
+informe:
+  procedimiento: ATN-Q-IO-22-181
+  intervalo: Bienal
+  frecuencias: 21
+  sonda_ambiental: TPH-01
+exportacion:
+  formato: RI
+  unidad_frecuencia: HZ
+  nombre_fichero: "{dut}_{fecha}"
+  csv: true

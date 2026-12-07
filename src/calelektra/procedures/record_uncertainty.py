@@ -24,6 +24,7 @@ import numpy as np
 
 from calelektra.core.touchstone import read_touchstone
 from calelektra.procedures.ambient import AmbientLog, read_tph_workbook
+from calelektra.procedures.attenuator import AttenuatorSpecification
 from calelektra.procedures.cable_results import CableResults, results_csv_path
 from calelektra.procedures.cable_specs import CableSpecification
 from calelektra.procedures.model import ProcedureTemplate
@@ -239,7 +240,8 @@ def recalculate_uncertainty(record: TestRecord) -> str:
         by_direction = results_csv_path(path)
         if by_direction.is_file() and s.shape[1] == 2:  # VSWR, insertion loss and group delay of each direction
             spec = CableSpecification.from_record(record.cable_specification)
-            cable = CableResults.compute(f, s, traces, spec, k)
+            attenuator = AttenuatorSpecification.from_record(record.attenuator_specification)  # an attenuator (0.19)
+            cable = CableResults.compute(f, s, traces, spec, k, attenuator=attenuator)
             cable.write_csv(by_direction)
             record.results["sentidos"] = cable.summary()
         results_csv = path.with_suffix(".csv")

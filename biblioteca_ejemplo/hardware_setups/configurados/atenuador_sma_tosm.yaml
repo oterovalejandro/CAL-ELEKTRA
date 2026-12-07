@@ -1,0 +1,19 @@
+# Atenuadores SMA insertables (hembra – macho) con los cables de medida 2,92 mm: el mismo setup que
+# un cable (plantilla camino_rf_2p_s), calibración TOSM en el extremo de los cables. SMA y 2,92 mm
+# son compatibles mecánicamente (se avisa al conectar). Desde 10 MHz, donde el VAT-20A+ da su
+# atenuación nominal.
+formato: calelektra/setup@0.4
+id: atenuador_sma_tosm
+nombre: Atenuadores SMA insertables con cables de medida (TOSM, 10 MHz – 18 GHz)
+plantilla: camino_rf_2p_s
+rango_requerido: [10 MHz, 18 GHz]
+frecuencias:
+  modo: lineal
+  definicion: paso
+  paso: 10 MHz               # → 1800 puntos
+caminos:
+  P1: [CAB-PT-292-01]
+  P2: [CAB-PT-292-02]
+asignaciones:
+  vna: VNA-01
+  kit_cal: KIT-292-01

@@ -48,7 +48,7 @@ from calelektra.core.units import UnitError
 from calelektra.core.touchstone import TouchstoneError, read_touchstone
 from calelektra.gui import style
 from calelektra.gui.cable_widgets import CableNominalCard
-from calelektra.gui.coupler_spec import TABLE_KEYS, CouplerSpecCard, CouplerSpecTable
+from calelektra.gui.coupler_spec import TABLE_KEYS, CouplerSpecCard, CouplerSpecTable, SpecProfile, profile_of
 from calelektra.procedures.cable_specs import cable_specification
 from calelektra.gui.field_form import FieldForm
 from calelektra.gui.group_dialog import (
@@ -93,10 +93,10 @@ def export_specifications_dialog(parent: QWidget, library: Library, item: Equipm
     return saved
 
 
-def model_specification(model: EquipmentModel | None, group: EquipmentGroup | None) -> dict:
-    """The specification of a coupler given by its model or, without it, its group (the manufacturer's)."""
+def model_specification(model: EquipmentModel | None, group: EquipmentGroup | None, keys: tuple[str, ...] = TABLE_KEYS) -> dict:
+    """The specification of a coupler (or of ``keys``: an attenuator) given by its model or, without it, its group."""
     found = {}
-    for key in TABLE_KEYS:
+    for key in keys:
         value = model.values.get(key) if model is not None else None
         if value is None and group is not None:
             value = group.values.get(key)
@@ -411,15 +411,15 @@ class EquipmentDialog(QDialog):
             return
         group = self.library.group_of(model) if model is not None else None
         inherited = resolve(category.fields, model.values if model else {}, None, group.values if group else None)
-        coupler = category.id == COUPLER_CATEGORY
-        keys = [key for key in category.fields if key not in TABLE_KEYS] if coupler else None
+        profile = profile_of(category.id)  # a coupler or an attenuator: its specification by bands
+        keys = [key for key in category.fields if key not in profile.table_keys] if profile else None
         self.form = FieldForm(category.fields, "equipo", values, inherited, keys=keys)
         self.fields_layout.addWidget(self.form)
-        if coupler:  # the RF parameters of its model and, if wanted, its own tolerances
+        if profile:  # the RF parameters of its model and, if wanted, its own tolerances
             self.coupler_card = style.Card("Parámetros RF y tolerancias", icon_name="veredicto")
-            self.coupler_spec = CouplerSpecCard({key: category.fields[key] for key in TABLE_KEYS if key in category.fields})
+            self.coupler_spec = CouplerSpecCard({key: category.fields[key] for key in profile.table_keys if key in category.fields}, profile=profile)
             span = inherited.get("rango_frecuencia")
-            self.coupler_spec.load(model_specification(model, group), values, range_start(span.value) if span else None)
+            self.coupler_spec.load(model_specification(model, group, profile.table_keys), values, range_start(span.value) if span else None)
             self.coupler_card.body.addWidget(self.coupler_spec)
             self.fields_layout.addWidget(self.coupler_card)
         if category.id == CABLE_CATEGORY:  # with its length, its nominal values
@@ -547,7 +547,7 @@ class EquipmentDialog(QDialog):
                 own = self.coupler_spec.values()
             except FieldError as exc:
                 raise FieldError(f"Tolerancias propias: {exc}") from exc
-            values = {k: v for k, v in values.items() if k not in TABLE_KEYS} | {k: v for k, v in own.items() if v is not None}
+            values = {k: v for k, v in values.items() if k not in self.coupler_spec.profile.table_keys} | {k: v for k, v in own.items() if v is not None}
         calibration = None
         if any(edit.text().strip() for edit in (self.certificate, self.laboratory, self.issued, self.due)):
             calibration = Calibration(
@@ -716,7 +716,7 @@ class ModelDialog(QDialog):
         )
         coupler_note.setObjectName("pageSubtitle")
         coupler_note.setWordWrap(True)
-        self.coupler_table = CouplerSpecTable()
+        self.coupler_table = CouplerSpecTable()  # rebuilt for the category (a coupler, an attenuator: ``_profile_table``)
         import_row = QHBoxLayout()
         self.import_button = QPushButton(icon("importar", style.PRIMARY.name()), "Importar especificaciones…")
         self.import_button.setToolTip(
@@ -805,9 +805,13 @@ class ModelDialog(QDialog):
         self.specs.set_traces(("S11", "S21", "S12", "S22") if ports >= 2 else ("S11",))
         is_kit = bool(category and category.id == KIT_CATEGORY)
         is_coupler = bool(category and category.id == COUPLER_CATEGORY)
+        profile = profile_of(category.id if category else None)
+        if profile is not None:
+            self._profile_table(profile)
         self.kit_card.setVisible(is_kit)
-        self.specs_card.setVisible(not is_kit and not is_coupler)  # a kit is not the EUT of a test; a coupler, by bands
-        self.coupler_card.setVisible(is_coupler)
+        self.specs_card.setVisible(not is_kit and profile is None)  # a kit is not the EUT of a test; a coupler or an attenuator, by bands
+        self.coupler_card.setVisible(profile is not None)
+        self.import_button.setVisible(is_coupler)  # the files of specifications of the laboratory: of couplers
         for widget in (self.variant, self.status):  # a coupler: its model, without variants nor states
             self.identity_form.setRowVisible(widget, not is_coupler)
         selected = self.group.currentData() or self._initial_group
@@ -933,11 +937,13 @@ class ModelDialog(QDialog):
         specs = category.fields if category else {}
         group = self.current_group() if hasattr(self, "inherited_card") else None
         keys = [key for key, spec in specs.items() if spec.level != "grupo"] if group is not None else None
-        if category is not None and category.id == COUPLER_CATEGORY:  # the specification goes in its table
-            keys = [key for key in (keys if keys is not None else specs) if key not in TABLE_KEYS]
-            self.coupler_table.specs = {key: specs[key] for key in TABLE_KEYS if key in specs}
-            if any(values.get(key) is not None for key in TABLE_KEYS):  # loading a model (a change of group keeps the table)
-                self.coupler_table.load({key: values.get(key) for key in TABLE_KEYS})
+        profile = profile_of(category.id if category is not None else None)
+        if profile is not None:  # the specification goes in its table
+            table_keys = profile.table_keys
+            keys = [key for key in (keys if keys is not None else specs) if key not in table_keys]
+            self.coupler_table.specs = {key: specs[key] for key in table_keys if key in specs}
+            if any(values.get(key) is not None for key in table_keys):  # loading a model (a change of group keeps the table)
+                self.coupler_table.load({key: values.get(key) for key in table_keys})
         self.inherited = resolve(specs, {}, None, group.values) if group is not None else {}
         self.form = FieldForm(specs, "modelo", values, self.inherited, keys=keys)
         if group is not None:
@@ -972,12 +978,13 @@ class ModelDialog(QDialog):
         base = self.original.values if self.original else {}
         values = {k: v for k, v in base.items() if k not in self.form.editors}  # what the form does not show is kept
         values.update(self.form.values())
-        if category_id == COUPLER_CATEGORY:
+        profile = profile_of(category_id)
+        if profile is not None:
             try:
                 bands = self.coupler_table.values()
             except FieldError as exc:
                 raise FieldError(f"Especificación del fabricante: {exc}") from exc
-            values = {k: v for k, v in values.items() if k not in TABLE_KEYS} | {k: v for k, v in bands.items() if v is not None}
+            values = {k: v for k, v in values.items() if k not in profile.table_keys} | {k: v for k, v in bands.items() if v is not None}
         communication = dict(self.original.communication or {}) if self.original else {}
         driver = self.driver.currentData() if self.driver.currentIndex() > 0 else (self.driver.currentText().split(" — ")[0].strip() or None)
         if category.has_connection:
@@ -1003,7 +1010,7 @@ class ModelDialog(QDialog):
             description=self.description.text().strip() or None,
             values=values,
             communication=communication or None,
-            s_specifications=s_specifications if category_id != COUPLER_CATEGORY else [],
+            s_specifications=s_specifications if profile is None else [],
         )
         if self.original is not None:
             model = self.original.model_copy(update=update)
@@ -1011,6 +1018,18 @@ class ModelDialog(QDialog):
         else:
             model = EquipmentModel(**update)
         return model
+
+    def _profile_table(self, profile: SpecProfile) -> None:
+        """The table of the specification of the category (a coupler or an attenuator), rebuilt when it changes."""
+        if self.coupler_table.profile is profile:
+            return
+        layout = self.coupler_card.body
+        index = layout.indexOf(self.coupler_table)
+        layout.removeWidget(self.coupler_table)
+        self.coupler_table.setParent(None)
+        self.coupler_table.deleteLater()
+        self.coupler_table = CouplerSpecTable(profile=profile)
+        layout.insertWidget(index, self.coupler_table)
 
     def import_specifications(self, path: str | Path | None = None) -> bool:
         """The specification of a coupler from a .yaml file (that of the laboratory or one exported) into its table."""

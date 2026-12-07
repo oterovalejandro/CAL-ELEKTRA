@@ -1,0 +1,27 @@
+# Atenuador de precisión Mini-Circuits BW-S20W2+ (hoja de datos REV. F, ECO-024322), DC – 18 GHz,
+# SMA hembra a SMA macho. Precisión de la atenuación −0,5 / +0,8 dB de DC a 18 GHz; VSWR máximo
+# 1,20 hasta 4 GHz, 1,25 hasta 8 GHz y 1,30 hasta 12,4 GHz (de 12,4 a 18 GHz solo el típico, 1,6).
+formato: calelektra/modelo@0.3
+id: bw_s20w2
+categoria: atenuador
+grupo: atenuadores_sma
+fabricante: Mini-Circuits
+modelo: BW-S20W2+
+denominacion: Atenuador fijo coaxial de precisión
+campos:
+  rango_frecuencia: [DC, 18 GHz]
+  impedancia_nominal_ohm: 50
+  potencia_max_w: 2
+  potencia_pico_w: 125
+  temperatura_funcionamiento_c: [-55, 100]
+  coeficiente_temperatura_db_db_c: 0.0004
+  atenuacion_nominal_db: 20
+  tolerancia_atenuacion_inferior_db: 0.5
+  tolerancia_atenuacion_superior_db: 0.8
+  vswr_max:
+    - { hasta: 4 GHz, valor: 1.20 }
+    - { hasta: 8 GHz, valor: 1.25 }
+    - { hasta: 12.4 GHz, valor: 1.30 }
+    - { hasta: 18 GHz, valor: null }
+  conector_1: { familia: SMA, genero: hembra }
+  conector_2: { familia: SMA, genero: macho }

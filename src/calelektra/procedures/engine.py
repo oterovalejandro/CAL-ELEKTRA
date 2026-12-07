@@ -78,6 +78,15 @@ from calelektra.procedures.cable_specs import (
     cable_delay,
     cable_specification,
 )
+from calelektra.procedures.attenuator import (
+    ATTENUATOR_CATEGORY,
+    ATTENUATOR_FIELDS,
+    AttenuatorSpecification,
+    attenuator_summary,
+    attenuator_tolerances,
+    attenuator_traces,
+    evaluate_attenuator,
+)
 from calelektra.procedures.coupler import (
     COUPLER_FIELDS,
     ORIGIN_KEY,
@@ -252,6 +261,12 @@ class RunPlan:
     coupler_spec: CouplerSpecification | None = None  # specification of a coupler (and the nominal range where it applies)
     cable_spec: CableSpecification | None = None  # cable by formula: K1, K2 and the VSWR of its connectors
     cable_delay: CableDelay | None = None  # nominal delay of a cable (informative)
+    attenuator_spec: AttenuatorSpecification | None = None  # specification of an attenuator (0.19)
+    dut_category: str | None = None
+
+    @property
+    def is_attenuator(self) -> bool:
+        return self.dut is not None and self.procedure.algorithm == "vna_2_puertos" and self.dut_category == ATTENUATOR_CATEGORY
 
     @property
     def ok(self) -> bool:
@@ -315,6 +330,30 @@ def smoothing_record(procedure: ProcedureTemplate) -> dict[str, dict[str, float]
     return found
 
 
+def specification_values(library: Library, dut: Equipment, keys: tuple[str, ...] | list[str]) -> tuple[dict[str, Any], dict[str, str]]:
+    """The values of the specification of an equipment (its own, those of its model or of its group) and where
+    each one comes from (``equipo``: an own tolerance of the unit or the EUT, ``modelo``, ``grupo``)."""
+    resolved = library.fields_of(dut)
+    values: dict[str, Any] = {}
+    origin: dict[str, str] = {}
+    for key in keys:
+        field = resolved.get(key)
+        value = field.value if field is not None else None
+        values[key] = value.to_yaml() if hasattr(value, "to_yaml") else value
+        if field is not None and field.source is not None and value is not None:
+            origin[key] = "equipo" if field.source in ("equipo", "eut") else field.source
+    return values, origin
+
+
+def attenuator_values(library: Library, procedure: ProcedureTemplate, dut: Equipment) -> dict[str, Any]:
+    """Specification and acceptance criteria of an attenuator (``docs/21``): the values of the equipment, its model
+    or its group, and the additional tolerances of the template (``criterios_atenuador``)."""
+    values, origin = specification_values(library, dut, ATTENUATOR_FIELDS)
+    values[TOLERANCES_KEY] = attenuator_tolerances(procedure.attenuator_criteria)
+    values[ORIGIN_KEY] = origin
+    return values
+
+
 def coupler_values(library: Library, procedure: ProcedureTemplate, dut: Equipment) -> dict[str, Any]:
     """Specification and acceptance criteria of a directional coupler (``docs/20``).
 
@@ -324,15 +363,7 @@ def coupler_values(library: Library, procedure: ProcedureTemplate, dut: Equipmen
     0.18): the values it gave before 0.18 are not used (``template_coupler_values``). ``ORIGIN_KEY`` says where each
     value comes from (equipo, modelo, grupo).
     """
-    resolved = library.fields_of(dut)
-    values: dict[str, Any] = {}
-    origin: dict[str, str] = {}
-    for key in COUPLER_FIELDS:
-        field = resolved.get(key)
-        value = field.value if field is not None else None
-        values[key] = value.to_yaml() if hasattr(value, "to_yaml") else value
-        if field is not None and field.source is not None and value is not None:
-            origin[key] = "equipo" if field.source in ("equipo", "eut") else field.source
+    values, origin = specification_values(library, dut, COUPLER_FIELDS)
     values[TOLERANCES_KEY] = coupler_tolerances(procedure.coupler_criteria)
     values[ORIGIN_KEY] = origin
     return values
@@ -343,8 +374,9 @@ def template_coupler_values(procedure: ProcedureTemplate) -> list[str]:
     return [key for key, value in procedure.coupler_criteria.items() if key in COUPLER_FIELDS and value is not None]
 
 
-def manufacturer_values(library: Library, dut: Equipment) -> dict[str, Any]:
-    """The specification of a coupler as its manufacturer declares it: that of its model or, without it, its group."""
+def manufacturer_values(library: Library, dut: Equipment, keys: tuple[str, ...] | None = None) -> dict[str, Any]:
+    """The specification of a coupler (or of ``keys``: an attenuator) as its manufacturer declares it: that of its
+    model or, without it, its group."""
     model = library.model_of(dut)
     group = library.group_of(dut)
     category = library.category_of(dut)
@@ -352,7 +384,7 @@ def manufacturer_values(library: Library, dut: Equipment) -> dict[str, Any]:
         return {}
     resolved = resolve_layers(category.fields, [("modelo", model.values if model else None), ("grupo", group.values if group else None)])
     found = {}
-    for key in COUPLER_FIELDS:
+    for key in keys or COUPLER_FIELDS:
         field = resolved.get(key)
         value = field.value if field is not None else None
         found[key] = value.to_yaml() if hasattr(value, "to_yaml") else value
@@ -589,7 +621,20 @@ def prepare_run(
             specs.append((spec, path))
     cable_spec = None
     delay = None
-    if dut is not None and algorithm in ("vna_2_puertos", "vna_transmision"):
+    attenuator_spec = None
+    dut_category = library.category_id_of(dut) if dut is not None else None
+    if dut is not None and algorithm == "vna_2_puertos" and dut_category == ATTENUATOR_CATEGORY:
+        # an attenuator (0.19): its specification by bands, like a coupler; the group delay is a characterization
+        values = attenuator_values(library, procedure, dut)
+        attenuator_spec = AttenuatorSpecification.from_fields(values, values[TOLERANCES_KEY], library.frequency_range_of(dut).range)
+        attenuator_spec.origin = dict(values[ORIGIN_KEY])
+        attenuator_spec.manufacturer = manufacturer_values(library, dut, ATTENUATOR_FIELDS)
+        for problem in attenuator_spec.problems:
+            warning(f"Especificación del atenuador «{dut.id}»: {problem}", "ensayo.especificacion")
+        if attenuator_spec.empty:
+            warning(f"«{dut.id}» no tiene especificación de atenuador (modelo ni grupo): el ensayo no dará veredicto", "ensayo.especificacion")
+            attenuator_spec = None
+    if dut is not None and algorithm in ("vna_2_puertos", "vna_transmision") and dut_category != ATTENUATOR_CATEGORY:
         delay = cable_delay({key: library.field(dut, key) for key in DELAY_FIELDS})
         for problem in delay.problems if delay is not None else []:
             warning(f"Retardo nominal de «{dut.id}»: {problem}", "ensayo.retardo")
@@ -617,6 +662,7 @@ def prepare_run(
                 )
             if cable_spec is not None and algorithm == "vna_transmision" and cable_spec.has_return_loss:
                 warning("Especificación del cable: no se evalúan las pérdidas de retorno (el ensayo de transmisión solo mide S21)", "ensayo.especificacion")
+    if dut is not None and algorithm in ("vna_2_puertos", "vna_transmision"):  # a cable or an attenuator
         impedance = library.field(dut, "impedancia_nominal_ohm")
         reference = library.field(vna, "impedancia_ref_ohm") if vna is not None else None
         if impedance is not None and reference is not None:
@@ -629,7 +675,7 @@ def prepare_run(
                 )
     return RunPlan(
         procedure, effective, template, analysis, design, vna, dut, dut_role, frequency_plan, specs, measurements, issues, expanded,
-        coupler_spec, cable_spec, delay,
+        coupler_spec, cable_spec, delay, attenuator_spec, dut_category,
     )
 
 
@@ -969,6 +1015,9 @@ class ProcedureRunner:
         assert eq is not None
         manufacturer, designation, shown = self.library.identity_of(eq)
         entry: dict = {"rol": role, "id": eq.id, "modelo": shown}
+        category = self.library.category_id_of(eq)
+        if category:
+            entry["categoria"] = category
         if eq.reference:
             entry["referencia"] = eq.reference
         if eq.name:
@@ -1440,6 +1489,8 @@ class ProcedureRunner:
         result, record = self.result, self.result.record
         if self.procedure.algorithm == "vna_acoplador":
             return self._evaluate_coupler()
+        if self.plan.is_attenuator:
+            return self._evaluate_attenuator()
         specs = self.plan.specs
         cable = self.plan.cable_spec
         if not specs and cable is None:
@@ -1476,6 +1527,25 @@ class ProcedureRunner:
 
         detail = "; ".join(outcome(entry) for entry in record.spec_results)
         return ("ok" if record.verdict == "PASA" else "aviso"), f"{VERDICTS[record.verdict].upper()} — {detail}"
+
+    def _evaluate_attenuator(self) -> tuple[str, str]:
+        """Attenuation, flatness and VSWR against the specification of the attenuator (``docs/21``)."""
+        assert self.result is not None and self.plan is not None
+        result, record = self.result, self.result.record
+        spec = self.plan.attenuator_spec
+        if spec is None:
+            record.verdict = "SIN_ESPECIFICACIONES"
+            return "omitido", "El atenuador no tiene especificación (modelo ni grupo)"
+        assert result.frequencies is not None
+        record.attenuator_specification = spec.to_record()  # what was used, also drawn in the charts and the certificate
+        traces = attenuator_traces(result.frequencies, result.data["DUT"], result.uncertainty.get("DUT"))
+        entries = evaluate_attenuator(result.frequencies, traces, spec)
+        record.spec_results = entries
+        for entry in entries:
+            self._log(f"{entry['nombre']}: {entry['resultado']}", "info" if entry["resultado"] == "PASA" else "aviso")
+        record.verdict = coupler_verdict(entries) if entries else "SIN_ESPECIFICACIONES"
+        detail = "; ".join(f"{entry['nombre']}: {entry['resultado'] if entry['resultado'] in ('PASA', 'FALLA') else 'no evaluado'}" for entry in entries)
+        return ("ok" if record.verdict == "PASA" else "aviso"), f"{VERDICTS[record.verdict].upper()} — {detail or 'sin criterios en las frecuencias del ensayo'}"
 
     def _evaluate_coupler(self) -> tuple[str, str]:
         """Pass / fail of a directional coupler against its specification (``procedures/coupler.py``)."""
@@ -1586,9 +1656,14 @@ class ProcedureRunner:
             if algorithm == "vna_2_puertos":
                 summary = self._delay_summary(self._summary_2p(result.data["DUT"]), f, result.data["DUT"][:, 1, 0])
                 if dut_path is not None:  # by direction, as the calibration certificate gives them
-                    cable = CableResults.compute(f, result.data["DUT"], result.uncertainty.get("DUT"), self.plan.cable_spec, self._k)
+                    cable = CableResults.compute(
+                        f, result.data["DUT"], result.uncertainty.get("DUT"), self.plan.cable_spec, self._k, attenuator=self.plan.attenuator_spec,
+                    )
                     files.append(cable.write_csv(results_csv_path(dut_path)))
                     summary["sentidos"] = cable.summary()
+                if self.plan.is_attenuator:
+                    traces = attenuator_traces(f, result.data["DUT"], result.uncertainty.get("DUT"))
+                    summary["atenuador"] = attenuator_summary(f, traces, self.plan.attenuator_spec)
             else:
                 traces = coupler_traces(f, result.data, result.uncertainty)
                 spec = self.plan.coupler_spec

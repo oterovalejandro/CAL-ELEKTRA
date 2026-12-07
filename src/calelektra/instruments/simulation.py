@@ -83,6 +83,27 @@ def cable_model(
     return model
 
 
+def attenuator_model(attenuation_db: float, seed: int = 0, vswr: float = 1.08, delay_s: float = 0.15e-9) -> TwoPortModel:
+    """Fixed attenuator: its nominal attenuation, rising slightly with frequency (+0.1 dB at 18 GHz), a short delay
+    and small reflections (VSWR about ``vswr``, a little more at the top), reciprocal."""
+    rng = np.random.default_rng(seed)
+    phase1, phase2 = rng.uniform(-np.pi, np.pi, 2)
+    gamma0 = (vswr - 1) / (vswr + 1)
+
+    def model(f: np.ndarray) -> np.ndarray:
+        f_ghz = np.maximum(f, 0) / 1e9
+        loss_db = attenuation_db + 0.03 + 0.1 * f_ghz / 18 + 0.01 * np.sin(f_ghz / 1.7 + phase1)
+        transmission = 10 ** (-loss_db / 20) * np.exp(-2j * np.pi * f * delay_s)
+        gamma = gamma0 * (1 + 0.25 * f_ghz / 18)
+        s = np.empty((len(f), 2, 2), dtype=complex)
+        s[:, 1, 0] = s[:, 0, 1] = transmission
+        s[:, 0, 0] = gamma * np.exp(1j * (phase1 - 2 * np.pi * f * 0.04e-9))
+        s[:, 1, 1] = gamma * np.exp(1j * (phase2 - 2 * np.pi * f * 0.05e-9))
+        return s
+
+    return model
+
+
 def reflection_model(gamma: complex) -> OnePortModel:
     return lambda f: np.full(len(f), gamma, dtype=complex)
 
@@ -206,6 +227,8 @@ def simulated_dut(library, equipment, line_index: int = 0) -> tuple[int, Callabl
         return 2, cable_model(length, float(typical or 0.5), velocity=velocity, seed=seed)
     if category == "adaptador":
         return 2, cable_model(0.03, 0.4, return_loss_db=32.0, velocity=0.8, seed=seed)
+    if category == "atenuador":  # its nominal attenuation (0.19)
+        return 2, attenuator_model(float(library.field(equipment, "atenuacion_nominal_db", 10.0) or 10.0), seed=seed)
     if category == "lisn":
         return 1, lisn_model(str(library.field(equipment, "red_nominal", "")), line_index)
     if category == "carga":

@@ -371,6 +371,38 @@ def coupler_captures_18(window: MainWindow, library: Library, out: Path) -> None
     scroll.verticalScrollBar().setValue(0)
 
 
+def attenuator_captures(window: MainWindow, library: Library, out: Path) -> None:
+    """0.19 (docs/21): the criteria in the left column of the template editor, the model of an attenuator, the card
+    of its template, and its test: the charts and the tables of the certificate."""
+    window.show_section("procedimientos")
+    view = window.procedures_view
+    view.reload(select="acoplador_0_9_9ghz_35db")
+    editor = view.editor
+    editor.refresh_check()
+    scroll = editor.parentWidget().parentWidget()
+    _scroll_to(editor.coupler_card, scroll)
+    grab(window, out / "80_plantilla_criterios_izquierda.png")
+    model = ModelDialog(library, library.models["bw_s20w2"], parent=window)
+    model.resize(1100, 860)
+    model.show()
+    _scroll_to(model.coupler_card, model.fields_holder.parentWidget().parentWidget())
+    grab(model, out / "81_modelo_atenuador.png")
+    model.close()
+    view.reload(select="atenuador_bw_s20w2")
+    editor = view.editor
+    editor.refresh_check()
+    scroll = editor.parentWidget().parentWidget()
+    _scroll_to(editor.eut_info, scroll)
+    grab(window, out / "82_plantilla_atenuador.png")
+    scroll.verticalScrollBar().setValue(0)
+    record = next(r for r in library.tests() if r.template_id == "atenuador_bw_s20w2")
+    test = window._add_test_window(TestWindow(library, record=record))
+    test.tabs.setCurrentWidget(test.plots)
+    grab(window, out / "83_atenuador_graficas.png")
+    test.tabs.setCurrentWidget(test.report_tables)
+    grab(window, out / "84_atenuador_tablas.png")
+
+
 def main() -> None:
     out = Path(sys.argv[1] if len(sys.argv) > 1 else "capturas")
     out.mkdir(parents=True, exist_ok=True)
@@ -397,6 +429,8 @@ def main() -> None:
         (client, "Cable 2,92 mm nº 4001 (por fórmula)", "cable_292_formula", None),
         (client, "Cable SUCOFLEX_118_A nº 5001", "cable_sucoflex_118", None),
         (client, "Cable SUCOFLEX 526S LE2333.001", "cable_sucoflex_526s", None),
+        (client, "Atenuador VAT-20A+ LE9401.001", "atenuador_vat_20a", None),
+        (client, "Atenuador BW-S20W2+ LE9402.001", "atenuador_bw_s20w2", None),
     ):
         operators[template] = AutoOperator()
         result = ProcedureRunner(
@@ -667,6 +701,7 @@ def main() -> None:
     s_dialog.show()
     grab(s_dialog, out / "32_parametros_s.png")
     kit_captures(library, window, out)
+    attenuator_captures(window, library, out)
     coupler_captures(window, library, out)  # the last: it makes the coupler of the example fail
     window.close()
     shutil.rmtree(work.parent, ignore_errors=True)

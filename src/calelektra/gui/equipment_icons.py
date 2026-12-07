@@ -319,6 +319,20 @@ def _coupler(d: _Draw) -> None:
     d.head(32, 32, 90, 3)
 
 
+@_glyph("atenuador", "Atenuador")
+def _attenuator(d: _Draw) -> None:
+    """A fixed coaxial attenuator: female nut, a barrel with its resistor (the π of R1, R2, R3 of the datasheets) and a
+    male pin."""
+    _nut(d, 3, 15, 6, 18)
+    d.rect(9, 13, 28, 22, 2)
+    d.line((37, 21), (41, 21), (41, 27), (37, 27))  # the male connector
+    d.line((41, 24), (45, 24))
+    d.zigzag(14, 32, 20, 3, 3)  # R2, in series
+    d.line((14, 20), (14, 30))  # R1 and R3, to the body (ground)
+    d.line((32, 20), (32, 30))
+    d.line((11, 30), (35, 30))
+
+
 @_glyph("lisn", "LISN")
 def _lisn(d: _Draw) -> None:
     d.rect(8, 11, 32, 27, 3)
@@ -521,6 +535,7 @@ _CATEGORIES = {
     "cable_coaxial": "cable_medida",  # in a setup; the EUT is drawn as «cable» (``setup_diagram``)
     "kit_calibracion": "kit",
     "acoplador": "acoplador",
+    "atenuador": "atenuador",
     "lisn": "lisn",
     "path": "path",
     "preamplificador": "preamplificador",

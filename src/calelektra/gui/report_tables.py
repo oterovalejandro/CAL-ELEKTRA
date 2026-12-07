@@ -1,4 +1,5 @@
-"""The tables of the certificate in the test window (tab «Tabla»): Fwd and Rev of a cable, main and secondary lines of a coupler.
+"""The tables of the certificate in the test window (tab «Tabla»): Fwd and Rev of a cable or an attenuator, main and
+secondary lines of a coupler.
 
 The rows are those of the certificate (``procedures/report.py``,
 ``procedures/coupler_report.py``): one per report frequency of the template
@@ -88,6 +89,25 @@ COUPLER_TABLES = {
         ),
     ),
 }
+ATTENUATOR_COLUMNS = (  # 0.19: the attenuation in positive dB and its window; the group delay, a characterization
+    ("frecuencia", "Frecuencia"),
+    ("vswr", "VSWR\npuerto {port}"),
+    ("u_vswr", "Incertidumbre\nVSWR"),
+    ("limite_vswr", "Límite\nVSWR"),
+    ("atenuacion", "Atenuación\n{direction} (dB)"),
+    ("u_atenuacion", "Incertidumbre\natenuación (dB)"),
+    ("limite_atenuacion", "Límite\natenuación (dB)"),
+    ("retardo", "Desfase de\ngrupo (ns)\ncaracterización"),
+    ("u_retardo", "Incertidumbre\ndesfase de\ngrupo (ns)"),
+)
+ATTENUATOR_TABLES = {
+    key: (
+        name,
+        f"<b>{name}</b> · VSWR del puerto {port}, atenuación de {'S21' if port == 1 else 'S12'} y desfase de grupo (caracterización, sin límite)",
+        tuple((column, header.format(port=port, direction=name)) for column, header in ATTENUATOR_COLUMNS),
+    )
+    for key, (name, port, _text) in DIRECTIONS.items()
+}
 ROW_HEIGHT = 24
 
 
@@ -161,6 +181,8 @@ class ReportTablesView(QWidget):
         """Fill the tables from the test; a message instead if it has no measurement to give them."""
         if record.algorithm == "vna_acoplador":
             return self._show_coupler(library, record)
+        if record.is_attenuator:
+            return self._show_attenuator(library, record)
         self._build(CABLE_TABLES, "cable")
         try:
             tables = report_tables(library, record)
@@ -185,6 +207,35 @@ class ReportTablesView(QWidget):
             notes.append("Sin límites: el modelo del cable no tiene especificación por fórmula.")
         self.note.setText(" ".join(notes))
         for key, table in self.tables.items():
+            self._fill(key, tables.rows.get(key, []))
+        self.copy_button.setEnabled(True)
+        return True
+
+    def _show_attenuator(self, library: Library, record: TestRecord) -> bool:
+        from calelektra.procedures.attenuator_report import attenuator_tables
+
+        self._build(ATTENUATOR_TABLES, "atenuador")
+        try:
+            tables = attenuator_tables(library, record)
+        except ReportError as exc:
+            self.clear(str(exc))
+            return False
+        spacing = "logarítmicamente" if tables.logarithmic else "igualmente"
+        notes = [
+            f"Las tablas del certificado: {len(tables.nominal)} frecuencias {spacing} espaciadas en el rango de uso "
+            f"({format_frequency(tables.span.start)} a {format_frequency(tables.span.stop)}), con los valores del punto medido más cercano.",
+            f"VSWR y desfase de grupo suavizados al 1 %; la atenuación y las incertidumbres (k = {tables.k:g}) son las del punto.",
+        ]
+        if tables.flatness:
+            notes.append(
+                "Planitud: " + "; ".join(f"{row['banda']}: Fwd {row['fwd']}, Rev {row['rev']} (límite {row['limite']}, {row['resultado']})" for row in tables.flatness) + "."
+            )
+        if not tables.results.has_uncertainty:
+            notes.append("El ensayo no tiene incertidumbre calculada.")
+        if tables.results.spec is None:
+            notes.append("Sin límites: el atenuador no tiene especificación.")
+        self.note.setText(" ".join(notes))
+        for key in self.tables:
             self._fill(key, tables.rows.get(key, []))
         self.copy_button.setEnabled(True)
         return True

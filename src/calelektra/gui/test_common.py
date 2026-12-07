@@ -17,6 +17,7 @@ from calelektra.gui import style
 from calelektra.gui.plots import CouplerPlots, SParameterPlot
 from calelektra.instruments.factory import is_simulated
 from calelektra.procedures.ambient import AmbientError
+from calelektra.procedures.attenuator import AttenuatorSpecification
 from calelektra.procedures.cable_specs import CableSpecification
 from calelektra.procedures.coupler import CouplerSpecification
 from calelektra.procedures.engine import RunPlan
@@ -365,6 +366,9 @@ def record_spec_curves(record: TestRecord) -> list[SpecCurve]:
     cable = CableSpecification.from_record(record.cable_specification)
     if cable is not None:
         curves += cable.curves(TRACES.get(record.algorithm or "", TRACES["vna_2_puertos"]))
+    attenuator = AttenuatorSpecification.from_record(record.attenuator_specification)  # an attenuator (0.19)
+    if attenuator is not None:
+        curves += attenuator.curves(TRACES["vna_2_puertos"])
     if record.folder is None:
         return curves
     for item in record.specifications:
@@ -392,6 +396,8 @@ def show_plan_specifications(plot: SParameterPlot | CouplerPlots, plan: RunPlan)
         curves = [curve for spec, path in plan.specs for curve in spec_curves(spec, path)]
         if plan.cable_spec is not None:
             curves += plan.cable_spec.curves(plan.procedure.traces)
+        if plan.attenuator_spec is not None:
+            curves += plan.attenuator_spec.curves(plan.procedure.traces)
         plot.set_limits(curves)
 
 

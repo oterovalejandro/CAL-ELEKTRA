@@ -92,6 +92,8 @@ class Category(CatalogItem):
     s_parameter_ports: int | None = Field(default=None, alias="puertos_datos_s")
     replaces: StrList = Field(default_factory=list, alias="sustituye_a")  # categories read as this one (cable, cable_medida)
     group_required: bool = Field(default=False, alias="requiere_grupo")  # every model is of a group
+    group_criteria: StrList = Field(default_factory=list, alias="criterios_grupo")  # what its groups go by (empty: any)
+    group_fields: list[str] | None = Field(default=None, alias="campos_grupo")  # the fields its groups give (None: those allowed)
     obsolete_fields: StrList = Field(default_factory=list, alias="campos_obsoletos")  # read and dropped
     ports: list[PortDef] | PortTemplate = Field(default_factory=list, alias="puertos")
     fields: dict[str, FieldSpec] = Field(default_factory=dict, validation_alias=AliasChoices("campos", "fields"), serialization_alias="campos")

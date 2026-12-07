@@ -1,0 +1,115 @@
+# Atenuador fijo coaxial de 2 puertos (desde 0.19, docs/21_atenuadores.md).
+#
+# Cada dato en su sitio:
+#   - grupo: SOLO el conector (SMA, N, 3,5 mm…), que establece los hardware setups compatibles;
+#   - modelo: los datos de su hoja (rango, potencia, temperatura…), sus conectores, su atenuación
+#     nominal y la especificación del fabricante, por bandas de frecuencia (cada valor vale hasta la
+#     frecuencia máxima de su banda). La atenuación se da como nominal con su tolerancia (− y +, que
+#     pueden ser distintas: «−0,5, +0,8 dB») o como mínimo y máximo, no las dos cosas. Cada equipo
+#     (unidad del inventario o EUT) puede tener sus tolerancias propias.
+# Los criterios de aceptación son esta especificación con las tolerancias adicionales de la
+# plantilla de ensayo sobre sus valores extremos; el certificado dice en un comentario lo que no
+# es del fabricante. El retardo de grupo no se especifica: es una caracterización.
+# Signo: atenuación en dB positivos, como el fabricante; VSWR como relación (1,20 = 1,20:1).
+formato: calelektra/categoria@0.3
+id: atenuador
+nombre: Atenuador
+clase: pasivo
+rf: true
+requiere_grupo: true            # todo modelo de atenuador va en un grupo: el de su conector
+criterios_grupo: [conector]     # se agrupan únicamente por conector
+campos_grupo: []                # el grupo no da ningún campo: sus conectores, nada más
+puertos:
+  - { nombre: "1", conector: conector_1 }
+  - { nombre: "2", conector: conector_2 }
+campos:
+  rango_frecuencia:
+    etiqueta: Rango de frecuencia
+    tipo: rango_frecuencia
+    nivel: modelo
+    obligatorio: true
+    grupo: Identificación
+    descripcion: El de la hoja de datos del modelo («DC – 6 GHz»).
+  # ── hoja de datos del modelo (informativos) ─────────────────────────────────────
+  impedancia_nominal_ohm: { etiqueta: Impedancia nominal, tipo: numero, unidad: Ω, nivel: modelo, por_defecto: 50, grupo: Hoja de datos }
+  potencia_max_w:
+    etiqueta: Potencia de entrada máxima
+    tipo: numero
+    unidad: W
+    minimo: 0
+    nivel: modelo
+    grupo: Hoja de datos
+    descripcion: Potencia media máxima de entrada (a 25 °C).
+  potencia_pico_w: { etiqueta: Potencia de pico máxima, tipo: numero, unidad: W, minimo: 0, nivel: modelo, grupo: Hoja de datos }
+  temperatura_funcionamiento_c: { etiqueta: Temperatura de funcionamiento, tipo: rango_numero, unidad: °C, nivel: modelo, grupo: Hoja de datos }
+  variacion_temperatura_db:
+    etiqueta: Variación de la atenuación con la temperatura
+    tipo: numero
+    unidad: dB
+    minimo: 0
+    nivel: modelo
+    grupo: Hoja de datos
+    descripcion: Variación máxima en el rango de temperatura de funcionamiento («0,3 dB máx.»).
+  coeficiente_temperatura_db_db_c:
+    etiqueta: Coeficiente de temperatura de la atenuación
+    tipo: numero
+    unidad: dB/dB/°C
+    minimo: 0
+    nivel: modelo
+    grupo: Hoja de datos
+  # ── especificación del fabricante (modelo; un equipo, sus tolerancias propias) ──
+  atenuacion_nominal_db:
+    etiqueta: Atenuación nominal
+    tipo: numero
+    unidad: dB
+    minimo: 0
+    nivel: modelo
+    obligatorio: true
+    grupo: Especificación
+    descripcion: La del modelo (3 dB, 10 dB, 20 dB…). Con la tolerancia, da la ventana de la atenuación.
+  frecuencia_atenuacion_nominal:
+    etiqueta: Frecuencia de la atenuación nominal
+    tipo: frecuencia
+    nivel: modelo
+    grupo: Especificación
+    descripcion: Si la hoja la da en una frecuencia («nominal a 10 MHz»). Informativa.
+  tolerancia_atenuacion_inferior_db:
+    etiqueta: Tolerancia de la atenuación (−)
+    tipo: numero_bandas
+    unidad: dB
+    minimo: 0
+    nivel: ambos
+    grupo: Especificación
+    descripcion: >-
+      Por debajo de la nominal: un valor o por bandas («0,3 hasta 10 MHz»). Nominal − tolerancia (−) ≤
+      atenuación ≤ nominal + tolerancia (+). O nominal y tolerancias, o mínimo y máximo: no las dos cosas.
+  tolerancia_atenuacion_superior_db:
+    etiqueta: Tolerancia de la atenuación (+)
+    tipo: numero_bandas
+    unidad: dB
+    minimo: 0
+    nivel: ambos
+    grupo: Especificación
+    descripcion: "Por encima de la nominal. Sin ella, la tolerancia (−): ± el mismo valor."
+  atenuacion_min_db: { etiqueta: Atenuación mínima, tipo: numero_bandas, unidad: dB, minimo: 0, nivel: ambos, grupo: Especificación }
+  atenuacion_max_db: { etiqueta: Atenuación máxima, tipo: numero_bandas, unidad: dB, minimo: 0, nivel: ambos, grupo: Especificación }
+  planitud_max_db:
+    etiqueta: Planitud máxima de la atenuación
+    tipo: numero_bandas
+    unidad: dB
+    minimo: 0
+    nivel: ambos
+    grupo: Especificación
+    descripcion: >-
+      Variación de la atenuación en cada banda dividida por 2 («0,4 hasta 3 GHz»), como la define el
+      fabricante. Se evalúa banda a banda, Fwd y Rev.
+  vswr_max:
+    etiqueta: VSWR máximo (puertos 1 y 2)
+    tipo: numero_bandas
+    minimo: 1
+    nivel: ambos
+    grupo: Especificación
+    descripcion: Un valor o por bandas («1,20 hasta 4 GHz; 1,25 hasta 8 GHz»).
+  # ── modelo: los conectores ──
+  conector_1: { etiqueta: Conector del puerto 1, tipo: conector, nivel: modelo, obligatorio: true, grupo: Conectores }
+  conector_2: { etiqueta: Conector del puerto 2, tipo: conector, nivel: modelo, obligatorio: true, grupo: Conectores }

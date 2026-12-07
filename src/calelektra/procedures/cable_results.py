@@ -25,6 +25,12 @@ delay, τ₀ ± t_τ. The algorithms are in
 The table of the certificate (``report_rows``) has a row per report
 frequency, with the values of the nearest measured point: the smoothed VSWR
 and group delay, the insertion loss and the uncertainties of the point.
+
+An attenuator (0.19, ``attenuator.py``) gives the same results with the limits
+of its specification: the VSWR of both ports, the window of the attenuation
+(−A_max ≤ S21 ≤ −A_min in the sign of the S-parameters: ``insertion_loss_limit``
+and ``insertion_loss_high``) and no limit of the group delay, a
+characterization. Its CSV and its summary give the attenuation in positive dB.
 """
 
 from __future__ import annotations
@@ -87,6 +93,11 @@ class DirectionResults:
     group_delay_high: np.ndarray  # τ₀ + t_τ
     phase_deg: np.ndarray  # of the transmission, wrapped (figures of the certificate)
     phase_u_deg: np.ndarray
+    insertion_loss_high: np.ndarray | None = None  # −A_min(f) of an attenuator, negative; None or NaN without it
+
+    @property
+    def loss_high(self) -> np.ndarray:
+        return self.insertion_loss_high if self.insertion_loss_high is not None else np.full(len(self.vswr), np.nan)
 
     @property
     def port(self) -> int:
@@ -95,7 +106,7 @@ class DirectionResults:
     def passes(self) -> np.ndarray:
         """At each point: within both limits (True), out of one (False); where there is no limit it counts as within."""
         vswr_ok = ~(self.vswr > self.vswr_limit)
-        loss_ok = ~(self.insertion_loss_db < self.insertion_loss_limit)
+        loss_ok = ~(self.insertion_loss_db < self.insertion_loss_limit) & ~(self.insertion_loss_db > self.loss_high)
         delay_ok = ~((self.group_delay_ns < self.group_delay_low) | (self.group_delay_ns > self.group_delay_high))
         return vswr_ok & loss_ok & delay_ok
 
@@ -122,9 +133,13 @@ class DirectionResults:
         delay = self.group_delay_ns[np.isfinite(self.group_delay_ns)]
         if len(delay):
             data["retardo_grupo_ns"] = {"media": round(float(delay.mean()), 4), "min": round(float(delay.min()), 4), "max": round(float(delay.max()), 4)}
+        loss_margin = self.insertion_loss_db - self.insertion_loss_limit
+        if np.isfinite(self.loss_high).any():  # an attenuator: the window of the attenuation
+            high = self.loss_high - self.insertion_loss_db
+            loss_margin = np.where(np.isnan(loss_margin), high, np.where(np.isnan(high), loss_margin, np.minimum(loss_margin, high)))
         margins = {
             "margen_vswr": self.vswr_limit - self.vswr,
-            "margen_perdida_insercion_db": self.insertion_loss_db - self.insertion_loss_limit,
+            "margen_perdida_insercion_db": loss_margin,
             "margen_retardo_grupo_ns": np.minimum(self.group_delay_ns - self.group_delay_low, self.group_delay_high - self.group_delay_ns),
         }
         for key, values in margins.items():
@@ -147,6 +162,7 @@ class CableResults:
     frequencies: np.ndarray
     directions: dict[str, DirectionResults]
     coverage_factor: float = 2.0
+    attenuator: bool = False  # the results of an attenuator: attenuation in positive dB in the CSV and the summary
 
     @classmethod
     def compute(
@@ -156,16 +172,23 @@ class CableResults:
         uncertainty: Mapping[str, Any] | None = None,
         spec: CableSpecification | None = None,
         coverage_factor: float = 2.0,
+        attenuator: Any = None,
     ) -> CableResults:
-        """From the S-parameters (points, 2, 2), their uncertainty per trace and the specification of the cable."""
+        """From the S-parameters (points, 2, 2), their uncertainty per trace and the specification of the cable (or
+        ``attenuator``, the ``AttenuatorSpecification`` of an attenuator)."""
         f = np.asarray(frequencies, dtype=float)
         s = np.asarray(s)
         points = len(f)
         inside = spec._inside(f) if spec is not None else np.zeros(points, dtype=bool)
         vswr_limit = np.full(points, np.nan)
         loss_limit = np.full(points, np.nan)
+        loss_high = np.full(points, np.nan)
         delay_low = np.full(points, np.nan)
         delay_high = np.full(points, np.nan)
+        if attenuator is not None:
+            spec = None
+            limits = attenuator.limits(f)
+            vswr_limit, loss_limit, loss_high = limits["vswr"], -limits["att_high"], -limits["att_low"]
         if spec is not None and spec.has_return_loss:
             vswr_limit = np.where(inside, spec.max_vswr(f), np.nan)
         if spec is not None and spec.has_attenuation:
@@ -198,8 +221,9 @@ class CableResults:
                     group_delay_high=delay_high,
                     phase_deg=np.degrees(np.angle(values)),
                     phase_u_deg=u_transmission_deg,
+                    insertion_loss_high=loss_high,
                 )
-        return cls(f, directions, coverage_factor)
+        return cls(f, directions, coverage_factor, attenuator is not None)
 
     @property
     def smoothing(self) -> int:
@@ -209,6 +233,18 @@ class CableResults:
     def summary(self) -> dict[str, Any]:
         """``resultados.sentidos`` of the record."""
         data: dict[str, Any] = {name: direction.summary(self.frequencies) for name, direction in self.directions.items()}
+        if self.attenuator:  # the attenuation in positive dB; the group delay, a characterization
+            for name, direction in self.directions.items():
+                values = data[name]
+                worst = values.pop("perdida_insercion_peor_db", None)
+                attenuation = -direction.insertion_loss_db[np.isfinite(direction.insertion_loss_db)]
+                if len(attenuation):
+                    values["atenuacion_db"] = {"min": round(float(attenuation.min()), 4), "max": round(float(attenuation.max()), 4)}
+                elif worst is not None:
+                    values["atenuacion_db"] = {"max": -worst}
+                for old, new in (("margen_perdida_insercion_db", "margen_atenuacion_db"), ("U_perdida_insercion_max_db", "U_atenuacion_max_db")):
+                    if old in values:
+                        values[new] = values.pop(old)
         data["suavizado_pct"] = SMOOTHING_PCT
         data["suavizado_puntos"] = self.smoothing
         return data
@@ -216,6 +252,26 @@ class CableResults:
     def write_csv(self, path: Path) -> Path:
         k = f"k={self.coverage_factor:g}"
         header, columns = ["Frecuencia (Hz)"], [self.frequencies]
+        if self.attenuator:
+            for name, d in self.directions.items():
+                header += [
+                    f"VSWR puerto {d.port} ({name})",
+                    f"VSWR puerto {d.port} ({name}, suavizado {SMOOTHING_PCT:g} %)",
+                    f"U VSWR puerto {d.port} ({name}, {k})",
+                    f"Límite VSWR ({name})",
+                    f"Atenuación {d.transmission} ({name}, dB)",
+                    f"U atenuación {d.transmission} ({name}, dB, {k})",
+                    f"Límite inferior atenuación ({name}, dB)",
+                    f"Límite superior atenuación ({name}, dB)",
+                    f"Retardo de grupo {d.transmission} ({name}, ns, suavizado {SMOOTHING_PCT:g} %, caracterización)",
+                    f"U retardo de grupo {d.transmission} ({name}, ns, {k})",
+                ]
+                columns += [
+                    d.vswr, d.vswr_smoothed, d.vswr_u, d.vswr_limit, -d.insertion_loss_db, d.insertion_loss_u, -d.loss_high, -d.insertion_loss_limit,
+                    d.group_delay_ns, d.group_delay_u_ns,
+                ]
+            write_csv(path, header, columns)
+            return path
         for name, d in self.directions.items():
             header += [
                 f"VSWR puerto {d.port} ({name})",
@@ -258,6 +314,7 @@ class CableResults:
                         "perdida_insercion": float(d.insertion_loss_db[index]),
                         "u_perdida_insercion": float(d.insertion_loss_u[index]),
                         "limite_perdida_insercion": float(d.insertion_loss_limit[index]),
+                        "limite_perdida_insercion_max": float(d.loss_high[index]),  # an attenuator: −A_min
                         "retardo_grupo": float(d.group_delay_ns[index]),
                         "u_retardo_grupo": float(d.group_delay_u_ns[index]),
                         "limite_retardo_min": float(d.group_delay_low[index]),

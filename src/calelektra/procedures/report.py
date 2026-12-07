@@ -49,7 +49,7 @@ from calelektra.procedures.cable_results import CableResults, report_frequencies
 from calelektra.procedures.cable_specs import CableSpecification
 from calelektra.procedures.figures import FiguresUnavailable, certificate_figures
 from calelektra.procedures.conformity import cable_uncertainty_parameters, limitation_comment, uncertainty_comment
-from calelektra.procedures.limitations import CABLE_PARAMETERS, excluded_points, limitations_of, with_limitations
+from calelektra.procedures.limitations import CABLE_PARAMETERS, excluded_points, limitation_key, limitations_of, with_limitations
 from calelektra.procedures.model import (
     DEFAULT_REPORT_TEMPLATE,
     REPORT_TEMPLATES,
@@ -374,7 +374,7 @@ def report_tables(library: Library, record: TestRecord) -> ReportTables:
 def certificate_problem(record: TestRecord) -> str | None:
     """Why a test cannot give a certificate (None if it can): those of cables and of directional couplers."""
     if record.algorithm not in REPORT_TEMPLATES:
-        return "El certificado es para los ensayos de cables (2 puertos, parámetros S → .s2p) y de acopladores direccionales"
+        return "El certificado es para los ensayos de cables y atenuadores (2 puertos, parámetros S → .s2p) y de acopladores direccionales"
     if record.folder is None:
         return "El ensayo no tiene carpeta"
     if record.status not in ("completado", "verificacion_fallida"):
@@ -464,8 +464,8 @@ def common_context(
         "equipos": equipment,
         "ambiente": _ambient(record),
         "cambios": _changes(service, version, issued),
-        "limitaciones": [item.text(record.algorithm) for item in limitations],
-        "comentario_limitaciones": limitation_comment(limitations, record.algorithm) or "",
+        "limitaciones": [item.text(limitation_key(record)) for item in limitations],
+        "comentario_limitaciones": limitation_comment(limitations, limitation_key(record)) or "",
         "limitaciones_titulo": {"PASA_CON_LIMITACIONES": LIMITATIONS_TITLE, "FALLA": LIMITATIONS_TITLE_FAILED}.get(
             str(verdict), "Limitaciones de uso consideradas en la evaluación:"
         ),
@@ -494,6 +494,10 @@ def prepare_certificate(
         from calelektra.procedures.coupler_report import prepare_coupler_certificate
 
         return prepare_coupler_certificate(library, record, reference, report_date)
+    if record.is_attenuator:  # 0.19: as a cable, with the criteria of the attenuator by bands
+        from calelektra.procedures.attenuator_report import prepare_attenuator_certificate
+
+        return prepare_attenuator_certificate(library, record, reference, report_date)
     tables = _tables(library, record)
     settings, spec, k, results, span = tables.settings, tables.spec, tables.k, tables.results, tables.span
     criteria = span
