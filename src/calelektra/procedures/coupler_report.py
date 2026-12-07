@@ -13,17 +13,18 @@ What is particular to a coupler:
   specification inside the measured range);
 * the acceptance criteria as the certificates write them
   (``CouplerSpecification.criteria_lines``);
-* the comments: the midpoint rule when a value is declared at single
-  frequencies, the minimum directivity (isolation − coupling Rev) against the
+* the comments: the minimum directivity (isolation − coupling Rev) against the
   minimum declared and the meaning of «N/A» (no uncertainty: a level outside
   the range of the uncertainty file of the VNA);
 * the figures, numbered: VSWR of In and Out, of the coupled ports when the
   manufacturer declares it, insertion loss Fwd, coupling Fwd and Rev,
-  isolation and the group delay of the main line (not in a logarithmic sweep:
-  at low frequencies it means nothing), in the format of the charts of the
-  laboratory (``figures.coupler_figure``);
+  isolation, directivity (isolation − coupling Rev: it is not measured) and the
+  group delay of the main line (not in a logarithmic sweep: at low frequencies
+  it means nothing), in the format of the charts of the laboratory
+  (``figures.coupler_figure``);
 * the tables of the main line (VSWR In / Out, insertion loss Fwd, group delay)
-  and of the secondary lines (coupling Fwd / Rev, isolation), a row per report
+  and of the secondary lines (coupling Fwd / Rev, directivity instead of the
+  isolation), a row per report
   frequency (``informe.frecuencias``, 21 by default) with the values of the
   nearest measured point, the VSWR smoothed over 1 % of the points.
 """
@@ -43,7 +44,9 @@ from calelektra.core.touchstone import TouchstoneError, read_touchstone
 from calelektra.core.units import format_frequency, parse_frequency
 from calelektra.procedures.cable_results import report_frequencies
 from calelektra.procedures.coupler import CouplerSpecification, CouplerTrace, coupler_summary, coupler_traces, current_pair_name
+from calelektra.procedures.conformity import coupler_uncertainty_parameters, tolerance_comments, uncertainty_comment
 from calelektra.procedures.figures import coupler_figure, save_figure
+from calelektra.procedures.limitations import COUPLER_PARAMETERS, excluded_points, limitations_of
 from calelektra.procedures.model import ReportSettings
 from calelektra.procedures.record import TestRecord
 from calelektra.procedures.report import (
@@ -60,7 +63,6 @@ from calelektra.procedures.results import read_uncertainty_csv
 
 NOT_AVAILABLE = "N/A"
 CRITERIA_TITLE = "Límites de atenuación de acuerdo con las especificaciones declaradas por el fabricante:"
-MIDPOINT_RULE = "Los límites declarados en frecuencias puntuales se aplican hasta el punto medio con la frecuencia declarada siguiente."
 NOT_AVAILABLE_NOTE = (
     "N/A: sin incertidumbre; el nivel medido está fuera del rango de niveles del fichero de incertidumbres del analizador."
 )
@@ -123,6 +125,14 @@ FIGURES = (
         5.0,
         ("iso_high",),
         True,
+    ),
+    FigureSpec(
+        "dir",
+        "Resultado de la directividad, obtenida como diferencia entre el aislamiento y el acoplamiento Rev.",
+        "Directivity (Isolation − Coupling Rev)",
+        "Directivity (dB)",
+        5.0,
+        ("dir_low",),
     ),
     FigureSpec("delay", "Resultado de la caracterización del desfase de grupo de la línea principal.", "Transmision", "S21 (ns)", 0.5),
 )
@@ -310,7 +320,8 @@ def directivity_comment(results: CouplerResults, numbers: dict[str, int]) -> str
         f"el {coupling} (Figura {numbers[key]})" if key in numbers else f"el {coupling}",
     ]
     value, u = float(summary["valor_db"]), summary.get("U_db")
-    text = f"La directividad, obtenida como diferencia entre {where[0]} y {where[1]}, es como mínimo de {value:.1f} dB"
+    figure = f" (Figura {numbers['dir']})" if "dir" in numbers else ""
+    text = f"La directividad{figure}, obtenida como diferencia entre {where[0]} y {where[1]}, es como mínimo de {value:.1f} dB"
     if u is not None:
         text += f" ± {float(u):.1f} dB"
     text += f" a {summary['frecuencia']}"
@@ -353,7 +364,7 @@ def draw_coupler_figures(results: CouplerResults, folder: Path, chosen: list[Fig
     for spec in chosen:
         trace = results.traces[spec.key]
         parameter = _parameter(trace)
-        label = spec.label if spec.key.startswith("vswr") else f"{spec.label} ({parameter})" if parameter else spec.label
+        label = spec.label if spec.key.startswith("vswr") or spec.key == "dir" else f"{spec.label} ({parameter})" if parameter else spec.label
         if spec.key == "delay":
             label = f"{parameter} ({spec.label})" if parameter else spec.label
         phase = (trace.phase, trace.phase_uncertainty) if spec.phase and trace.phase is not None else None
@@ -429,15 +440,20 @@ def prepare_coupler_certificate(
         warnings.append("Faltan las medidas de los pares: " + ", ".join(missing))
     chosen = figure_list(results, logarithmic)
     numbers = {spec.key: index for index, spec in enumerate(chosen, start=1)}
-    comments = []
-    if results.spec is not None and results.spec.has_points:
-        comments.append(MIDPOINT_RULE)
+    comments = tolerance_comments(results.spec, criteria) if results.spec is not None else []
+    if context["comentario_limitaciones"]:
+        comments.append(context["comentario_limitaciones"])
+    if results.spec is not None and results.has_uncertainty:
+        excluded = excluded_points(results.frequencies, limitations_of(record.limitations), COUPLER_PARAMETERS)
+        uncertain = uncertainty_comment(coupler_uncertainty_parameters(results.frequencies, results.traces, results.spec, excluded))
+        if uncertain:
+            comments.append(uncertain)
     directivity = directivity_comment(results, numbers)
     if directivity:
         comments.append(directivity)
     if any(NOT_AVAILABLE in row.values() for row in tables.main + tables.secondary):
         comments.append(NOT_AVAILABLE_NOTE)
-    criteria_lines = results.spec.criteria_lines(criteria) if results.spec is not None else []
+    criteria_lines = results.spec.declared_specification().criteria_lines(criteria) if results.spec is not None else []
     context.update(
         {
             "rango": {"inicio": format_frequency(criteria.start, decimal="."), "fin": format_frequency(criteria.stop, decimal=".")},

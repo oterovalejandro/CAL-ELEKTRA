@@ -180,6 +180,23 @@ class PathDefinition(BaseModel):
         return self.label or f"Camino {key}"
 
 
+class Terminations(BaseModel):
+    """The ports of the DUT left free in a measurement, terminated with the loads of the cal kit (``terminaciones``).
+
+    A directional coupler: in each pair of ports the other two go to 50 Ω. The setup does not have loads of its own:
+    those of the kit of the setup are used. Each configured setup can put transitions (adapters) on a port of the
+    DUT for when it is free (``transiciones``): the load of the kit goes at their other end.
+    """
+
+    model_config = ConfigDict(populate_by_name=True, extra="allow")
+
+    ports: StrList = Field(default_factory=list, alias="puertos")  # endpoints of the DUT: dut.#3, dut.#4
+    kit: str | None = None  # role of the kit whose loads take them
+    categories: StrList = Field(default_factory=lambda: ["adaptador"], alias="transiciones")  # of the transitions
+    state: str = Field(default="medida", alias="estado")  # connection state where they are terminated
+    description: str | None = Field(default=None, alias="descripcion")
+
+
 class SetupTemplate(BaseModel):
     model_config = ConfigDict(populate_by_name=True, extra="allow", arbitrary_types_allowed=True)
 
@@ -200,6 +217,7 @@ class SetupTemplate(BaseModel):
     vna_calibration: dict[str, Any] = Field(default_factory=dict, alias="calibracion_vna")
     axes: dict[str, Any] = Field(default_factory=dict, alias="ejes")
     requirements: list[Requirement] = Field(default_factory=list, alias="requisitos")
+    terminations: Terminations | None = Field(default=None, alias="terminaciones")  # free ports of the DUT on the kit loads
 
     _source_path: Path | None = PrivateAttr(default=None)
 
@@ -248,6 +266,7 @@ class SetupTemplate(BaseModel):
                 "vna_calibration": {**parent.vna_calibration, **self.vna_calibration},
                 "axes": {**parent.axes, **self.axes},
                 "default_range": self.default_range or parent.default_range,
+                "terminations": self.terminations or parent.terminations,
             }
         )
         merged_template.set_source_path(self.source_path)
@@ -255,6 +274,11 @@ class SetupTemplate(BaseModel):
 
 
 Assignment = str | list[str] | None
+
+
+def transition_place(port: str, index: int) -> str:
+    """Role (and place) of the ``index``-th transition (1, 2…) on a port of the DUT: ``T-CouplFwd-1``."""
+    return f"T-{re.sub(r'[^A-Za-z0-9]', '', port)}-{index}"
 
 
 def assignment_ids(value: Assignment) -> list[str]:
@@ -358,6 +382,8 @@ class ConfiguredSetup(BaseModel):
     required_range: FrequencyRangeField = Field(alias="rango_requerido")
     frequencies: FrequencySettings = Field(default_factory=FrequencySettings, alias="frecuencias")
     paths: dict[str, list[PathItem]] = Field(default_factory=dict, alias="caminos")  # VNA port → equipment towards the DUT
+    # port of the DUT → transitions from it to the load of the kit, when it is a free port (``Terminations``)
+    transitions: dict[str, list[PathItem]] = Field(default_factory=dict, alias="transiciones")
     assignments: dict[str, Assignment] = Field(default_factory=dict, alias="asignaciones")
     segments: list[Segment] = Field(default_factory=list, alias="segmentos")
     layout: dict[str, list[float]] = Field(default_factory=dict, alias="disposicion")
@@ -408,6 +434,9 @@ class ConfiguredSetup(BaseModel):
         for key, items in self.paths.items():
             for index, item in enumerate(items, start=1):
                 add(item.equipment, f"{key}-{index}")
+        for port, items in self.transitions.items():
+            for index, item in enumerate(items, start=1):
+                add(item.equipment, transition_place(port, index))
         return places
 
     def used_outside(self, place: str | None = None) -> set[str]:
@@ -422,13 +451,17 @@ class ConfiguredSetup(BaseModel):
         for segment in self.segments:
             for value in segment.assignments.values():
                 ids.update(assignment_ids(value))
-        for items in self.paths.values():
+        for items in [*self.paths.values(), *self.transitions.values()]:
             ids.update(item.equipment for item in items)
         return ids
 
     def to_yaml_dict(self) -> dict[str, Any]:
         data = self.model_dump(by_alias=True, exclude_none=True, mode="json")
         data["caminos"] = {key: [item.to_yaml() for item in items] for key, items in self.paths.items()}
+        if self.transitions:
+            data["transiciones"] = {key: [item.to_yaml() for item in items] for key, items in self.transitions.items() if items}
+        else:
+            data.pop("transiciones", None)
         ordered = {}
         for key, value in data.items():  # paths right after the frequencies, before the other assignments
             if key != "caminos":

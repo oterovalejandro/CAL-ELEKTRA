@@ -74,11 +74,11 @@ def test_role_checks(library):
             "kit_cal": ["KIT-N-01", "KIT-292-01"],  # only one allowed
             "dut": "NO-EXISTE-2",
             "rol_raro": "VNA-01",
-        },  # carga_1 and carga_2 not assigned
+        },  # no loads: the free ports of the coupler go on those of the kit (0.17)
     )
     analysis = analyze_setup(setup, library, TODAY)
     found = codes(analysis)
-    expected = {"equipo.categoria", "rol.multiple", "equipo.inexistente", "rol.sin_asignar", "rol.desconocido", "camino.desconocido"}
+    expected = {"equipo.categoria", "rol.multiple", "equipo.inexistente", "rol.desconocido", "camino.desconocido"}
     assert expected <= found
     wrong = next(i for i in analysis.issues if i.code == "equipo.categoria")
     assert wrong.role == "P1-1" and "Camino P1 · 1" in wrong.message

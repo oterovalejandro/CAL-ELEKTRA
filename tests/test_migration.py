@@ -114,3 +114,45 @@ def test_what_was_stored_before_is_read_as_the_new_category(library_copy):
     library = Library.load(library_copy)
     assert "cable_medida" not in library.categories
     assert any(i.code == "categoria.sustituida" for i in library.load_issues)
+
+
+OLD_COUPLER_FIELDS = {
+    "rango_frecuencia": {"etiqueta": "Rango de frecuencia nominal", "tipo": "rango_frecuencia", "nivel": "ambos", "obligatorio": True},
+    "acoplamiento_nominal_db": {"etiqueta": "Acoplamiento nominal", "tipo": "numero", "unidad": "dB", "nivel": "modelo"},
+    "directividad_min_db": {"etiqueta": "Directividad mínima", "tipo": "numero", "unidad": "dB", "nivel": "modelo"},
+    "conector_entrada": {"etiqueta": "Conector In", "tipo": "conector", "nivel": "ambos"},
+    "conector_salida": {"etiqueta": "Conector Out", "tipo": "conector", "nivel": "ambos"},
+    "conector_acoplado": {"etiqueta": "Conector Coupl. Fwd", "tipo": "conector", "nivel": "ambos"},
+    "conector_aislado": {"etiqueta": "Conector Coupl. Rev", "tipo": "conector", "nivel": "ambos"},
+}
+
+
+def test_couplers_of_a_library_brought_to_0_17(library_copy, tmp_path):
+    """The category of 0.15 (scalar specification) and the setups with loads of their own: warned and migrated."""
+    from calelektra.catalog.migration import COUPLER_BACKUP_FOLDER, migrate_coupler_category
+
+    categories = library_copy / "catalogo" / "categorias"
+    templates = library_copy / "hardware_setups" / "plantillas"
+    category_file, template_file = tmp_path / "acoplador.yaml", tmp_path / "acoplador_4p.yaml"
+    shutil.copy2(categories / "acoplador.yaml", category_file)
+    shutil.copy2(templates / "acoplador_4p.yaml", template_file)
+    old = yaml.safe_load(category_file.read_text(encoding="utf-8"))
+    write(categories / "acoplador.yaml", {**old, "campos": OLD_COUPLER_FIELDS, "requiere_grupo": False})
+    template = yaml.safe_load(template_file.read_text(encoding="utf-8"))
+    template["roles"]["carga_1"] = {"categoria": "carga", "etiqueta": "Carga 50 Ω (puerto libre 1)"}
+    template["roles"]["carga_2"] = {"categoria": "carga", "etiqueta": "Carga 50 Ω (puerto libre 2)"}
+    template.pop("terminaciones")
+    write(templates / "acoplador_4p.yaml", template)
+    setup = library_copy / "hardware_setups" / "configurados" / "acoplador_N_18G.yaml"
+    data = yaml.safe_load(setup.read_text(encoding="utf-8"))
+    data["asignaciones"] |= {"carga_1": "LOAD-N-01", "carga_2": "LOAD-N-02"}
+    write(setup, data)
+    codes = {issue.code for issue in Library.load(library_copy).load_issues}
+    assert {"categoria.anterior", "plantilla_setup.anterior"} <= codes
+    done = migrate_coupler_category(library_copy, category_file, template_file)
+    assert len(done) == 3 and (library_copy / COUPLER_BACKUP_FOLDER / "catalogo" / "categorias" / "acoplador.yaml").is_file()
+    migrated = Library.load(library_copy)
+    assert not {"categoria.anterior", "plantilla_setup.anterior"} & {issue.code for issue in migrated.load_issues}
+    assert "carga_1" not in migrated.setups["acoplador_N_18G"].assignments and migrated.templates["acoplador_4p"].terminations is not None
+    assert migrated.categories["acoplador"].fields["acoplamiento_min_db"].level == "ambos"
+    assert migrate_coupler_category(library_copy, category_file, template_file) == []  # once

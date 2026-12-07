@@ -5,7 +5,8 @@ splits into its ports (P1, P2…), with the connector of each port; from each
 port, its path (one row per port: measurement cables, adapters…, in order);
 at the end of each path the reference plane (PR1, PR2…) with its connector
 and the DUT connector it admits; then the DUT (or the antennas that end the
-paths of a chamber) and the loads that take the free ports of the DUT. The
+paths of a chamber) and the loads of the cal kit that take the free ports of
+the DUT (a directional coupler), after their transitions, if any. The
 other roles (cal kit, through, enclosure, positioners…) go in a row below.
 Connections are drawn for the selected connection state. Nodes can be
 dragged; their positions are stored in the configured setup.
@@ -59,6 +60,7 @@ COUPLER_PORT_X = 8.0  # end of the port stubs of a coupler, from the side of its
 STUB = 12.0
 MIN_FIT_SCALE = 0.8
 PATH_ROLE = "camino:"  # role emitted when a port or a plane is clicked: the path of the port
+TERMINATION_ROLE = "terminacion:"  # role emitted when a load of the kit is clicked: the transitions of that port
 PORT_LABEL = QColor("#6a4c99")
 
 
@@ -303,6 +305,25 @@ def _path_diagram_model(expanded: ExpandedSetup, library: Library, analysis: Set
         model.edges.append(EdgeSpec(a, b, connection.kind, port_of(connection.a), port_of(connection.b)))
         attached.setdefault(a, []).append(b)
         attached.setdefault(b, []).append(a)
+    # the free ports of the DUT: the load of the kit at the end of their transitions (not a role of the setup)
+    chains_of_terminations: list[list[str]] = []
+    terminated = template.terminations is not None and state_name == template.terminations.state
+    for termination in expanded.terminations if terminated else []:
+        load = termination.load_connector
+        key = f"carga:{termination.port}"
+        kit = termination.kit.id if termination.kit is not None else "kit de calibración"
+        model.nodes[key] = NodeSpec(
+            key, TERMINATION_ROLE + termination.port, "Carga 50 Ω del kit", [kit, load.label() if load else f"puerto libre {termination.port}"],
+            "pasivo", None, True, False, False, glyph="carga_50",
+        )
+        last = termination.elements[-1].role if termination.elements else None
+        if last is not None and last in model.nodes:
+            model.edges.append(EdgeSpec(last, key))
+        else:
+            dut_role = termination.endpoint.partition(".")[0]
+            model.edges.append(EdgeSpec(dut_role, key, "coaxial", termination.port, None))
+        attached.setdefault(key, []).append(last or termination.endpoint.partition(".")[0])
+        chains_of_terminations.append([element.role for element in termination.elements if element.role in model.nodes] + [key])
 
     # after the planes: what is connected to them (DUT, antennas…), then what is connected to those (loads)
     after_x = plane_x + DX if ends else 2 * DX
@@ -314,6 +335,11 @@ def _path_diagram_model(expanded: ExpandedSetup, library: Library, analysis: Set
         model.positions[key] = (after_x, sum(ys) / len(ys))
         if model.nodes[key].glyph == "acoplador" and key in template.roles:
             _draw_as_coupler(model, key, after_x, plane_rows, _port_names(library, template.roles[key], setup.ids_for(key)))
+    for chain in chains_of_terminations:  # each transition and the load, one after the other in front of their port
+        for previous, key in zip(chain, chain[1:]):
+            if previous in model.positions and key not in model.positions:
+                x, y = model.positions[previous]
+                model.positions[key] = (x + DX, y)
     placed = set(model.positions)
     second_x = after_x + DX
     row = 0
@@ -801,8 +827,16 @@ def connection_picture(expanded: ExpandedSetup, library: Library, state_name: st
     dut = dut_role_of(expanded.template)
     if dut is None or dut not in model.nodes:
         return None
-    keep = {dut} | {key for key in model.nodes if key.startswith("plano:")}
-    keep |= {edge.b for edge in model.edges if edge.a == dut} | {edge.a for edge in model.edges if edge.b == dut}
+    planes = {key for key in model.nodes if key.startswith("plano:")}
+    keep = {dut} | planes
+    pending = [dut]
+    while pending:  # what hangs from the EUT: its transitions and the loads of its free ports
+        node = pending.pop()
+        for edge in model.edges:
+            for own, other in ((edge.a, edge.b), (edge.b, edge.a)):
+                if own == node and other not in keep and other not in planes:
+                    keep.add(other)
+                    pending.append(other)
     scene = QGraphicsScene()
     nodes, _edges = _populate(scene, model, {}, lambda _key, _pos: None)
     area = QRectF()

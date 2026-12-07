@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
 
 from calelektra.catalog.fields import FieldError, resolve
 from calelektra.catalog.library import CABLE_CATEGORY, Library, LibraryError
+from calelektra.catalog.specifications import export_specifications
 from calelektra.catalog.model import (
     STATUS_NAMES,
     Calibration,
@@ -40,9 +41,12 @@ from calelektra.catalog.model import (
     SParameterData,
 )
 from calelektra.core.connectors import FAMILIES
+from calelektra.core.frequency import FrequencyRange
+from calelektra.core.units import UnitError
 from calelektra.core.touchstone import TouchstoneError, read_touchstone
 from calelektra.gui import style
 from calelektra.gui.cable_widgets import CableNominalCard
+from calelektra.gui.coupler_spec import SPEC_KEYS, CouplerSpecCard, CouplerSpecTable
 from calelektra.procedures.cable_specs import cable_specification
 from calelektra.gui.field_form import FieldForm
 from calelektra.gui.group_dialog import (
@@ -58,6 +62,7 @@ from calelektra.uncertainty.engine import UncertaintyCalculationError, Uncertain
 
 ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]*$")
 KIT_CATEGORY = "kit_calibracion"
+COUPLER_CATEGORY = "acoplador"  # its specification by bands, in one table (``gui/coupler_spec.py``)
 
 
 def _parse_date(text: str, label: str) -> date | None:
@@ -68,6 +73,41 @@ def _parse_date(text: str, label: str) -> date | None:
         return date.fromisoformat(text)
     except ValueError as exc:
         raise FieldError(f"«{label}»: fecha no válida «{text}» (use AAAA-MM-DD)") from exc
+
+
+def export_specifications_dialog(parent: QWidget, library: Library, item: Equipment | EquipmentModel, path: str | Path | None = None) -> Path | None:
+    """Ask where and write the specifications of a model or an equipment as they are in its form (.yaml)."""
+    if path is None:
+        suggested = library.root / "especificaciones_exportadas" / f"{item.id}_especificaciones.yaml"
+        filename, _ = QFileDialog.getSaveFileName(parent, "Exportar especificaciones", str(suggested), "YAML (*.yaml *.yml)")
+        if not filename:
+            return None
+        path = filename if filename.lower().endswith((".yaml", ".yml")) else f"{filename}.yaml"
+    try:
+        saved = export_specifications(library, item, path)
+    except (ValueError, OSError) as exc:
+        QMessageBox.warning(parent, "Exportar especificaciones", str(exc))
+        return None
+    return saved
+
+
+def model_specification(model: EquipmentModel | None, group: EquipmentGroup | None) -> dict:
+    """The specification of a coupler given by its model or, without it, its group (the manufacturer's)."""
+    found = {}
+    for key in SPEC_KEYS:
+        value = model.values.get(key) if model is not None else None
+        if value is None and group is not None:
+            value = group.values.get(key)
+        found[key] = value
+    return found
+
+
+def range_start(value) -> float | None:
+    """The start of a frequency range of a field (to show where the first band starts)."""
+    try:
+        return FrequencyRange.parse(value).start if value is not None else None
+    except (UnitError, ValueError, TypeError):
+        return None
 
 
 def _scrolling(widget: QWidget) -> QScrollArea:
@@ -219,6 +259,10 @@ class EquipmentDialog(QDialog):
         layout.addWidget(self.tabs, 1)
 
         buttons = QHBoxLayout()
+        self.export_button = QPushButton(icon("exportar", style.PRIMARY.name()), "Exportar especificaciones…")
+        self.export_button.setToolTip("Las especificaciones del equipo (las suyas, las de su modelo y su grupo) en un fichero .yaml")
+        self.export_button.clicked.connect(lambda: self.export_specifications())
+        buttons.addWidget(self.export_button)
         buttons.addStretch(1)
         cancel = QPushButton("Cancelar")
         cancel.clicked.connect(self.reject)
@@ -355,14 +399,27 @@ class EquipmentDialog(QDialog):
             self.nominal_card.setParent(None)
             self.nominal_card.deleteLater()
             self.nominal_card = None
+        if getattr(self, "coupler_card", None) is not None:
+            self.coupler_card.setParent(None)
+            self.coupler_card.deleteLater()
+            self.coupler_card = None
         category = self.library.categories.get(self.category.currentData())
         model = self.library.models.get(self.model.currentData())
         if category is None:
             return
         group = self.library.group_of(model) if model is not None else None
         inherited = resolve(category.fields, model.values if model else {}, None, group.values if group else None)
-        self.form = FieldForm(category.fields, "equipo", values, inherited)
+        coupler = category.id == COUPLER_CATEGORY
+        keys = [key for key in category.fields if key not in SPEC_KEYS] if coupler else None
+        self.form = FieldForm(category.fields, "equipo", values, inherited, keys=keys)
         self.fields_layout.addWidget(self.form)
+        if coupler:  # the RF parameters of its model and, if wanted, its own tolerances
+            self.coupler_card = style.Card("Parámetros RF y tolerancias", icon_name="veredicto")
+            self.coupler_spec = CouplerSpecCard({key: category.fields[key] for key in SPEC_KEYS if key in category.fields})
+            span = inherited.get("rango_frecuencia")
+            self.coupler_spec.load(model_specification(model, group), values, range_start(span.value) if span else None)
+            self.coupler_card.body.addWidget(self.coupler_spec)
+            self.fields_layout.addWidget(self.coupler_card)
         if category.id == CABLE_CATEGORY:  # with its length, its nominal values
             self.nominal_card = style.Card("Valores nominales con esta longitud", icon_name="veredicto")
             self.nominal = CableNominalCard()
@@ -483,6 +540,12 @@ class EquipmentDialog(QDialog):
         base = self.original.values if self.original else {}
         values = {k: v for k, v in base.items() if k not in self.form.editors}  # keep what the form does not show
         values.update(self.form.values())
+        if getattr(self, "coupler_card", None) is not None:
+            try:
+                own = self.coupler_spec.values()
+            except FieldError as exc:
+                raise FieldError(f"Tolerancias propias: {exc}") from exc
+            values = {k: v for k, v in values.items() if k not in SPEC_KEYS} | {k: v for k, v in own.items() if v is not None}
         calibration = None
         if any(edit.text().strip() for edit in (self.certificate, self.laboratory, self.issued, self.due)):
             calibration = Calibration(
@@ -524,6 +587,15 @@ class EquipmentDialog(QDialog):
         )
         equipment.set_source_path(self.original.source_path if self.original else None)
         return equipment
+
+    def export_specifications(self, path: str | Path | None = None) -> Path | None:
+        """The specifications of the equipment as they are in the form, to a .yaml file."""
+        try:
+            equipment = self.build()
+        except (FieldError, ValueError) as exc:
+            QMessageBox.warning(self, "Exportar especificaciones", str(exc))
+            return None
+        return export_specifications_dialog(self, self.library, equipment, path)
 
     def _save(self) -> None:
         try:
@@ -596,6 +668,7 @@ class ModelDialog(QDialog):
         form.addRow("Descripción", self.description)
         self.driver_row_label = QLabel("Driver")
         form.addRow(self.driver_row_label, self.driver)
+        self.identity_form = form
         layout.addWidget(identity)
         # what the group gives: shown, not asked again
         self.inherited_card = QFrame()
@@ -633,6 +706,18 @@ class ModelDialog(QDialog):
         self.specs_card.body.addWidget(specs_note)
         self.specs_card.body.addWidget(self.specs)
         self.fields_layout.addWidget(self.specs_card)
+        self.coupler_card = style.Card("Especificación del fabricante por bandas de frecuencia", icon_name="veredicto")
+        coupler_note = QLabel(
+            "Una fila por banda: desde el final de la anterior hasta su frecuencia «Hasta» (la última puede no tenerla). "
+            "Una celda vacía: el fabricante no da ese valor en esa banda. Los criterios de aceptación son estos, con la "
+            "tolerancia que añada la plantilla de ensayo; cada equipo puede tener sus tolerancias propias (Inventario o EUT)."
+        )
+        coupler_note.setObjectName("pageSubtitle")
+        coupler_note.setWordWrap(True)
+        self.coupler_table = CouplerSpecTable()
+        self.coupler_card.body.addWidget(coupler_note)
+        self.coupler_card.body.addWidget(self.coupler_table)
+        self.fields_layout.addWidget(self.coupler_card)
         self.kit_file: str | None = model.kit_file if model else None
         self.kit_card = style.Card("Patrones del kit", icon_name="catalogo")
         kit_note = QLabel(
@@ -651,6 +736,10 @@ class ModelDialog(QDialog):
         self.fields_layout.addWidget(self.kit_card)
         layout.addWidget(_scrolling(self.fields_holder), 1)
         buttons = QHBoxLayout()
+        self.export_button = QPushButton(icon("exportar", style.PRIMARY.name()), "Exportar especificaciones…")
+        self.export_button.setToolTip("Las especificaciones del modelo (con lo que da su grupo) en un fichero .yaml")
+        self.export_button.clicked.connect(lambda: self.export_specifications())
+        buttons.addWidget(self.export_button)
         buttons.addStretch(1)
         cancel = QPushButton("Cancelar")
         cancel.clicked.connect(self.reject)
@@ -703,8 +792,12 @@ class ModelDialog(QDialog):
         ports = len(category.ports) if category is not None and isinstance(category.ports, list) else 2
         self.specs.set_traces(("S11", "S21", "S12", "S22") if ports >= 2 else ("S11",))
         is_kit = bool(category and category.id == KIT_CATEGORY)
+        is_coupler = bool(category and category.id == COUPLER_CATEGORY)
         self.kit_card.setVisible(is_kit)
-        self.specs_card.setVisible(not is_kit)  # a kit is not the EUT of a test
+        self.specs_card.setVisible(not is_kit and not is_coupler)  # a kit is not the EUT of a test; a coupler, by bands
+        self.coupler_card.setVisible(is_coupler)
+        for widget in (self.variant, self.status):  # a coupler: its model, without variants nor states
+            self.identity_form.setRowVisible(widget, not is_coupler)
         selected = self.group.currentData() or self._initial_group
         self.group.blockSignals(True)
         self.group.clear()
@@ -828,6 +921,11 @@ class ModelDialog(QDialog):
         specs = category.fields if category else {}
         group = self.current_group() if hasattr(self, "inherited_card") else None
         keys = [key for key, spec in specs.items() if spec.level != "grupo"] if group is not None else None
+        if category is not None and category.id == COUPLER_CATEGORY:  # the specification goes in its table
+            keys = [key for key in (keys if keys is not None else specs) if key not in SPEC_KEYS]
+            self.coupler_table.specs = {key: specs[key] for key in SPEC_KEYS if key in specs}
+            if any(values.get(key) is not None for key in SPEC_KEYS):  # loading a model (a change of group keeps the table)
+                self.coupler_table.load({key: values.get(key) for key in SPEC_KEYS})
         self.inherited = resolve(specs, {}, None, group.values) if group is not None else {}
         self.form = FieldForm(specs, "modelo", values, self.inherited, keys=keys)
         if group is not None:
@@ -862,6 +960,12 @@ class ModelDialog(QDialog):
         base = self.original.values if self.original else {}
         values = {k: v for k, v in base.items() if k not in self.form.editors}  # what the form does not show is kept
         values.update(self.form.values())
+        if category_id == COUPLER_CATEGORY:
+            try:
+                bands = self.coupler_table.values()
+            except FieldError as exc:
+                raise FieldError(f"Especificación del fabricante: {exc}") from exc
+            values = {k: v for k, v in values.items() if k not in SPEC_KEYS} | {k: v for k, v in bands.items() if v is not None}
         communication = dict(self.original.communication or {}) if self.original else {}
         driver = self.driver.currentData() if self.driver.currentIndex() > 0 else (self.driver.currentText().split(" — ")[0].strip() or None)
         if category.has_connection:
@@ -882,12 +986,12 @@ class ModelDialog(QDialog):
             group_id=self.group.currentData(),
             manufacturer=self.manufacturer.text().strip(),
             designation=self.designation.text().strip(),
-            variant=self.variant.text().strip() or None,
-            status=self.status.text().strip() or None,
+            variant=(self.variant.text().strip() or None) if category_id != COUPLER_CATEGORY else None,
+            status=(self.status.text().strip() or None) if category_id != COUPLER_CATEGORY else None,
             description=self.description.text().strip() or None,
             values=values,
             communication=communication or None,
-            s_specifications=s_specifications,
+            s_specifications=s_specifications if category_id != COUPLER_CATEGORY else [],
         )
         if self.original is not None:
             model = self.original.model_copy(update=update)
@@ -895,6 +999,15 @@ class ModelDialog(QDialog):
         else:
             model = EquipmentModel(**update)
         return model
+
+    def export_specifications(self, path: str | Path | None = None) -> Path | None:
+        """The specifications of the model as they are in the form, to a .yaml file."""
+        try:
+            model = self.build()
+        except (FieldError, ValueError) as exc:
+            QMessageBox.warning(self, "Exportar especificaciones", str(exc))
+            return None
+        return export_specifications_dialog(self, self.library, model, path)
 
     def _save(self) -> None:
         try:

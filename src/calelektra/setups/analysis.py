@@ -30,7 +30,7 @@ from calelektra.procedures.limitations import limitations_of
 from calelektra.setups.connections import CalibrationDesign, ConnectionCheck, check_connections, design_calibration
 from calelektra.setups.frequencies import FrequencyError, FrequencyPlan, plan_frequencies
 from calelektra.setups.model import ConfiguredSetup, Role, Segment, SetupTemplate
-from calelektra.setups.paths import ExpandedSetup, ResolvedPath, expand
+from calelektra.setups.paths import ExpandedSetup, ResolvedPath, expand, termination_issues
 from calelektra.setups.requirements import RequirementResult, evaluate
 
 REQUIREMENT_SEVERITY = {"error": Severity.ERROR, "aviso": Severity.WARNING, "info": Severity.INFO}
@@ -161,6 +161,23 @@ class _Analyzer:
         admitted = expanded.dut_connectors_text()
         self.result.checks.append(Check("Camino", "Conectores de DUT admitidos", "info", admitted))
         self.result.add(Issue(Severity.INFO, "camino.conectores_dut", f"Conectores de DUT que se pueden calibrar: {admitted}"))
+        self._check_terminations(expanded)
+
+    def _check_terminations(self, expanded) -> None:
+        """The free ports of the DUT (a coupler) on the loads of the kit, through their transitions."""
+        if not expanded.terminations:
+            return
+        for termination in expanded.terminations:
+            for element in termination.elements:
+                for port in (element.vna_side, element.dut_side):
+                    if element.equipment is not None and port:
+                        self._check_limited_port(element.equipment, port, element.role, where=f" (transición de {termination.port})")
+        issues = termination_issues(expanded, self.library)
+        for issue in issues:
+            self.result.add(issue)
+        status = "error" if any(i.severity is Severity.ERROR for i in issues) else ("aviso" if issues else "ok")
+        detail = "; ".join(termination.text() for termination in expanded.terminations)
+        self.result.checks.append(Check("Camino", "Puertos libres del DUT (cargas del kit)", status, detail))
 
     # ── frequency points ───────────────────────────────────────────────────
     def _check_frequencies(self) -> None:

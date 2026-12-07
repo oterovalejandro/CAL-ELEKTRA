@@ -1,0 +1,344 @@
+"""The specification of a directional coupler by frequency bands, in one table (``docs/20``).
+
+Each row is a band: from the end of the previous one up to its frequency
+«Hasta» (the last may have none: up to any frequency); each column, a value of
+the datasheet (minimum and maximum coupling, maximum insertion loss, minimum
+directivity…). An empty cell: the manufacturer does not declare that value in
+that band. It is written to the fields of the category (``numero_bandas``):
+a column with the same value in every band is a single number; consecutive
+bands with the same value are joined.
+
+* The model (``ModelDialog``) edits its specification here.
+* A unit of the inventory or an EUT (``CouplerSpecCard``) shows that of its
+  model and can have its own tolerances, other than those of the manufacturer:
+  then the certificate says so in a comment (``procedures/conformity.py``).
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Mapping
+from typing import Any
+
+import numpy as np
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QColor
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QCheckBox,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QPushButton,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from calelektra.catalog.fields import FieldError, FieldSpec, coerce
+from calelektra.core.bands import BandValues, merge_limits
+from calelektra.core.units import UnitError, format_frequency, parse_frequency
+from calelektra.gui import style
+from calelektra.gui.frequency_input import FrequencyDelegate
+from calelektra.gui.icons import icon
+from calelektra.procedures.coupler import SPEC_FIELDS
+
+COLUMNS: dict[str, str] = {  # short headings; the whole name of each value is their tooltip
+    "acoplamiento_min_db": "Acopl. mín.\n(dB)",
+    "acoplamiento_max_db": "Acopl. máx.\n(dB)",
+    "tolerancia_acoplamiento_db": "Tol. acopl.\n± (dB)",
+    "perdidas_insercion_max_db": "IL máx.\n(dB)",
+    "directividad_min_db": "Direct. mín.\n(dB)",
+    "aislamiento_min_db": "Aisl. mín.\n(dB)",
+    "vswr_linea_principal_max": "VSWR máx.\nIn, Out",
+    "vswr_acoplados_max": "VSWR máx.\nacoplados",
+}
+NAMES: dict[str, str] = {
+    "acoplamiento_min_db": "Acoplamiento mínimo (dB)",
+    "acoplamiento_max_db": "Acoplamiento máximo (dB)",
+    "tolerancia_acoplamiento_db": "Tolerancia del acoplamiento sobre el nominal, ± (dB)",
+    "perdidas_insercion_max_db": "Pérdida de inserción máxima de la línea principal (dB)",
+    "directividad_min_db": "Directividad mínima (dB)",
+    "aislamiento_min_db": "Aislamiento mínimo (dB); vacío: acoplamiento mínimo + directividad mínima",
+    "vswr_linea_principal_max": "VSWR máximo de la línea principal (In, Out)",
+    "vswr_acoplados_max": "VSWR máximo de los puertos acoplados (Coupl. Fwd, Coupl. Rev)",
+}
+SPEC_KEYS = tuple(key for key in COLUMNS if key in SPEC_FIELDS)
+FROM, UP_TO = 0, 1
+FIRST_VALUE = 2
+
+
+def _text(value: float) -> str:
+    return f"{value:g}".replace(".", ",") if math.isfinite(value) else ""
+
+
+def _parse(value: Any) -> BandValues | None:
+    if value is None or value == "":
+        return None
+    try:
+        return BandValues.parse(value.to_yaml() if hasattr(value, "to_yaml") else value)
+    except ValueError:
+        return None
+
+
+def specification_rows(values: Mapping[str, Any]) -> list[tuple[float | None, dict[str, float]]]:
+    """The bands of the table: the edges of every value; ``(upper or None, key → value or NaN)``."""
+    bands = {key: item for key in SPEC_KEYS if (item := _parse(values.get(key))) is not None}
+    edges = merge_limits(*bands.values())
+    open_end = not edges or any(not item.is_single and item.bands[-1][0] is None for item in bands.values())
+    uppers: list[float | None] = list(edges) + ([None] if open_end else [])
+    rows = []
+    for upper in uppers:
+        probe = upper if upper is not None else (edges[-1] * 2 if edges else 1.0)
+        rows.append((upper, {key: float(item.at([probe])[0]) for key, item in bands.items()}))
+    return rows
+
+
+def same_values(a: Any, b: Any) -> bool:
+    """Whether two values by bands give the same value at every frequency up to their last edge."""
+    first, second = _parse(a), _parse(b)
+    if first is None or second is None:
+        return first is None and second is None
+    edges = merge_limits(first, second)
+    if not edges:
+        return math.isclose(first.values[0], second.values[0], rel_tol=1e-9)
+    probes = [edges[0] / 2, *edges, *((x + y) / 2 for x, y in zip(edges, edges[1:]))]
+    if first.bands[-1][0] is None and second.bands[-1][0] is None:
+        probes.append(edges[-1] * 2)
+    x, y = first.at(probes), second.at(probes)
+    return bool(np.all((np.isnan(x) & np.isnan(y)) | np.isclose(x, y, rtol=1e-9)))
+
+
+class CouplerSpecTable(QWidget):
+    """The bands of the specification of a coupler: «Desde», «Hasta» and a column per value."""
+
+    changed = Signal()
+
+    def __init__(self, specs: Mapping[str, FieldSpec] | None = None, editable: bool = True, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.specs = dict(specs or {})
+        self.keys = [key for key in SPEC_KEYS if not self.specs or key in self.specs]
+        self.editable = editable
+        self.start: float | None = None  # the first band starts there (the range of the coupler)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.table = QTableWidget(0, FIRST_VALUE + len(self.keys))
+        self.table.setHorizontalHeaderLabels(["Desde", "Hasta"] + [COLUMNS[key] for key in self.keys])
+        for index, key in enumerate(self.keys):
+            self.table.horizontalHeaderItem(FIRST_VALUE + index).setToolTip(NAMES[key])
+        self.table.setItemDelegateForColumn(UP_TO, FrequencyDelegate(self.table))
+        header = self.table.horizontalHeader()
+        header.setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        header.setMinimumHeight(44)
+        self.table.verticalHeader().setVisible(False)
+        self.table.setMinimumHeight(150)
+        self.table.cellChanged.connect(self._cell_changed)
+        if not editable:
+            self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        layout.addWidget(self.table, 1)
+        self.buttons = QWidget()
+        row = QHBoxLayout(self.buttons)
+        row.setContentsMargins(0, 0, 0, 0)
+        add = QPushButton(icon("nuevo", style.PRIMARY.name()), "Añadir banda")
+        add.clicked.connect(lambda: self.add_band())
+        remove = QPushButton(icon("eliminar", style.ERROR.name()), "Quitar banda")
+        remove.clicked.connect(self.remove_band)
+        row.addWidget(add)
+        row.addWidget(remove)
+        row.addStretch(1)
+        self.buttons.setVisible(editable)
+        layout.addWidget(self.buttons)
+        self.add_band()
+
+    # ── content ────────────────────────────────────────────────────────────
+    def set_start(self, frequency: float | None) -> None:
+        self.start = frequency
+        self._update_starts()
+
+    def load(self, values: Mapping[str, Any]) -> None:
+        self.table.setRowCount(0)
+        for upper, cells in specification_rows(values):
+            self.add_band(format_frequency(upper) if upper is not None else "", {key: _text(value) for key, value in cells.items()})
+        if not self.table.rowCount():
+            self.add_band()
+        self.changed.emit()
+
+    def add_band(self, upper: str = "", cells: Mapping[str, str] | None = None) -> None:
+        self.table.blockSignals(True)
+        row = self.table.rowCount()
+        self.table.insertRow(row)
+        start = QTableWidgetItem()
+        start.setFlags(start.flags() & ~Qt.ItemFlag.ItemIsEditable)
+        start.setForeground(QColor(style.MUTED))
+        self.table.setItem(row, FROM, start)
+        self.table.setItem(row, UP_TO, self._item(upper))
+        for index, key in enumerate(self.keys):
+            self.table.setItem(row, FIRST_VALUE + index, self._item((cells or {}).get(key, "")))
+        self.table.blockSignals(False)
+        self._update_starts()
+        self.changed.emit()
+
+    def _item(self, text: str) -> QTableWidgetItem:
+        item = QTableWidgetItem(text)
+        item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+        if not self.editable:
+            item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+            if not text:
+                item.setText("—")
+                item.setForeground(QColor(style.MUTED))
+        return item
+
+    def remove_band(self) -> None:
+        if self.table.rowCount() <= 1:
+            return
+        row = self.table.currentRow()
+        self.table.removeRow(row if row >= 0 else self.table.rowCount() - 1)
+        self._update_starts()
+        self.changed.emit()
+
+    def _cell_changed(self, _row: int, column: int) -> None:
+        if column == UP_TO:
+            self._update_starts()
+        self.changed.emit()
+
+    def _update_starts(self) -> None:
+        self.table.blockSignals(True)
+        for row in range(self.table.rowCount()):
+            previous = self.table.item(row - 1, UP_TO) if row else None
+            text = previous.text().strip() if previous is not None else ""
+            first = format_frequency(self.start) if self.start is not None else "inicio"
+            self.table.item(row, FROM).setText(text if row else first)
+        self.table.blockSignals(False)
+
+    def cell(self, row: int, key: str) -> str:
+        item = self.table.item(row, FIRST_VALUE + self.keys.index(key))
+        text = item.text().strip() if item is not None else ""
+        return "" if text == "—" else text
+
+    def set_cell(self, row: int, key: str, text: str) -> None:
+        self.table.item(row, FIRST_VALUE + self.keys.index(key)).setText(text)
+
+    def set_upper(self, row: int, text: str) -> None:
+        self.table.item(row, UP_TO).setText(text)
+
+    # ── result ─────────────────────────────────────────────────────────────
+    def uppers(self) -> list[float | None]:
+        found: list[float | None] = []
+        last = self.table.rowCount() - 1
+        for row in range(self.table.rowCount()):
+            text = self.table.item(row, UP_TO).text().strip()
+            if not text:
+                if row != last:
+                    raise FieldError(f"la banda {row + 1} no dice hasta qué frecuencia llega («Hasta»)")
+                found.append(None)
+                continue
+            try:
+                found.append(parse_frequency(text))
+            except UnitError as exc:
+                raise FieldError(f"banda {row + 1}: {exc}") from exc
+        limits = [upper for upper in found if upper is not None]
+        if any(b <= a for a, b in zip(limits, limits[1:])):
+            raise FieldError("las bandas van en orden de frecuencia creciente («Hasta»)")
+        return found
+
+    def values(self) -> dict[str, Any]:
+        """Key → its value for the YAML (a number or bands), ``None`` if its column is empty (``FieldError``)."""
+        uppers = self.uppers()
+        found: dict[str, Any] = {}
+        for key in self.keys:
+            numbers = []
+            for row in range(self.table.rowCount()):
+                text = self.cell(row, key)
+                try:
+                    numbers.append(float(text.replace(",", ".")) if text else math.nan)
+                except ValueError as exc:
+                    raise FieldError(f"«{NAMES[key]}», banda {row + 1}: «{text}» no es un número") from exc
+            found[key] = self._column(key, uppers, numbers)
+        return found
+
+    def _column(self, key: str, uppers: list[float | None], numbers: list[float]) -> Any:
+        finite = [value for value in numbers if math.isfinite(value)]
+        if not finite:
+            return None
+        if len(finite) == len(numbers) and all(math.isclose(value, finite[0], rel_tol=1e-12) for value in finite):
+            value: Any = finite[0]
+        else:
+            bands: list[tuple[float | None, float]] = []
+            for upper, number in zip(uppers, numbers):
+                if bands and (bands[-1][1] == number or (math.isnan(bands[-1][1]) and math.isnan(number))):
+                    bands[-1] = (upper, number)  # the same value: the band goes on
+                else:
+                    bands.append((upper, number))
+            while bands and math.isnan(bands[-1][1]):
+                bands.pop()
+            value = BandValues(tuple(bands)).to_yaml()
+        spec = self.specs.get(key)
+        if spec is not None:
+            try:
+                coerce(spec, value)
+            except FieldError as exc:
+                raise FieldError(f"«{spec.label}»: {exc}") from exc
+        return value
+
+
+class CouplerSpecCard(QWidget):
+    """The specification of the model of a coupler (to see) and, if wanted, the own tolerances of the equipment."""
+
+    changed = Signal()
+
+    def __init__(self, specs: Mapping[str, FieldSpec], parent: QWidget | None = None):
+        super().__init__(parent)
+        self.specs = specs
+        self.model_values: dict[str, Any] = {}
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.model_title = QLabel("<b>Parámetros RF del modelo</b> (especificación del fabricante)")
+        layout.addWidget(self.model_title)
+        self.model_table = CouplerSpecTable(specs, editable=False)
+        layout.addWidget(self.model_table)
+        self.own = QCheckBox("Tolerancias propias de este equipo (distintas de las del fabricante)")
+        self.own.toggled.connect(self._own_toggled)
+        layout.addWidget(self.own)
+        self.note = QLabel(
+            "Se evalúa con ellas en lugar de las del modelo (y de las de la plantilla de ensayo), y el certificado lo dice en "
+            "un comentario: «Para la evaluación del cumplimiento de los criterios de aceptación, en el rango de frecuencia "
+            "de …, se ha tenido en cuenta una tolerancia de … sobre el …, distinta a la declarada por el fabricante»."
+        )
+        self.note.setObjectName("pageSubtitle")
+        self.note.setWordWrap(True)
+        layout.addWidget(self.note)
+        self.own_table = CouplerSpecTable(specs, editable=True)
+        self.own_table.changed.connect(self.changed)
+        layout.addWidget(self.own_table)
+        self._own_toggled(False)
+
+    def load(self, model_values: Mapping[str, Any], own_values: Mapping[str, Any], start: float | None = None) -> None:
+        """``model_values``: those of the model (or its group); ``own_values``: those of the equipment."""
+        self.model_values = {key: model_values.get(key) for key in SPEC_KEYS}
+        self.model_table.load(self.model_values)
+        self.model_table.set_start(start)
+        self.own_table.set_start(start)
+        own = {key: value for key, value in own_values.items() if key in SPEC_KEYS and value not in (None, "")}
+        self.own.blockSignals(True)
+        self.own.setChecked(bool(own))
+        self.own.blockSignals(False)
+        self.own_table.load({**self.model_values, **own})
+        self._own_toggled(bool(own))
+
+    def _own_toggled(self, on: bool) -> None:
+        self.own_table.setVisible(on)
+        self.note.setVisible(on)
+        if on and not any(self._own_cells()):
+            self.own_table.load(self.model_values)
+        self.changed.emit()
+
+    def _own_cells(self) -> list[str]:
+        return [self.own_table.cell(row, key) for row in range(self.own_table.table.rowCount()) for key in self.own_table.keys]
+
+    def values(self) -> dict[str, Any]:
+        """The own values of the equipment: those that differ from the model (``None``: that of the model)."""
+        if not self.own.isChecked():
+            return {key: None for key in SPEC_KEYS}
+        written = self.own_table.values()
+        return {key: (None if same_values(value, self.model_values.get(key)) else value) for key, value in written.items()}

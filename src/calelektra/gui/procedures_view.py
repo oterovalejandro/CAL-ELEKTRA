@@ -180,7 +180,7 @@ class ProcedureEditor(QWidget):
         eut_form.addRow("Puertos del EUT", self.ports_row)
         self.pairs = QListWidget()
         self.pairs.setMaximumHeight(118)
-        self.pairs.setToolTip("Pares de puertos del acoplador que se miden: el primero en PR1, el segundo en PR2; los otros dos en las cargas de 50 Ω")
+        self.pairs.setToolTip("Pares de puertos del acoplador que se miden: el primero en PR1, el segundo en PR2; los otros dos en las cargas de 50 Ω del kit")
         for first_index, first in enumerate(COUPLER_PORTS):
             for second in COUPLER_PORTS[first_index + 1 :]:
                 item = QListWidgetItem(f"{first} (PR1) – {second} (PR2)")
@@ -229,7 +229,7 @@ class ProcedureEditor(QWidget):
 
         self.coupler_card = style.Card("Criterios de aceptación del acoplador", icon_name="veredicto")
         coupler_note = QLabel(
-            "La especificación del fabricante es la del modelo del EUT (o su grupo), por bandas o en frecuencias puntuales. "
+            "La especificación del fabricante es la del modelo del EUT (o su grupo), por bandas de frecuencia. "
             "La plantilla puede sustituir un valor (vacío: el del modelo) y añadir una tolerancia; un EUT con valores "
             "propios manda sobre los de la plantilla."
         )

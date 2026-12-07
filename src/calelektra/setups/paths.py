@@ -23,6 +23,14 @@ planes. In the connection states of the template, the endpoint ``P1`` is
 the DUT-side end of path P1 and ``dut.#1``, ``dut.#2``… are the ports of the
 DUT measured on P1, P2… (the order of its category, or the one given by the
 test template).
+
+The ports of the DUT left free in a measurement (``terminaciones`` of the
+template: the two other ports of a directional coupler) go to the loads of the
+cal kit of the setup, not to loads of the setup. A configured setup can put
+transitions (adapters) on a port of the DUT for when it is free
+(``transiciones``: the port of the DUT → its adapters, from the DUT); they are
+roles ``T-<port>-1``… connected in the state of the measurement, and the load
+of the kit goes at their other end (:class:`Termination`).
 """
 
 from __future__ import annotations
@@ -33,7 +41,15 @@ from typing import TYPE_CHECKING, Any
 
 from calelektra.core.connectors import Connector, interface_family, mating_issue
 from calelektra.core.issues import Issue, Severity
-from calelektra.setups.model import Connection, ConfiguredSetup, ConnectionState, PathDefinition, Role, SetupTemplate
+from calelektra.setups.model import (
+    Connection,
+    ConfiguredSetup,
+    ConnectionState,
+    PathDefinition,
+    Role,
+    SetupTemplate,
+    transition_place,
+)
 
 if TYPE_CHECKING:
     from calelektra.catalog.library import Library
@@ -286,6 +302,41 @@ def _resolve_element(
 
 
 @dataclass
+class Termination:
+    """A free port of the DUT on a load of the cal kit, through its transitions (if any)."""
+
+    port: str  # of the DUT: Coupl. Fwd
+    endpoint: str  # of the DUT in the expanded setup: dut.Coupl. Fwd
+    dut_connector: Connector | None
+    elements: list[PathElement] = field(default_factory=list)  # transitions from the DUT («vna_side»: towards the DUT)
+    kit: Equipment | None = None
+
+    @property
+    def end_endpoint(self) -> str:
+        """Where the load goes: the far end of the last transition, or the port of the DUT."""
+        last = self.elements[-1] if self.elements else None
+        return f"{last.role}.{last.dut_side}" if last is not None and last.dut_side else self.endpoint
+
+    @property
+    def end_connector(self) -> Connector | None:
+        return self.elements[-1].dut_connector if self.elements else self.dut_connector
+
+    @property
+    def load_connector(self) -> Connector | None:
+        """The connector of the load that mates with the end (that of the kit: the same family, the other gender)."""
+        return admitted_dut_connector(self.end_connector)
+
+    def text(self) -> str:
+        """«Coupl. Fwd (N hembra) → ADP-NN-03 → carga del kit «KIT-N-01» (N macho)»."""
+        connector = f" ({self.dut_connector.label()})" if self.dut_connector else ""
+        parts = [f"{self.port}{connector}", *(element.equipment_id for element in self.elements)]
+        load = self.load_connector
+        kit = f" «{self.kit.id}»" if self.kit is not None else ""
+        parts.append(f"carga del kit{kit}" + (f" ({load.label()})" if load else ""))
+        return " → ".join(parts)
+
+
+@dataclass
 class ExpandedSetup:
     """A configured setup with its paths as roles, connections and reference planes."""
 
@@ -294,6 +345,7 @@ class ExpandedSetup:
     paths: list[ResolvedPath]
     dut_ports: list[str] = field(default_factory=list)  # DUT ports measured on P1, P2… (``dut.#1``…)
     other_issues: list[Issue] = field(default_factory=list)
+    terminations: list[Termination] = field(default_factory=list)  # the free ports of the DUT on the kit loads
 
     @property
     def issues(self) -> list[Issue]:
@@ -317,10 +369,14 @@ class ExpandedSetup:
         return "; ".join(parts)
 
 
-def default_dut_ports(library: Library, dut: Equipment | None) -> list[str]:
-    """Ports of the DUT in the order of its category (those with a connector first)."""
+def default_dut_ports(library: Library, dut: Equipment | None, role: Role | None = None) -> list[str]:
+    """Ports of the DUT in the order of its category (those with a connector first); without it, those of the
+    categories of its role when they all have the same ones (a directional coupler: In, Out, Coupl. Fwd, Coupl. Rev)."""
     if dut is None:
-        return []
+        if role is None:
+            return []
+        lists = {tuple(p.name for p in category.port_defs({})) for category in map(library.categories.get, role.categories) if category}
+        return list(lists.pop()) if len(lists) == 1 else []
     ports = library.ports_of(dut)
     return [p.name for p in ports if p.connector_field] + [p.name for p in ports if not p.connector_field]
 
@@ -333,7 +389,7 @@ def expand(
     dut_role = dut_role_of(template)
     dut_ids = setup.ids_for(dut_role) if dut_role else []
     dut = library.unit(dut_ids[0]) if dut_ids else None
-    ports = list(dut_ports) if dut_ports else default_dut_ports(library, dut)
+    ports = list(dut_ports) if dut_ports else default_dut_ports(library, dut, template.roles.get(dut_role) if dut_role else None)
     roles: dict[str, Role] = {}
     vna_role = vna_role_of(template)
     for key, role in template.roles.items():
@@ -355,10 +411,14 @@ def expand(
             return f"{role}.{ports[index]}" if 0 <= index < len(ports) else text
         return text
 
+    terminations, transition_roles, transition_issues = _terminations(template, setup, library, dut_role, dut, ports, endpoint)
+    roles.update(transition_roles)
     states = {}
     for name, state in template.connection_states.items():
         connections = [Connection(a=a, b=b) for a, b in chains]
         connections += [Connection(a=endpoint(c.a), b=endpoint(c.b), kind=c.kind) for c in state.connections]
+        if template.terminations is not None and name == template.terminations.state:
+            connections += [Connection(a=a, b=b) for termination in terminations for a, b in _termination_chain(termination)]
         states[name] = ConnectionState(description=state.description, connections=connections)
     planes = {path.plane: {"en": [path.end_endpoint], "puerto_vna": path.vna_port, "camino": path.key} for path in paths}
     expanded_template = template.model_copy(update={"roles": roles, "connection_states": states, "reference_planes": planes})
@@ -368,12 +428,71 @@ def expand(
     for path in paths:
         for element in path.elements:
             expanded_setup.assignments[element.role] = element.equipment_id
+    for termination in terminations:
+        for element in termination.elements:
+            expanded_setup.assignments[element.role] = element.equipment_id
     unknown = [
         Issue(Severity.WARNING, "camino.desconocido", f"La plantilla no tiene el camino «{key}»; sus equipos se ignoran")
         for key in setup.paths
         if key not in template.paths
     ]
-    return ExpandedSetup(expanded_template, expanded_setup, paths, ports, unknown)
+    if setup.transitions and template.terminations is None:
+        unknown.append(
+            Issue(Severity.WARNING, "terminacion.desconocida", "La plantilla no deja puertos libres en las cargas del kit: las transiciones se ignoran")
+        )
+    return ExpandedSetup(expanded_template, expanded_setup, paths, ports, unknown + transition_issues, terminations)
+
+
+def _terminations(
+    template: SetupTemplate, setup: ConfiguredSetup, library: Library, dut_role: str | None, dut: Equipment | None, ports: list[str], endpoint
+) -> tuple[list[Termination], dict[str, Role], list[Issue]]:
+    """The free ports of the DUT of this measurement, their transitions (as roles) and the kit of their loads."""
+    definition = template.terminations
+    if definition is None or dut_role is None:
+        return [], {}, []
+    kit_ids = setup.ids_for(definition.kit) if definition.kit else []
+    kit = library.unit(kit_ids[0]) if kit_ids else None
+    found: list[Termination] = []
+    roles: dict[str, Role] = {}
+    issues: list[Issue] = []
+    for text in definition.ports:
+        resolved = endpoint(text)
+        role, _, port = resolved.partition(".")
+        if role != dut_role or not port or port.startswith("#"):
+            continue  # the DUT has fewer ports
+        connector = library.port_connector(dut, port) if dut is not None else None
+        termination = Termination(port, resolved, connector, kit=kit)
+        holder = ResolvedPath(
+            transition_place(port, 0)[:-2],
+            PathDefinition(categories=list(definition.categories), label=f"Transición de {port}"),
+            0,
+            None,
+            connector,
+        )
+        previous = connector
+        for index, item in enumerate(setup.transitions.get(port, []), start=1):
+            element = _resolve_element(holder, index, item.equipment, item.reversed, previous, library)
+            termination.elements.append(element)
+            previous = element.dut_connector
+            roles[element.role] = Role(
+                categories=list(definition.categories),
+                label=f"Transición de {port} · {index}",
+                description=f"Equipo {index} entre el puerto {port} del DUT (cuando queda libre) y la carga del kit",
+            )
+        issues.extend(holder.issues)
+        found.append(termination)
+    return found, roles, issues
+
+
+def _termination_chain(termination: Termination) -> list[tuple[str, str]]:
+    """Connections from the port of the DUT through its transitions (the load of the kit is not a role)."""
+    connections, previous = [], termination.endpoint
+    for element in termination.elements:
+        if element.vna_side is None or element.dut_side is None:
+            break
+        connections.append((previous, f"{element.role}.{element.vna_side}"))
+        previous = f"{element.role}.{element.dut_side}"
+    return connections
 
 
 def _path_roles(paths: list[ResolvedPath]) -> dict[str, Role]:
@@ -387,3 +506,70 @@ def _path_roles(paths: list[ResolvedPath]) -> dict[str, Role]:
             )
     return roles
 
+
+
+def termination_issues(expanded: ExpandedSetup, library: Library, title: str = "") -> list[Issue]:
+    """The loads that the free ports of the DUT need from the kit: of its family and the other gender, one per port.
+
+    ``title``: the measurement (a pair of ports of a coupler), at the start of each message.
+    """
+    from calelektra.core.connectors import FAMILIES, GENDERS
+
+    if not expanded.terminations:
+        return []
+    prefix = f"{title}: " if title else ""  # only in the errors: the warnings are the same in every pair
+    kit = expanded.terminations[0].kit
+    if kit is None:
+        ports = ", ".join(termination.port for termination in expanded.terminations)
+        return [
+            Issue(
+                Severity.WARNING,
+                "terminacion.kit",
+                "Los puertos libres del DUT se terminan con las cargas de 50 Ω del kit de calibración: "
+                "sin kit asignado no se comprueba que las tenga",
+            )
+        ]
+    issues: list[Issue] = []
+    family = library.field(kit, "familia_conector")
+    loads = library.kit_loads(kit)
+    needed: dict[str, tuple[str, list[str]]] = {}  # gender → (connector of the load, ports)
+    for termination in expanded.terminations:
+        load = termination.load_connector
+        if load is None or not load.coaxial:
+            continue
+        end = termination.end_connector
+        if family and interface_family(str(family)) != interface_family(load.family):
+            issues.append(
+                Issue(
+                    Severity.ERROR,
+                    "terminacion.familia",
+                    f"{prefix}el puerto libre {termination.port} queda en {end.label() if end else '?'} y el kit «{kit.id}» es de "
+                    f"{FAMILIES.get(str(family), family)}: añada una transición en ese puerto (setup, «Transiciones»)",
+                    equipment_id=kit.id,
+                )
+            )
+            continue
+        needed.setdefault(load.gender, (load.label(), []))[1].append(termination.port)
+    for gender, (label, ports) in needed.items():
+        have = loads.get(gender, 0)
+        if have == 0:
+            issues.append(
+                Issue(
+                    Severity.ERROR,
+                    "terminacion.carga",
+                    f"{prefix}{' y '.join(ports)} necesita{'n' if len(ports) > 1 else ''} una carga {label} y el kit «{kit.id}» "
+                    f"no tiene ninguna {GENDERS.get(gender, gender)} en uso: añada una transición o use otro kit",
+                    equipment_id=kit.id,
+                )
+            )
+        elif have < len(ports):
+            issues.append(
+                Issue(
+                    Severity.WARNING,
+                    "terminacion.cargas",
+                    f"Los {len(ports)} puertos libres de cada medida necesitan cargas {label} y el kit «{kit.id}» tiene "
+                    f"{have}: ponga otra carga de 50 Ω de ese conector",
+                    equipment_id=kit.id,
+                )
+            )
+    return issues

@@ -200,7 +200,33 @@ class Library:
         self.procedures = self._load_kind("procedimiento", ProcedureTemplate)
         self.specification_files = sorted((self.root / FOLDERS["especificaciones"]).glob("*.yaml"))
         self._apply_category_changes()
+        self._check_coupler_category()
         self._cross_check()
+
+    def _check_coupler_category(self) -> None:
+        """A category ``acoplador`` older than the program: what it cannot do, and how to bring it up to date."""
+        from calelektra.catalog.migration import coupler_category_outdated
+
+        template = self.templates.get("acoplador_4p")
+        if template is not None and any(role in template.roles for role in ("carga_1", "carga_2")):
+            self._issue(
+                Severity.WARNING,
+                "plantilla_setup.anterior",
+                f"La plantilla de setup «{template.name}» es antigua: termina los puertos libres del acoplador con cargas del "
+                "setup y no con las del kit de calibración. Actualícela con «python tools/migrar_acopladores.py <biblioteca>» "
+                "(docs/20 §9).",
+                template.source_path,
+            )
+        category = self.categories.get("acoplador")
+        why = coupler_category_outdated(category) if category is not None else None
+        if why:
+            self._issue(
+                Severity.WARNING,
+                "categoria.anterior",
+                f"La categoría «{category.name}» de la biblioteca es antigua: {why}. Actualícela con "
+                "«python tools/migrar_acopladores.py <biblioteca>» (docs/20 §9).",
+                category.source_path,
+            )
 
     # ── categories that replace others, obsolete fields, fields moved to the units ──
     def category_id(self, category_id: str) -> str:
@@ -911,6 +937,20 @@ class Library:
             if resolved.usable and resolved.definition.kind != "ninguna" and resolved.standard.ports == 1:
                 kinds.setdefault(resolved.standard.genders[0], set()).add(resolved.standard.type)
         return [gender for gender in GENDERS if OSM_TYPES <= kinds.get(gender, set())]
+
+    def kit_loads(self, equipment: Equipment) -> dict[str, int]:
+        """Gender → loads of the kit usable and defined (the free ports of a coupler go on them).
+
+        Without standards in its model, one of each gender of the field «Géneros de los estándares»."""
+        model = self.model_of(equipment)
+        if model is None or not model.standards:
+            return {gender: 1 for gender in self.field(equipment, "generos_disponibles", [])}
+        loads: dict[str, int] = {}
+        for resolved in self.kit_standards(model, equipment):
+            if resolved.usable and resolved.standard.type == "carga" and resolved.standard.ports == 1:
+                gender = resolved.standard.genders[0]
+                loads[gender] = loads.get(gender, 0) + 1
+        return loads
 
     def kit_issues(self, equipment: Equipment) -> list[Issue]:
         """State of the standards of a kit unit: damaged, replaced after the certificate, without

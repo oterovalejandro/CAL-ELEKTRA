@@ -30,6 +30,7 @@ from calelektra.catalog.model import STATUS_NAMES, Equipment
 from calelektra.core.connectors import FAMILIES, Connector
 from calelektra.core.touchstone import TouchstoneError
 from calelektra.gui import style
+from calelektra.gui.coupler_spec import SPEC_KEYS
 from calelektra.gui.equipment_dialogs import EquipmentDialog, confirm_delete_equipment
 from calelektra.gui.icons import icon
 from calelektra.gui.plots import SParameterDialog, VnaCheckDialog
@@ -286,6 +287,15 @@ class EquipmentDetail(QWidget):
                 "<b>Especificaciones S de su modelo (pasa / falla):</b> "
                 + html.escape("; ".join(f"{spec.name} ({spec.describe()})" for spec, _ in specs))
             )
+        if category is not None and category.id == "acoplador":  # its RF parameters: those of its model, or its own
+            resolved = library.fields_of(equipment)
+            rf = []
+            for key in SPEC_KEYS:
+                field = resolved.get(key)
+                if field is not None and field.value is not None:
+                    own = " <b>(tolerancia propia)</b>" if field.source in ("equipo", "eut") else ""
+                    rf.append(f"· {html.escape(field.spec.label)}: {html.escape(field.text)}{own}")
+            lines.append("<b>Parámetros RF (especificación del fabricante):</b><br>" + ("<br>".join(rf) if rf else "el modelo no la declara"))
         self.usage_label.setText("<br>".join(lines))
 
     def _plot(self) -> None:

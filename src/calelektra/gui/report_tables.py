@@ -74,7 +74,7 @@ COUPLER_TABLES = {
     ),
     "secundaria": (
         "Líneas secundarias",
-        "<b>Líneas secundarias</b> · acoplamiento Fwd y Rev, aislamiento (acoplamiento + directividad) y directividad",
+        "<b>Líneas secundarias</b> · acoplamiento Fwd y Rev y directividad (aislamiento − acoplamiento Rev; no se mide)",
         (
             ("frecuencia", "Frecuencia"),
             ("cpl_fwd", "Acoplamiento\nFwd"),
@@ -82,9 +82,6 @@ COUPLER_TABLES = {
             ("cpl_rev", "Acoplamiento\nRev"),
             ("u_cpl_rev", "Incertidumbre\nacoplamiento\nRev"),
             ("limite_acoplamiento", "Límite\nacoplamiento"),
-            ("aislamiento", "Aislamiento"),
-            ("u_aislamiento", "Incertidumbre\naislamiento"),
-            ("limite_aislamiento", "Límite\naislamiento"),
             ("directividad", "Directividad"),
             ("u_directividad", "Incertidumbre\ndirectividad"),
             ("limite_directividad", "Límite\ndirectividad"),

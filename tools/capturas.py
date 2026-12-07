@@ -290,7 +290,7 @@ def coupler_captures(window: MainWindow, library: Library, out: Path) -> None:
     # a coupler that fails a stricter directivity above 10 GHz: the range of use proposed
     failed = next(r for r in library.tests() if r.template_id == "acoplador_2_18ghz_20db")
     nominal = dict(failed.nominal_values)
-    nominal["directividad_min_db"] = [{"en": "2 GHz", "valor": 12}, {"en": "16 GHz", "valor": 40}]
+    nominal["directividad_min_db"] = [{"hasta": "10 GHz", "valor": 12}, {"hasta": "18 GHz", "valor": 40}]
     failed.nominal_values = nominal
     apply_limitations(library, failed, [])
     dialog = LimitationsDialog(library, failed, window)
@@ -303,6 +303,44 @@ def coupler_captures(window: MainWindow, library: Library, out: Path) -> None:
     dialog.add_new()
     grab(dialog, out / "62_limitaciones.png")
     dialog.close()
+    coupler_captures_17(window, library, out, record)
+
+
+def _scroll_to(widget, area: QScrollArea) -> None:
+    QApplication.processEvents()
+    area.verticalScrollBar().setValue(widget.mapTo(area.widget(), widget.rect().topLeft()).y() - 12)
+
+
+def coupler_captures_17(window: MainWindow, library: Library, out: Path, record) -> None:
+    """0.17 (docs/20): the model by bands, the own tolerances, the loads of the kit, the tables and the directivity."""
+    model = ModelDialog(library, library.models["zgbdc35_93hp"], parent=window)
+    model.resize(1100, 860)
+    model.show()
+    _scroll_to(model.coupler_card, model.fields_holder.parentWidget().parentWidget())
+    grab(model, out / "71_modelo_acoplador_bandas.png")
+    model.close()
+    eut = EutDialog(library, library.euts["LE9302.001"], window)
+    eut.resize(1100, 900)
+    eut.show()
+    spec = eut.coupler_spec
+    spec.own.setChecked(True)
+    for row in range(2, spec.own_table.table.rowCount()):
+        spec.own_table.set_cell(row, "acoplamiento_min_db", "30")
+    _scroll_to(spec.own, eut.fields_holder.parentWidget().parentWidget())  # the own tolerances, with the rows changed
+    spec.own_table.table.scrollToBottom()
+    grab(eut, out / "72_tolerancias_propias.png")
+    eut.close()
+    editor = window.open_setup("acoplador_N_9G")
+    editor._role_clicked("terminacion:Coupl. Fwd")
+    QApplication.processEvents()
+    editor.diagram.fit()
+    grab(window, out / "73_setup_cargas_del_kit.png")
+    test = window._add_test_window(TestWindow(library, record=record))
+    test.tabs.setCurrentWidget(test.report_tables)
+    grab(window, out / "74_acoplador_tablas.png")
+    test.tabs.setCurrentWidget(test.plots)
+    test.plots.coupler.mode.setCurrentIndex(test.plots.coupler.mode.findData("vswr_db"))
+    grab(window, out / "75_acoplador_directividad.png")
 
 
 def main() -> None:

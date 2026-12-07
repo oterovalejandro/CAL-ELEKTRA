@@ -23,7 +23,8 @@ U_VSWR = 2·U_ρ/(1 − ρ)², U_ρ = ρ·ln10/20·U_dB; the uncertainty of a
 transmission is that of its S-parameter, U_τ = U_φ/(360°·f) that of the delay.
 
 The specification (``CouplerSpecification``) is that of the manufacturer, in
-positive dB and VSWR, by bands or at single frequencies (``core/bands.py``):
+positive dB and VSWR, by bands (``core/bands.py``: each value up to the upper
+frequency of its band):
 coupling window (minimum and maximum, or nominal ± tolerance), maximum insertion
 loss, minimum directivity, minimum isolation (by default the minimum coupling
 plus the minimum directivity, as the certificates of the laboratory), maximum
@@ -44,7 +45,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import numpy as np
@@ -248,6 +249,8 @@ SPEC_FIELDS = {
 }
 COUPLER_FIELDS = ("acoplamiento_nominal_db", *SPEC_FIELDS, "perdidas_retorno_min_db")
 EXTRA_TOLERANCE = "tolerancia_adicional_db"  # of the test template: widens the coupling, the IL and the isolation
+ORIGIN_KEY = "origen"  # where each value comes from: equipo (own tolerance), plantilla, modelo or grupo
+MANUFACTURER_KEY = "fabricante"  # the specification of the manufacturer (model or group), when the criteria differ
 
 
 def _bands(value: Any) -> BandValues | None:
@@ -277,6 +280,8 @@ class CouplerSpecification:
     extra_tolerance_db: float = 0.0
     nominal_range: FrequencyRange | None = None  # where it is evaluated
     problems: list[str] = field(default_factory=list)
+    origin: dict[str, str] = field(default_factory=dict)  # key → equipo | plantilla | modelo | grupo
+    manufacturer: dict[str, Any] = field(default_factory=dict)  # the values of the model or the group (key → YAML)
 
     @classmethod
     def from_fields(cls, fields: Mapping[str, Any], extra_tolerance_db: float | None = None, nominal_range: FrequencyRange | None = None) -> CouplerSpecification:
@@ -321,14 +326,6 @@ class CouplerSpecification:
         return all(
             item is None
             for item in (low, high, self.insertion_loss_max, self.directivity_min, self.isolation_limit(), self.vswr_main_max, self.vswr_coupled_max)
-        )
-
-    @property
-    def has_points(self) -> bool:
-        """Some value is declared at single frequencies (the midpoint rule applies)."""
-        return any(
-            item is not None and item.points
-            for item in (*self.coupling_window(), self.insertion_loss_max, self.directivity_min, self.isolation_min, self.vswr_main_max, self.vswr_coupled_max)
         )
 
     def inside(self, frequencies: np.ndarray) -> np.ndarray:
@@ -406,6 +403,10 @@ class CouplerSpecification:
             data[EXTRA_TOLERANCE] = self.extra_tolerance_db
         if self.nominal_range is not None:
             data["rango_hz"] = [self.nominal_range.start, self.nominal_range.stop]
+        if self.origin:
+            data[ORIGIN_KEY] = dict(self.origin)
+        if any(where in ("equipo", "plantilla") for where in self.origin.values()) or self.extra_tolerance_db:
+            data[MANUFACTURER_KEY] = {key: value for key, value in self.manufacturer.items() if key in SPEC_FIELDS and value is not None}
         return {key: value for key, value in data.items() if value is not None}
 
     @classmethod
@@ -429,7 +430,29 @@ class CouplerSpecification:
                 fields[f"{key}_min_db"] = value
             elif key == "perdidas_retorno":
                 fields["perdidas_retorno_min_db"] = value
-        return cls.from_fields(fields, data.get(EXTRA_TOLERANCE), nominal_range)
+        spec = cls.from_fields(fields, data.get(EXTRA_TOLERANCE), nominal_range)
+        spec.origin = dict(data.get(ORIGIN_KEY) or {})
+        spec.manufacturer = dict(data.get(MANUFACTURER_KEY) or {})
+        return spec
+
+    def manufacturer_specification(self) -> CouplerSpecification | None:
+        """The specification of the manufacturer, when the criteria are not it (own tolerances, template, tolerance)."""
+        if not self.manufacturer and not self.extra_tolerance_db:
+            return None
+        values = dict(self.manufacturer) | {"acoplamiento_nominal_db": self.nominal_coupling}
+        return CouplerSpecification.from_fields(values, None, self.nominal_range)
+
+    def declared_specification(self) -> CouplerSpecification:
+        """The criteria as the certificate writes them: those declared by the manufacturer where it declares them
+        (the own tolerances and those of the template are said in comments), the others as evaluated."""
+        manufacturer = self.manufacturer_specification()
+        if manufacturer is None:
+            return self
+        declared = replace(self, extra_tolerance_db=0.0, problems=[], origin=dict(self.origin), manufacturer=dict(self.manufacturer))
+        for attribute in SPEC_FIELDS.values():
+            if getattr(manufacturer, attribute) is not None:
+                setattr(declared, attribute, getattr(manufacturer, attribute))
+        return declared
 
 
 def _combine(a: BandValues, b: BandValues, function) -> BandValues:
@@ -441,9 +464,10 @@ def _combine(a: BandValues, b: BandValues, function) -> BandValues:
     for upper in uppers:
         probe = upper if upper is not None else (edges[-1] * 2 if edges else 1.0)
         x, y = float(a.at([probe])[0]), float(b.at([probe])[0])
-        if math.isfinite(x) and math.isfinite(y):
-            bands.append((upper, function(x, y)))
-    return BandValues(tuple(bands)) if bands else BandValues.single(function(a.values[0], b.values[0]))
+        bands.append((upper, function(x, y) if math.isfinite(x) and math.isfinite(y) else math.nan))
+    if not any(math.isfinite(value) for _, value in bands):
+        return BandValues.single(function(a.values[0], b.values[0]))
+    return BandValues(tuple(bands))
 
 
 def _n(value: float, digits: int = 1) -> str:
@@ -458,31 +482,44 @@ def _mhz(value: float) -> str:
     return f"{value / 1e6:g} MHz"
 
 
+def _spans(bands: BandValues, span: FrequencyRange | None) -> list[tuple[float, float, float]]:
+    """(from, to, value) of each band with a value, inside ``span``: each band is kept up to its upper frequency."""
+    found, previous = [], -math.inf
+    for upper, value in bands.bands:
+        top = upper if upper is not None else math.inf
+        low, previous = previous, top
+        if span is not None:
+            low, top = max(low, span.start), min(top, span.stop)
+        if top < low or not math.isfinite(value):
+            continue
+        found.append((low, top, value))
+    return found
+
+
+def _where(low: float, top: float) -> str:
+    """«en el rango 900 MHz a 1050 MHz»; «a 900 MHz» for a band that only reaches the start of the range."""
+    if not math.isfinite(low):
+        return f"hasta {_mhz(top)}" if math.isfinite(top) else ""
+    if not math.isfinite(top):
+        return f"desde {_mhz(low)}"
+    return f"a {_mhz(top)}" if math.isclose(low, top) else f"en el rango {_mhz(low)} a {_mhz(top)}"
+
+
 def _pieces(bands: BandValues, span: FrequencyRange | None) -> list[tuple[str, float]]:
-    """(where, value) of each band or point: «a 900 MHz», «en el rango 900 MHz a 1050 MHz», «en el rango de frecuencias de …»."""
-    if bands.points:
-        return [(f"a {_mhz(f)}", value) for f, value in bands.points]
+    """(where, value) of each band: «en el rango 900 MHz a 1050 MHz», «en el rango de frecuencias de …» for one value."""
     if bands.is_single:
         where = f"en el rango de frecuencias de {format_frequency(span.start)} a {format_frequency(span.stop)}" if span else ""
         return [(where, bands.values[0])]
-    found, lower = [], span.start if span else 0.0
-    for upper, value in bands.bands:
-        top = upper if upper is not None else (span.stop if span else lower)
-        found.append((f"en el rango {_mhz(lower)} a {_mhz(top)}", value))
-        lower = top
-    return found
+    return [(_where(low, top), value) for low, top, value in _spans(bands, span)]
 
 
 def _vswr_text(bands: BandValues, span: FrequencyRange | None) -> str:
     if bands.is_single:
         return f"≤ {bands.values[0]:.2f}:1"
-    if bands.points:
-        return " y ".join(f"≤ {value:.2f}:1 a {_mhz(f)}" for f, value in bands.points)
-    parts, lower = [], span.start if span else 0.0
-    for upper, value in bands.bands:
-        top = upper if upper is not None else (span.stop if span else lower)
-        parts.append(f"≤ {value:.2f}:1 ({lower / 1e6:g}-{top / 1e6:g} MHz)")
-        lower = top
+    parts = []
+    for low, top, value in _spans(bands, span):
+        where = f"{_mhz(top)}" if math.isclose(low, top) else f"{low / 1e6:g}-{top / 1e6:g} MHz"
+        parts.append(f"≤ {value:.2f}:1 ({where})")
     return " y ".join(parts)
 
 

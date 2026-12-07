@@ -46,11 +46,12 @@ from calelektra.gui.frequency_input import FrequencyDelegate, install_frequency_
 from calelektra.gui.coverage_widget import CoverageWidget
 from calelektra.gui.equipment_icons import icon_pixmap
 from calelektra.gui.icons import icon
-from calelektra.gui.setup_diagram import PATH_ROLE, SetupDiagramView, equipment_glyph
+from calelektra.gui.setup_diagram import PATH_ROLE, TERMINATION_ROLE, SetupDiagramView, equipment_glyph
 from calelektra.gui.template_widgets import FrequencyEditor
 from calelektra.setups.analysis import Check, SetupAnalysis, analyze_setup
 from calelektra.setups.connections import CalibrationDesign, method_name
-from calelektra.setups.model import PATH_SENSES, ConfiguredSetup, PathItem, Role, Segment, SetupTemplate
+from calelektra.setups.model import PATH_SENSES, ConfiguredSetup, PathItem, Role, Segment, SetupTemplate, transition_place
+from calelektra.setups.paths import default_dut_ports, dut_role_of
 
 UNASSIGNED = "— sin asignar —"
 CARDINALITY_TEXT = {"1": "obligatorio, 1 equipo", "0..1": "opcional, 1 equipo", "0..n": "opcional, varios", "1..n": "obligatorio, varios"}
@@ -97,6 +98,10 @@ class RolePanel(QWidget):
         self.issues_list.clear()
         self.assignment_box.setTitle("Asignación de equipos")
         path_key = role_key[len(PATH_ROLE) :] if role_key and role_key.startswith(PATH_ROLE) else None
+        termination = self._termination_port(template, setup, role_key, analysis)
+        if termination is not None:
+            self._show_termination(template, setup, termination, analysis, role_key)
+            return
         if role_key and path_key is None and analysis.expanded is not None:
             owner = analysis.expanded.path_of_role(role_key)
             path_key = owner.key if owner else None
@@ -277,6 +282,121 @@ class RolePanel(QWidget):
         roles = {element.role for element in elements}
         for issue in analysis.issues:
             if issue.role in roles or (issue.code.startswith("camino.") and issue.role is None and path_key in issue.message):
+                self.issues_list.addItem(QListWidgetItem(style.severity_icon(self, issue.severity), issue.message))
+        if not self.issues_list.count():
+            self.issues_list.addItem(QListWidgetItem(style.severity_icon(self, None), "Sin incidencias"))
+
+    # ── free ports of the DUT: the loads of the kit and their transitions ─────
+    def _termination_port(self, template: SetupTemplate, setup: ConfiguredSetup, role_key: str | None, analysis: SetupAnalysis) -> str | None:
+        """The port of the DUT whose transitions a click shows: a load of the kit (``terminacion:``) or a transition."""
+        if not role_key or template.terminations is None:
+            return None
+        if role_key.startswith(TERMINATION_ROLE):
+            return role_key[len(TERMINATION_ROLE) :]
+        for port, items in setup.transitions.items():
+            if any(transition_place(port, index) == role_key for index in range(1, len(items) + 1)):
+                return port
+        return None
+
+    def _show_termination(self, template: SetupTemplate, setup: ConfiguredSetup, port: str, analysis: SetupAnalysis, role_key: str | None) -> None:
+        """The transitions of a port of the DUT for when it is free: from the DUT to the load of the kit."""
+        definition = template.terminations
+        assert definition is not None
+        dut_role = dut_role_of(template)
+        ports = default_dut_ports(self.library, None, template.roles.get(dut_role) if dut_role else None)
+        kit_ids = setup.ids_for(definition.kit) if definition.kit else []
+        self.title.setText("Puertos libres del DUT: cargas del kit")
+        categories = ", ".join(self.library.categories[c].name if c in self.library.categories else c for c in definition.categories)
+        details = [
+            "En cada medida, los puertos del DUT que no van a los planos de referencia se terminan con las cargas de 50 Ω del "
+            "kit de calibración" + (f" «{kit_ids[0]}»" if kit_ids else " (sin kit asignado: el que se use)") + ".",
+            "Si un puerto no tiene el conector de las cargas del kit, póngale transiciones: se conectan desde el puerto del "
+            "DUT y la carga va en su otro extremo. Solo se usan cuando ese puerto queda libre.",
+            f"<b>Admite:</b> {categories}",
+        ]
+        self.info.setText("<br>".join(details))
+        self.assignment_box.setTitle("Transiciones del puerto (desde el DUT)")
+        chooser = QComboBox()
+        for name in ports or [port]:
+            chooser.addItem(name + (f"  ({len(setup.transitions.get(name, []))} transiciones)" if setup.transitions.get(name) else ""), name)
+        chooser.setCurrentIndex(max(chooser.findData(port), 0))
+        chooser.currentIndexChanged.connect(lambda _i: self.focus_changed.emit(TERMINATION_ROLE + chooser.currentData()) or self.assignment_changed.emit())
+        self.assignment_form.addRow("Puerto del DUT", chooser)
+        items = setup.transitions.setdefault(port, [])
+        listing = QListWidget()
+        listing.setMaximumHeight(120)
+        for index, item in enumerate(items):
+            known = item.equipment in self.library.equipment
+            text = f"{index + 1}. " + (self._candidate_text(item.equipment) if known else f"{item.equipment}  ⚠ no existe")
+            listing.addItem(QListWidgetItem(self._equipment_icon(item.equipment) if known else icon("error", style.ERROR.name()), text))
+        if not items:
+            empty = QListWidgetItem("Sin transiciones: la carga, en el puerto")
+            empty.setFlags(Qt.ItemFlag.NoItemFlags)
+            listing.addItem(empty)
+        listing.setCurrentRow(0 if items else -1)
+        candidates = QComboBox()
+        candidates.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        candidates.setMinimumContentsLength(14)
+        used = set(setup.equipment_places())
+        for equipment in self.library.equipment_in_categories(list(definition.categories)):
+            if equipment.id not in used:
+                candidates.addItem(self._equipment_icon(equipment.id), self._candidate_text(equipment.id), equipment.id)
+        add = QPushButton(icon("nuevo", style.PRIMARY.name()), "Añadir")
+        add.setToolTip("Añadir la transición al final (la más lejana del DUT)")
+        add_row = QWidget()
+        add_layout = QHBoxLayout(add_row)
+        add_layout.setContentsMargins(0, 0, 0, 0)
+        add_layout.addWidget(candidates, 1)
+        add_layout.addWidget(add)
+        flip = QPushButton("Invertir")
+        flip.setToolTip("Conectar el adaptador por su otro extremo en el lado del DUT")
+        remove = QPushButton(icon("eliminar", style.ERROR.name()), "Quitar")
+        buttons = QWidget()
+        button_layout = QHBoxLayout(buttons)
+        button_layout.setContentsMargins(0, 0, 0, 0)
+        button_layout.addWidget(flip)
+        button_layout.addWidget(remove)
+        button_layout.addStretch(1)
+
+        def changed() -> None:
+            if not setup.transitions.get(port):
+                setup.transitions.pop(port, None)
+            self.focus_changed.emit(TERMINATION_ROLE + port)
+            self.assignment_changed.emit()
+
+        def added() -> None:
+            if candidates.currentData():
+                setup.transitions.setdefault(port, []).append(PathItem(equipment=candidates.currentData()))
+                changed()
+
+        def flipped() -> None:
+            row = listing.currentRow()
+            if 0 <= row < len(items):
+                items[row] = PathItem(equipment=items[row].equipment, reversed=not items[row].reversed)
+                changed()
+
+        def removed() -> None:
+            row = listing.currentRow()
+            if 0 <= row < len(items):
+                del items[row]
+                changed()
+
+        add.clicked.connect(added)
+        flip.clicked.connect(flipped)
+        remove.clicked.connect(removed)
+        add.setEnabled(candidates.count() > 0)
+        flip.setEnabled(bool(items))
+        remove.setEnabled(bool(items))
+        if not items:
+            setup.transitions.pop(port, None)
+        self.assignment_form.addRow(listing)
+        self.assignment_form.addRow(add_row)
+        self.assignment_form.addRow(buttons)
+        self.transition_port, self.transition_list, self.transition_candidates = chooser, listing, candidates  # for the tests
+        self.transition_buttons = {"añadir": add, "invertir": flip, "quitar": remove}
+        self.equipment_info.setText(self._equipment_html(items[0].equipment) if items else "<i>Ninguna transición</i>")
+        for issue in analysis.issues:
+            if issue.code.startswith("terminacion.") or (issue.role or "").startswith("T-"):
                 self.issues_list.addItem(QListWidgetItem(style.severity_icon(self, issue.severity), issue.message))
         if not self.issues_list.count():
             self.issues_list.addItem(QListWidgetItem(style.severity_icon(self, None), "Sin incidencias"))

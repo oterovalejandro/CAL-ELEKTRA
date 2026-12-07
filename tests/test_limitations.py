@@ -113,13 +113,18 @@ def test_limitations_of_a_cable(library, tmp_path):
     from docx import Document
 
     text = "\n".join(paragraph.text for paragraph in Document(str(path)).paragraphs)
-    assert "Limitaciones de uso:" in text and "El equipo es apto para su uso con las siguientes limitaciones:" in text
-    assert "- VSWR del puerto 2 (Rev): parámetro no garantizado" in text and "Resultado final: PASA CON LIMITACIONES" in text
+    restricted = (
+        "Debido a una no conformidad detectada en la calibración del equipo su uso queda restringido a: medidas que no "
+        "dependan del VSWR del puerto 1 (Fwd) ni del VSWR del puerto 2 (Rev)."
+    )
+    assert certificate.context["comentarios"][0] == restricted and restricted in text  # a comment, as the laboratory
+    assert "Limitaciones de uso:" not in text and "Resultado final: PASA CON LIMITACIONES" in text
     # with a port that does not cover the failures: it still fails, and the certificate says so
     assert apply_limitations(library, record, [UsageLimitation(kind="puerto", port="2")]) == "FALLA"
     _, certificate = generate_certificate(library, record, report_date=date(2026, 12, 7))
     assert certificate.context["limitaciones_titulo"].startswith("Limitaciones de uso consideradas en la evaluación (el equipo no cumple")
     assert certificate.context["resultado_final"] == "FALLA"
+    assert certificate.context["comentarios"][0].endswith("su uso queda restringido a: el puerto 1.")
 
 
 def test_the_inventory_and_the_setups_apply_the_limitations_of_an_equipment(library):

@@ -841,13 +841,41 @@ def test_transmission_and_coupler_tests_in_the_window(window, qapp):
     assert detail.plots.sizeHint() == detail.plot.sizeHint()  # not the size of the two coupler charts
 
 
+def test_transitions_of_the_free_ports_of_a_coupler(window, qapp):
+    """The free ports of a coupler go on the loads of the kit; a port can have transitions for when it is free."""
+    library = window.library
+    renew_calibration(library, "KIT-N-01")
+    editor = window.open_setup("acoplador_N_18G")
+    assert "carga:Coupl. Fwd" in editor.diagram.nodes and not any(key.startswith("carga_") for key in editor.diagram.nodes)
+    editor._role_clicked("terminacion:Coupl. Fwd")
+    panel = editor.role_panel
+    assert panel.title.text() == "Puertos libres del DUT: cargas del kit" and "«KIT-N-01»" in panel.info.text()
+    assert [panel.transition_port.itemData(i) for i in range(panel.transition_port.count())] == ["In", "Out", "Coupl. Fwd", "Coupl. Rev"]
+    candidates = {panel.transition_candidates.itemData(i) for i in range(panel.transition_candidates.count())}
+    assert "ADP-THRU-N-01" in candidates and not candidates & {"ADP-NN-01", "ADP-NN-02"}  # in a path already
+    panel.transition_candidates.setCurrentIndex(panel.transition_candidates.findData("ADP-THRU-N-01"))
+    panel.transition_buttons["añadir"].click()
+    process(qapp)
+    assert [item.equipment for item in editor.setup.transitions["Coupl. Fwd"]] == ["ADP-THRU-N-01"]
+    assert "T-CouplFwd-1" in editor.diagram.nodes and editor.setup.to_yaml_dict()["transiciones"] == {"Coupl. Fwd": ["ADP-THRU-N-01"]}
+    termination = editor.analysis.expanded.terminations[0]
+    assert termination.port == "Coupl. Fwd" and [e.equipment_id for e in termination.elements] == ["ADP-THRU-N-01"]
+    editor._role_clicked("T-CouplFwd-1")  # the transition: the same panel, with that port
+    panel = editor.role_panel
+    assert panel.transition_port.currentData() == "Coupl. Fwd" and panel.transition_list.count() == 1
+    panel.transition_list.setCurrentRow(0)
+    panel.transition_buttons["quitar"].click()
+    process(qapp)
+    assert "Coupl. Fwd" not in editor.setup.transitions and "transiciones" not in editor.setup.to_yaml_dict()
+
+
 def test_equipment_already_used_in_the_setup_is_not_offered(window, qapp):
     library = window.library
     renew_calibration(library, "KIT-N-01")
     editor = window.open_setup("acoplador_N_18G")
-    editor._role_clicked("carga_1")
+    editor._role_clicked("kit_cal")
     offered = [_combo_in_role_panel(editor).itemData(i) for i in range(_combo_in_role_panel(editor).count())]
-    assert "LOAD-N-01" in offered and "LOAD-N-02" not in offered  # LOAD-N-02 is the other load
+    assert "KIT-N-01" in offered and "VNA-01" not in offered
     assert "ya usados en otro rol" in editor.role_panel.info.text()
     editor.show_path("P2")
     panel = editor.role_panel

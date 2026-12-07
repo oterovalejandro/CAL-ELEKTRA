@@ -2,7 +2,7 @@
 # Mini-Circuits ZGBDC35-93HP+ LE9302.001) con el hardware setup acoplador_N_9G. Los
 # cuatro pares del laboratorio: In–Out, In–Coupl. Fwd, Out–Coupl. Rev e In–Coupl. Rev
 # (aislamiento → directividad = aislamiento − acoplamiento Rev). La especificación es
-# la del modelo del EUT (por bandas y en frecuencias puntuales); la plantilla no añade
+# la del modelo del EUT (por bandas de frecuencia); la plantilla no añade
 # tolerancia. El certificado sale de informes/certificado_acoplador.docx (docs/20).
 formato: calelektra/procedimiento@0.3
 id: acoplador_0_9_9ghz_35db

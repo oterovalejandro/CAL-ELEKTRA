@@ -83,7 +83,7 @@ def plan_html(library: Library, plan: RunPlan) -> str:
     if plan.dut is not None and plan.measurements and plan.expanded is not None:
         if procedure.algorithm == "vna_acoplador":
             pairs = ", ".join(f"{m.title} ({m.dut_ports[0]} en PR1, {m.dut_ports[1]} en PR2)" for m in plan.measurements)
-            lines.append(f"<b>Pares de puertos</b> (los otros dos en las cargas de 50 Ω): {html.escape(pairs)}")
+            lines.append(f"<b>Pares de puertos</b> (los otros dos en las cargas de 50 Ω del kit): {html.escape(pairs)}")
         else:
             ports = ", ".join(f"{port} en {path.plane}" for path, port in zip(plan.expanded.paths, plan.measurements[0].dut_ports))
             lines.append(f"<b>Puertos del EUT:</b> {html.escape(ports)}")

@@ -54,6 +54,7 @@ from calelektra.instruments.factory import open_vna
 from calelektra.instruments.simulation import touchstone_model
 from calelektra.procedures.coupler import (
     CouplerSpecification,
+    coupler_traces,
     current_pair_name,
     pair_ports,
     return_loss_sources,
@@ -600,7 +601,7 @@ class TraceChart(QWidget):
 
 
 class CouplerPlots(QWidget):
-    """Directional coupler: the reflection of each port and the transmission of each measured pair, in two charts.
+    """Directional coupler: the reflection of each port, the transmission of each measured pair and the directivity.
 
     The data sets are the measured pairs (``In-Out``…: first port on P1,
     second on P2). The reflection of In and Out comes from the In–Out pair
@@ -608,7 +609,9 @@ class CouplerPlots(QWidget):
     the first pair that measures them (``procedures/coupler.py``); the
     transmission of a pair is its S21. Units: VSWR of each port with the TL
     (dB) of each pair, RL and TL (dB) or phase (°). The nominal values of the
-    coupler (``set_nominal_values``) are drawn as dashed lines. Same interface
+    coupler (``set_nominal_values``) are drawn as dashed lines. The third chart
+    is the directivity, which is not measured: the isolation minus the coupling
+    Rev (dB), with U = √(U_I² + U_C²) and the minimum directivity. Same interface
     as ``SParameterPlot`` for the test window and the explorer.
     """
 
@@ -649,14 +652,16 @@ class CouplerPlots(QWidget):
         layout.addLayout(controls)
         self.reflection = TraceChart()
         self.transmission = TraceChart()
+        self.directivity = TraceChart()
         splitter = QSplitter(Qt.Orientation.Vertical)
         splitter.addWidget(self.reflection)
         splitter.addWidget(self.transmission)
+        splitter.addWidget(self.directivity)
         layout.addWidget(splitter, 1)
         self.redraw()
 
     def sizeHint(self) -> QSize:  # noqa: N802 (Qt API)
-        return QSize(super().sizeHint().width(), 640)  # both charts in view in the explorer
+        return QSize(super().sizeHint().width(), 900)  # the three charts in view in the explorer
 
     def clear(self) -> None:
         self.datasets.clear()
@@ -749,6 +754,22 @@ class CouplerPlots(QWidget):
             traces.append(ChartTrace(label, f, values, band, DATASET_COLORS[index % len(DATASET_COLORS)], source))
         return traces
 
+    def directivity_traces(self) -> list[ChartTrace]:
+        """The directivity (dB): the isolation minus the coupling at the same port (``coupler_traces``), with its U."""
+        pairs = self._pairs()
+        if not pairs:
+            return []
+        f = next(iter(pairs.values()))[0]
+        if any(len(g) != len(f) or not np.allclose(g, f) for g, _ in pairs.values()):
+            return []
+        uncertainty = self.uncertainty if self.uncertainty_box.isChecked() else {}
+        trace = coupler_traces(f, {name: s for name, (_, s) in pairs.items()}, uncertainty).get("dir")
+        if trace is None:
+            return []
+        u = trace.uncertainty
+        band = (trace.values - u, trace.values + u) if np.isfinite(u).any() else None
+        return [ChartTrace("Directividad", f, trace.values, band, PORT_COLORS[COUPLER_PORTS[3]], f"Directividad = {trace.source}")]
+
     def _span(self) -> np.ndarray | None:
         """Frequencies where the nominal values apply: the measured range inside the nominal range of the coupler."""
         pairs = self._pairs()
@@ -826,6 +847,20 @@ class CouplerPlots(QWidget):
         wrap = mode == "fase"
         self.reflection.draw(*reflection, self.reflection_traces(mode), reflection_lines, log_x, wrap)
         self.transmission.draw(*transmission, self.transmission_traces(mode), transmission_lines, log_x, wrap)
+        directivity = self.directivity_traces()
+        self.directivity.setVisible(bool(directivity))
+        self.directivity.draw(
+            "Directividad (aislamiento − acoplamiento Rev; no se mide)", "Directividad (dB)", directivity, self.directivity_lines(log_x), log_x
+        )
+
+    def directivity_lines(self, log_x: bool) -> list[ChartLine]:
+        """The minimum directivity of the specification (dashed)."""
+        span = self._span()
+        if span is None or self.spec is None or not self.show_limits.isChecked() or (log_x and span[0] <= 0):
+            return []
+        grid = np.geomspace(span[0], span[1], 801) if log_x else np.linspace(span[0], span[1], 801)
+        values = self.spec.limits(grid)["dir_low"]
+        return [ChartLine("Espec. directividad mín.", grid, values, SPEC_COLOR)] if np.isfinite(values).any() else []
 
 
 class ResultPlots(QStackedWidget):

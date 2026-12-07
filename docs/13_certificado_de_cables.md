@@ -98,6 +98,7 @@ Cambios respecto al original:
 | La tabla Rev decía «Pérdida de inserción Fwd (dB)» | «Pérdida de inserción Rev (dB)» |
 | Control de cambios: una fila fija; «Edición» fija en el encabezado (0.16) | Una fila por versión del informe (`cambios`) y la versión del informe en el encabezado |
 | — (0.16) | Bloque «Limitaciones de uso» antes de «Comentarios», solo si el ensayo tiene limitaciones ([`20_acopladores_y_limitaciones.md`](20_acopladores_y_limitaciones.md) §7) |
+| Bloque «Limitaciones de uso» (0.17) | Los comentarios del programa (`comentarios[]`) tras «Ver detalle de resultados en registro primario.»: la calibración limitada («Debido a una no conformidad detectada en la calibración del equipo su uso queda restringido a: …») y la incertidumbre no tenida en cuenta (docs/20 §6.2) |
 
 - **Editar la plantilla:** el laboratorio puede editarla en Word manteniendo las etiquetas. Cada etiqueta debe quedar entera, con el mismo formato.
 - **Otra plantilla:** una plantilla de ensayo puede usar otra con `informe.plantilla`, relativa a la biblioteca. Si no existe, se usa la de la biblioteca.
@@ -149,7 +150,9 @@ informe:
 | `ambiente.temperatura`, `.humedad`, `.presion` (`min`, `max`) | Condiciones ambientales; presión en Pa | Condiciones del registro (sonda TPH) |
 | `figuras.vswr_fwd`, `.vswr_rev`, `.perdida_fwd`, `.perdida_rev`, `.retardo` | Figuras 1 a 5 | Las gráficas del ensayo (§4) |
 | `fwd[]`, `rev[]`: `frecuencia`, `vswr`, `u_vswr`, `limite_vswr`, `perdida`, `u_perdida`, `limite_perdida`, `retardo`, `u_retardo` (y `frecuencia_medida`, `pasa`) | Tablas Fwd y Rev | §1, en las frecuencias del certificado (§3.5) |
-| `limitaciones[]`, `limitaciones_titulo` | Bloque «Limitaciones de uso»: una frase por limitación y su título («El equipo es apto para su uso con las siguientes limitaciones:») | `limitaciones` del registro (docs/20 §7) |
+| `comentarios[]` | Comentarios del programa (0.17): calibración limitada; «No se tiene en cuenta la incertidumbre en la evaluación del cumplimiento de los criterios de aceptación del VSWR» cuando un punto pasa solo sin su U | Limitaciones y medida del registro (docs/20 §6.2) |
+| `comentario_limitaciones` | La frase de la calibración limitada, sola | `limitaciones` del registro (docs/20 §7) |
+| `limitaciones[]`, `limitaciones_titulo` | Una frase por limitación y su título («El equipo es apto para su uso con las siguientes limitaciones:»): para plantillas propias; la del laboratorio usa el comentario desde 0.17 | `limitaciones` del registro (docs/20 §7) |
 | `resultado_final` | PASA, PASA CON LIMITACIONES, FALLA, NO EVALUADO… | Veredicto del registro |
 
 - **Formatos, como en la plantilla del laboratorio:**
@@ -172,7 +175,7 @@ informe:
 
 ### 3.6 Avisos
 
-El diálogo y el mensaje final avisan, para revisar el certificado antes de emitirlo, de:
+Ninguno de ellos impide generarlo: un ensayo con veredicto FALLA o sin condiciones ambientales también da su certificado (la tabla de condiciones queda con «—»). El diálogo y el mensaje final avisan, para revisar el certificado antes de emitirlo, de:
 - el EUT o algún equipo sin referencia de inventario: se pone su identificador;
 - la sonda ambiental de la plantilla, si no está en el inventario;
 - las condiciones ambientales sin cargar, o la incertidumbre pendiente o no calculada;

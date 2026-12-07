@@ -49,7 +49,7 @@ from typing import Any, Callable, Protocol
 
 import numpy as np
 
-from calelektra.catalog.fields import NumberRange
+from calelektra.catalog.fields import NumberRange, resolve_layers
 from calelektra.catalog.library import Library, LibraryError, dump_yaml
 from calelektra.catalog.model import Equipment, Eut
 from calelektra.core.connectors import FAMILIES, GENDERS, MECHANICAL_GROUPS, Connector, interface_family
@@ -81,6 +81,7 @@ from calelektra.procedures.cable_specs import (
 from calelektra.procedures.coupler import (
     COUPLER_FIELDS,
     EXTRA_TOLERANCE,
+    ORIGIN_KEY,
     CouplerSpecification,
     coupler_summary,
     coupler_traces,
@@ -96,7 +97,7 @@ from calelektra.setups.connections import CalibrationDesign, PlaneInfo, check_co
 from calelektra.setups.frequencies import FrequencyPlan
 from calelektra.services.model import Service
 from calelektra.setups.model import SWEEP_MODES, ConfiguredSetup, SetupTemplate
-from calelektra.setups.paths import ExpandedSetup, default_dut_ports, dut_role_of, expand
+from calelektra.setups.paths import ExpandedSetup, Termination, default_dut_ports, dut_role_of, expand, termination_issues
 from calelektra.procedures.record_uncertainty import PENDING_NOTE, compute_uncertainty, is_pending
 from calelektra.procedures.results import (
     db as _db,
@@ -308,18 +309,43 @@ def coupler_values(library: Library, procedure: ProcedureTemplate, dut: Equipmen
     """Specification and acceptance criteria of a directional coupler (``docs/20``).
 
     The nominal coupling is that of the EUT, its model or its group; each value of the specification (minimum
-    coupling, maximum insertion loss…) is that of the EUT if it has its own, otherwise that of the test template
-    (``criterios_acoplador``), otherwise that of its model or group. ``tolerancia_adicional_db`` of the template
-    widens the coupling, the insertion loss and the isolation.
+    coupling, maximum insertion loss…) is the own tolerance of the equipment (a unit of the inventory or an EUT) if
+    it has one, otherwise that of the test template (``criterios_acoplador``), otherwise that of its model or
+    group (the manufacturer's). ``tolerancia_adicional_db`` of the template widens the coupling, the insertion loss
+    and the isolation. ``ORIGIN_KEY`` says where each value comes from (equipo, plantilla, modelo, grupo).
     """
-    values = {key: library.field(dut, key) for key in COUPLER_FIELDS}
-    values = {key: value.to_yaml() if hasattr(value, "to_yaml") else value for key, value in values.items()}
-    own = dut.values if isinstance(dut, Eut) else {}
+    resolved = library.fields_of(dut)
+    values: dict[str, Any] = {}
+    origin: dict[str, str] = {}
+    for key in COUPLER_FIELDS:
+        field = resolved.get(key)
+        value = field.value if field is not None else None
+        values[key] = value.to_yaml() if hasattr(value, "to_yaml") else value
+        if field is not None and field.source is not None and value is not None:
+            origin[key] = "equipo" if field.source in ("equipo", "eut") else field.source
     for key, value in procedure.coupler_criteria.items():
-        if key in COUPLER_FIELDS and key != "acoplamiento_nominal_db" and own.get(key) is None:
+        if key in COUPLER_FIELDS and key != "acoplamiento_nominal_db" and origin.get(key) != "equipo" and value is not None:
             values[key] = value
+            origin[key] = "plantilla"
     values[EXTRA_TOLERANCE] = procedure.coupler_criteria.get(EXTRA_TOLERANCE)
+    values[ORIGIN_KEY] = origin
     return values
+
+
+def manufacturer_values(library: Library, dut: Equipment) -> dict[str, Any]:
+    """The specification of a coupler as its manufacturer declares it: that of its model or, without it, its group."""
+    model = library.model_of(dut)
+    group = library.group_of(dut)
+    category = library.category_of(dut)
+    if category is None:
+        return {}
+    resolved = resolve_layers(category.fields, [("modelo", model.values if model else None), ("grupo", group.values if group else None)])
+    found = {}
+    for key in COUPLER_FIELDS:
+        field = resolved.get(key)
+        value = field.value if field is not None else None
+        found[key] = value.to_yaml() if hasattr(value, "to_yaml") else value
+    return found
 
 
 def cable_tolerances(procedure: ProcedureTemplate, dut: Equipment | None) -> CableTolerances:
@@ -411,7 +437,14 @@ def prepare_run(
         seen = {issue.message for issue in issues}
         for index, measurement in enumerate(measurements):
             measurement.expanded = expanded if index == 0 else expand(template, effective, library, measurement.dut_ports)
-            if index == 0 or measurement.expanded is None:
+            if measurement.expanded is None:
+                continue
+            pair = f"Par {measurement.title}" if len(measurements) > 1 else ""
+            for issue in termination_issues(measurement.expanded, library, pair):  # the free ports on the loads of the kit
+                if issue.message not in seen and issue.severity in (Severity.ERROR, Severity.WARNING):
+                    seen.add(issue.message)
+                    issues.append(issue)
+            if index == 0:
                 continue
             for check in check_connections(measurement.expanded.template, measurement.expanded.setup, library):
                 if check.state != "medida" or check.severity not in (Severity.ERROR, Severity.WARNING):
@@ -501,6 +534,8 @@ def prepare_run(
     if dut is not None and algorithm == "vna_acoplador":
         values = coupler_values(library, procedure, dut)
         coupler_spec = CouplerSpecification.from_fields(values, values.get(EXTRA_TOLERANCE), library.frequency_range_of(dut).range)
+        coupler_spec.origin = dict(values[ORIGIN_KEY])
+        coupler_spec.manufacturer = manufacturer_values(library, dut)
         for problem in coupler_spec.problems:
             warning(f"Especificación del acoplador «{dut.id}»: {problem}", "ensayo.especificacion")
         if coupler_spec.empty:
@@ -896,13 +931,19 @@ class ProcedureRunner:
                 record.files.append(name)
 
     def _assigned(self) -> list[tuple[str, str]]:
-        """Roles and equipment of the setup, the equipment of the paths included (in their order)."""
+        """Roles and equipment of the setup, the equipment of the paths included (in their order), and the
+        transitions of the free ports of the EUT in any of its measurements."""
         assert self.plan is not None and self.plan.expanded is not None
         expanded = self.plan.expanded
         pairs = []
         for role in expanded.template.roles:
             for equipment_id in expanded.setup.ids_for(role):
                 pairs.append((role, equipment_id))
+        for measurement in self.plan.measurements:
+            for termination in measurement.expanded.terminations if measurement.expanded else []:
+                for element in termination.elements:
+                    if (element.role, element.equipment_id) not in pairs:
+                        pairs.append((element.role, element.equipment_id))
         return pairs
 
     def _equipment_entry(self, role: str, equipment_id: str) -> dict:
@@ -1287,13 +1328,27 @@ class ProcedureRunner:
                 if other in ends:
                     plane = planes.get(ends[other].plane)
                     parts.append(f"{port_text} en {self._plane_text(plane) if plane else ends[other].plane}")
-                else:
+                elif not any(termination.endpoint == own for termination in expanded.terminations):
                     other_role = other.partition(".")[0]
                     ids = expanded.setup.ids_for(other_role)
                     role_def = expanded.template.roles.get(other_role)
                     label = role_def.display(other_role) if role_def else other_role
                     parts.append(f"{port_text} en «{ids[0] if ids else other_role}» ({label})")
+        for termination in expanded.terminations:  # the free ports: on the loads of the kit, through their transitions
+            parts.append(self._termination_text(termination))
         return f"Conecte el DUT «{dut.id}»: " + "; ".join(parts) + "." if parts else f"Conecte el DUT «{dut.id}»."
+
+    @staticmethod
+    def _termination_text(termination: Termination) -> str:
+        """«Coupl. Fwd (N hembra) en la carga de 50 Ω del kit «KIT-N-01» (N macho)», with its transitions."""
+        connector = f" ({termination.dut_connector.label()})" if termination.dut_connector else ""
+        load = termination.load_connector
+        kit = f" del kit «{termination.kit.id}»" if termination.kit is not None else " del kit"
+        target = f"la carga de 50 Ω{kit}" + (f" ({load.label()})" if load else "")
+        if not termination.elements:
+            return f"{termination.port}{connector} en {target}"
+        chain = ", ".join(f"«{element.equipment_id}»" for element in termination.elements)
+        return f"{termination.port}{connector} con la transición {chain} y, en su otro extremo, {target}"
 
     def _simulated_connection(
         self, model: Callable[[np.ndarray], np.ndarray], n_ports: int, category_ports: list[str], measurement: PlannedMeasurement, ports: tuple[int, ...]

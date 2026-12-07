@@ -48,7 +48,8 @@ from calelektra.core.units import UnitError, format_frequency, parse_frequency
 from calelektra.procedures.cable_results import CableResults, report_frequencies
 from calelektra.procedures.cable_specs import CableSpecification
 from calelektra.procedures.figures import FiguresUnavailable, certificate_figures
-from calelektra.procedures.limitations import limitations_of, with_limitations
+from calelektra.procedures.conformity import cable_uncertainty_parameters, limitation_comment, uncertainty_comment
+from calelektra.procedures.limitations import CABLE_PARAMETERS, excluded_points, limitations_of, with_limitations
 from calelektra.procedures.model import (
     DEFAULT_REPORT_TEMPLATE,
     REPORT_TEMPLATES,
@@ -464,6 +465,7 @@ def common_context(
         "ambiente": _ambient(record),
         "cambios": _changes(service, version, issued),
         "limitaciones": [item.text(record.algorithm) for item in limitations],
+        "comentario_limitaciones": limitation_comment(limitations, record.algorithm) or "",
         "limitaciones_titulo": {"PASA_CON_LIMITACIONES": LIMITATIONS_TITLE, "FALLA": LIMITATIONS_TITLE_FAILED}.get(
             str(verdict), "Limitaciones de uso consideradas en la evaluación:"
         ),
@@ -504,8 +506,15 @@ def prepare_certificate(
         warnings.append("El ensayo no tiene incertidumbre calculada")
     if spec is None:
         warnings.append("El modelo del cable no tiene especificación por fórmula: sin límites")
+    limitations = limitations_of(record.limitations)
+    comments = [context["comentario_limitaciones"]] if context["comentario_limitaciones"] else []
+    excluded = excluded_points(results.frequencies, limitations, CABLE_PARAMETERS)
+    uncertain = uncertainty_comment(cable_uncertainty_parameters(results, excluded)) if tables.uncertainty else None
+    if uncertain:
+        comments.append(uncertain)
     context.update(
         {
+            "comentarios": comments,
             "rango": {"inicio": format_frequency(span.start), "fin": format_frequency(span.stop)},
             "rango_criterios": {"inicio": format_frequency(criteria.start), "fin": format_frequency(criteria.stop)},
             **_tolerances(spec),

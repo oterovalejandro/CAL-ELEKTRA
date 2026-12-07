@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 import yaml
 
+from calelektra.setups.model import PathItem
 from calelektra.core.touchstone import read_touchstone
 from calelektra.instruments.dummy_vna import DummyVna
 from calelektra.catalog.model import Category
@@ -202,7 +203,9 @@ def test_directional_coupler_by_port_pairs(library):
     assert [p.title for p in prompts] == [
         "Par In – Out (1/4)", "Par In – Coupl. Fwd (2/4)", "Par Out – Coupl. Rev (3/4)", "Par In – Coupl. Rev (4/4)",
     ]
-    assert "Coupl. Fwd (N 50 Ω hembra) en «LOAD-N-01»" in prompts[0].message and "Out (N 50 Ω hembra) en PR2" in prompts[0].message
+    # the free ports on the loads of the kit (0.17: the setup has no loads of its own)
+    assert "Coupl. Fwd (N 50 Ω hembra) en la carga de 50 Ω del kit «KIT-N-01» (N 50 Ω macho)" in prompts[0].message
+    assert "Out (N 50 Ω hembra) en PR2" in prompts[0].message and "LOAD-N" not in prompts[0].message
     assert [m["puertos_eut"] for m in record.measurements] == [
         {"P1": "In", "P2": "Out"}, {"P1": "In", "P2": "Coupl. Fwd"}, {"P1": "Out", "P2": "Coupl. Rev"}, {"P1": "In", "P2": "Coupl. Rev"},
     ]
@@ -229,19 +232,22 @@ def test_directional_coupler_by_port_pairs(library):
     assert spec.nominal_coupling == 20 and spec.coupling_tolerance.values == [1.0] and spec.nominal_range is not None
 
 
-def test_coupler_with_the_specification_of_its_model_by_bands_and_points(library):
+def test_coupler_with_the_specification_of_its_model_by_bands(library):
     result, _, _ = run(library, "acoplador_0_9_9ghz_35db")
     record = result.record
     assert record.status == "completado" and record.verdict == "PASA"
     assert record.dut["id"] == "LE9302.001" and record.setup["id"] == "acoplador_N_9G"
     spec = CouplerSpecification.from_record(record.nominal_values)
-    assert spec.coupling_min.values == [33.0, 31.0] and spec.directivity_min.points[0] == (900e6, 22.0)
-    assert spec.has_points  # the midpoint rule of the laboratory
+    assert spec.coupling_min.values == [33.0, 31.0] and spec.directivity_min.bands[0] == (900e6, 22.0)
     entries = {entry["clave"]: entry for entry in record.spec_results}
-    assert entries["perdida_insercion"]["criterio"] == "0.20 dB máximo a 900 MHz, 0.25 dB máximo a 6000 MHz, 0.30 dB máximo a 9000 MHz"
+    assert entries["perdida_insercion"]["criterio"] == (
+        "0.20 dB máximo a 900 MHz, 0.25 dB máximo en el rango 900 MHz a 6000 MHz, 0.30 dB máximo en el rango 6000 MHz a 9000 MHz"
+    )
     assert entries["vswr_acoplados"]["criterio"] == "≤ 1.43:1 (900-6000 MHz) y ≤ 1.50:1 (6000-9000 MHz)"  # as certificate LE0487.043
-    limits = spec.limits(np.array([1e9, 3.5e9, 5e9, 8.6e9]))
-    assert np.allclose(limits["dir_low"], [22, 20, 14, 8])  # 22 dB up to 1.95 GHz, 20 up to 4.5 GHz, 14 up to 7 GHz, 8 from 8.5 GHz
+    limits = spec.limits(np.array([0.9e9, 1e9, 3e9, 3.5e9, 5e9, 8.6e9]))
+    assert np.allclose(limits["dir_low"], [22, 20, 20, 14, 14, 8])  # each band up to its frequency (not to the midpoint)
+    # every value of the criteria comes from the model: no tolerance other than that of the manufacturer
+    assert record.nominal_values["origen"]["directividad_min_db"] == "modelo" and "fabricante" not in record.nominal_values
 
 
 def test_return_loss_of_each_coupler_port_comes_from_one_pair():
@@ -277,9 +283,17 @@ def test_coupler_pairs_are_checked(library):
     template = template_with(library, "acoplador_2_18ghz_20db", pairs=[("In", "In"), ("Out", "OTRO")])
     plan = prepare_run(library, template, TODAY)
     assert not plan.ok and sum("no válido" in i.message for i in plan.issues) == 2
-    library.models["carga_n_50"].values["conector"] = {"familia": "N", "genero": "hembra"}  # loads that do not mate the ports
+    # the free ports go on the loads of the kit, through the transitions of the setup: those of every pair are checked
+    library.setups["acoplador_N_18G"].transitions = {"Coupl. Rev": [PathItem(equipment="ADP-THRU-N-01")]}  # N hembra – N hembra
     plan = prepare_run(library, library.procedures["acoplador_2_18ghz_20db"], TODAY)
-    assert any(i.message.startswith("Par In – Coupl. Fwd: ") and "mismo género" in i.message for i in plan.issues)
+    assert any(i.message.startswith("Par In – Coupl. Fwd: ") and "ADP-THRU-N-01" in i.message and "mismo género" in i.message for i in plan.issues)
+    assert not plan.ok and [e.equipment_id for t in plan.measurements[0].expanded.terminations for e in t.elements] == ["ADP-THRU-N-01"]
+    # a kit without the loads that the free ports need: an error, pair by pair
+    library.setups["acoplador_N_18G"].transitions = {}
+    library.models[library.equipment["KIT-N-01"].model_id].values["generos_disponibles"] = ["hembra"]  # its standards: female only
+    plan = prepare_run(library, library.procedures["acoplador_2_18ghz_20db"], TODAY)
+    errors = [i for i in plan.issues if i.code == "terminacion.carga"]
+    assert errors and "necesitan una carga N 50 Ω macho" in errors[0].message and "no tiene ninguna macho en uso" in errors[0].message
 
 
 def test_each_launch_is_a_new_record_in_the_chosen_folder(library):

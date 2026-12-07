@@ -81,12 +81,15 @@ def test_coupler_setup_drawn_with_its_ports(library):
     dut = model.nodes["dut"]
     assert dut.coupler is not None and dut.coupler.corners == {"In": "lt", "Out": "lb", "Coupl. Fwd": "rt", "Coupl. Rev": "rb"}
     assert dut.height == DY + NODE_H and model.positions["dut"][1] == model.positions["plano:PR1"][1]
-    assert model.positions["carga_1"][1] == model.positions["plano:PR1"][1] and model.positions["carga_2"][1] == model.positions["plano:PR2"][1]
+    # the free ports on the loads of the kit, in front of them
+    loads = ("carga:Coupl. Fwd", "carga:Coupl. Rev")
+    assert model.positions[loads[0]][1] == model.positions["plano:PR1"][1] and model.positions[loads[1]][1] == model.positions["plano:PR2"][1]
+    assert model.nodes[loads[0]].lines == ["KIT-N-01", "puerto libre Coupl. Fwd"] and model.nodes[loads[0]].role == "terminacion:Coupl. Fwd"
     named = sorted(port for edge in model.edges for port in (edge.a_port, edge.b_port) if port)
     assert named == sorted(PORTS)
     glyphs = {key: node.glyph for key, node in model.nodes.items()}
     assert glyphs["vna"] == "vna" and glyphs["puerto:P1"] == "puerto" and glyphs["plano:PR2"] == "plano" and glyphs["kit_cal"] == "kit"
-    assert glyphs["P1-1"] == "cable_medida" and glyphs["P1-2"] == "adaptador" and glyphs["carga_1"] == "carga_50"
+    assert glyphs["P1-1"] == "cable_medida" and glyphs["P1-2"] == "adaptador" and glyphs["carga:Coupl. Rev"] == "carga_50"
 
 
 def test_ports_of_the_eut_named_where_they_arrive(library):

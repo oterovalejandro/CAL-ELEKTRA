@@ -84,8 +84,9 @@ class CertificateDialog(QDialog):
             form.addRow("Versión", self.version)
         form.addRow("Fecha del informe", self.report_date)
         form.addRow("Fichero", row)
-        rows = len(context["fwd"])
-        form.addRow("Plantilla", QLabel(f"{self.certificate.template.name} · {rows} frecuencias por tabla (Fwd y Rev)"))
+        tables = "línea principal y líneas secundarias" if "principal" in context else "Fwd y Rev"
+        rows = len(context.get("principal") or context.get("fwd") or [])
+        form.addRow("Plantilla", QLabel(f"{self.certificate.template.name} · {rows} frecuencias por tabla ({tables})"))
         layout.addLayout(form)
         self.reference.textChanged.connect(self._reference_changed)
         # the ambient conditions come from the workbook of the TPH probe, the one that completes the uncertainty

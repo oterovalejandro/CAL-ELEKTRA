@@ -38,6 +38,8 @@ from calelektra.catalog.library import Library, LibraryError
 from calelektra.catalog.model import Eut
 from calelektra.gui import style
 from calelektra.gui.cable_widgets import CableNominalCard, CableTolerancesEditor
+from calelektra.gui.coupler_spec import SPEC_KEYS, CouplerSpecCard
+from calelektra.gui.equipment_dialogs import COUPLER_CATEGORY, export_specifications_dialog, model_specification, range_start
 from calelektra.gui.field_form import FieldForm
 from calelektra.gui.icons import icon
 from calelektra.procedures.specs import VERDICTS
@@ -110,7 +112,14 @@ class EutDialog(QDialog):
         self.nominal_card.body.addWidget(self.nominal)
         layout.addWidget(self.nominal_card)
         layout.addWidget(self.tolerances_card)
+        self.coupler_card = style.Card("Parámetros RF y tolerancias", icon_name="veredicto")
+        self.coupler_spec: CouplerSpecCard | None = None
+        self.fields_layout.addWidget(self.coupler_card)
         buttons = QHBoxLayout()
+        self.export_button = QPushButton(icon("exportar", style.PRIMARY.name()), "Exportar especificaciones…")
+        self.export_button.setToolTip("Las especificaciones del EUT (las suyas, las de su modelo y su grupo) en un fichero .yaml")
+        self.export_button.clicked.connect(lambda: self.export_specifications())
+        buttons.addWidget(self.export_button)
         buttons.addStretch(1)
         cancel = QPushButton("Cancelar")
         cancel.clicked.connect(self.reject)
@@ -184,10 +193,28 @@ class EutDialog(QDialog):
         model = self.library.models.get(self.model.currentData() or "")
         specs = category.fields if category else {}
         self.inherited = resolve(specs, model.values if model else {}, None, group.values if group else {})  # its model, its group
+        coupler = category is not None and category.id == COUPLER_CATEGORY
+        keys = [key for key in specs if key not in SPEC_KEYS] if coupler else None
         # its own values: those of the cable first; what its group gives, folded (own nominal values, optional)
-        self.form = FieldForm(specs, "eut", values, self.inherited, collapsed=("Hoja de datos", "Más datos de la hoja", "Especificación"))
+        self.form = FieldForm(specs, "eut", values, self.inherited, keys=keys, collapsed=("Hoja de datos", "Más datos de la hoja", "Especificación"))
         self.form.changed.connect(self._update_nominal)
         self.fields_layout.insertWidget(0, self.form)
+        # a coupler: the RF parameters of its model and, if wanted, its own tolerances (kept on a change of model)
+        if self.coupler_spec is not None:
+            try:
+                kept = {k: v for k, v in self.coupler_spec.values().items() if v is not None}
+            except FieldError:
+                kept = {}
+            values = {**kept, **{k: v for k, v in values.items() if v is not None}}
+            self.coupler_spec.setParent(None)
+            self.coupler_spec.deleteLater()
+            self.coupler_spec = None
+        self.coupler_card.setVisible(coupler)
+        if coupler:
+            self.coupler_spec = CouplerSpecCard({key: specs[key] for key in SPEC_KEYS if key in specs})
+            span = self.inherited.get("rango_frecuencia")
+            self.coupler_spec.load(model_specification(model, group), values, range_start(span.value) if span else None)
+            self.coupler_card.body.addWidget(self.coupler_spec)
         self.tolerances.set_length_unit(self.inherited["longitud_normalizacion_k"].value if "longitud_normalizacion_k" in self.inherited else None)
         self._update_nominal()
 
@@ -235,7 +262,7 @@ class EutDialog(QDialog):
             "grupo": group_id,
             "modelo_catalogo": self.model.currentData(),
             "notas": self.notes.text().strip() or None,
-            "campos": self.form.values(),
+            "campos": self._field_values(),
             "tolerancias_cable": (tolerances or None) if not self.tolerances_card.isHidden() else None,
         }
         if self.original is not None:
@@ -247,6 +274,27 @@ class EutDialog(QDialog):
         if self.original is not None:
             eut.set_source_path(self.original.source_path)
         return eut
+
+    def _field_values(self) -> dict:
+        """Its own values: those of the form and, for a coupler, its own tolerances."""
+        assert self.form is not None
+        values = self.form.values()
+        if self.coupler_spec is not None and self.coupler_card.isVisibleTo(self):
+            try:
+                own = self.coupler_spec.values()
+            except FieldError as exc:
+                raise FieldError(f"Tolerancias propias: {exc}") from exc
+            values = {k: v for k, v in values.items() if k not in SPEC_KEYS} | {k: v for k, v in own.items() if v is not None}
+        return values
+
+    def export_specifications(self, path: str | Path | None = None) -> Path | None:
+        """The specifications of the EUT as they are in the form, to a .yaml file."""
+        try:
+            eut = self.build()
+        except (FieldError, ValueError) as exc:
+            QMessageBox.warning(self, "Exportar especificaciones", str(exc))
+            return None
+        return export_specifications_dialog(self, self.library, eut, path)
 
     def _save(self) -> None:
         try:
