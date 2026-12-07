@@ -76,8 +76,30 @@ def _without_obsolete_trace_keys(traces: Any) -> Any:
     return kept
 
 
+# display smoothing (0.18): per transmission line of the EUT and per column, RL (reflections) and TL (transmissions)
+SMOOTHING_LINES: dict[str, dict[str, str]] = {
+    "vna_acoplador": {"principal": "Línea principal", "acoplamiento": "Líneas de acoplamiento", "aislamiento": "Aislamiento"},
+}
+DEFAULT_SMOOTHING_LINES = {"dut": "Medida del DUT"}
+SMOOTHING_COLUMNS: dict[str, tuple[str, ...]] = {
+    "vna_2_puertos": ("rl", "tl"), "vna_transmision": ("tl",), "vna_1_puerto": ("rl",), "vna_acoplador": ("rl", "tl"),
+}  # fmt: skip
+
+
+def smoothing_lines(algorithm: str | None) -> dict[str, str]:
+    """The rows of the smoothing of an algorithm: the lines of a directional coupler, or the measurement of the DUT."""
+    return SMOOTHING_LINES.get(str(algorithm), DEFAULT_SMOOTHING_LINES)
+
+
+class LineSmoothing(_Section):
+    """Display smoothing (% of the points) of the reflections (RL) and of the transmissions (TL) of a line."""
+
+    rl_pct: float = Field(default=0.0, alias="rl_pct", ge=0, le=100)
+    tl_pct: float = Field(default=0.0, alias="tl_pct", ge=0, le=100)
+
+
 class TraceSettings(_Section):
-    """Display smoothing of one trace; empty, that of «all traces»."""
+    """Display smoothing of one trace (before 0.18); empty, that of «all traces»."""
 
     smoothing_pct: float | None = Field(default=None, alias="suavizado_pct", ge=0, le=100)
 
@@ -90,20 +112,28 @@ class TraceSettings(_Section):
 
 
 class SweepSettings(_Section):
-    """Source power, IFBW and averaging of all the traces, and the display smoothing, for all traces or per trace.
+    """Source power, IFBW and averaging of all the traces, and the display smoothing.
 
     The smoothing only changes how the traces are displayed; measurement,
-    pass / fail and exported files use the traces as measured.
+    pass / fail and exported files use the traces as measured. Since 0.18 it
+    is given per transmission line of the EUT (``suavizado_lineas``: the main
+    line, the coupling lines and the isolation of a coupler; the measurement of
+    the DUT otherwise) and per column, RL and TL. ``suavizado_activo: false``
+    shows the traces as measured, the VSWR and the group delay too (otherwise
+    always averaged over 1 % of the points, as the laboratory). Before 0.18 it
+    was given for all the traces or per S-parameter (``suavizado_pct``,
+    ``por_traza``, ``trazas``): read, turned into lines, and not written again.
     """
 
     power_dbm: float = Field(default=-10.0, alias="potencia_dbm")
     if_bandwidth: float = Field(default=1e3, alias="ifbw")
     averages: int = Field(default=1, alias="promedios", ge=1)
-    # display smoothing of all the traces …
-    smoothing_pct: float = Field(default=0.0, alias="suavizado_pct", ge=0, le=100)
-    # … or of each trace
-    per_trace: bool = Field(default=False, alias="por_traza")
-    traces: dict[str, TraceSettings] = Field(default_factory=dict, alias="trazas")
+    smoothing_enabled: bool = Field(default=True, alias="suavizado_activo")
+    lines: dict[str, LineSmoothing] = Field(default_factory=dict, alias="suavizado_lineas")
+    # before 0.18: of all the traces, or of each S-parameter
+    smoothing_pct: float = Field(default=0.0, alias="suavizado_pct", ge=0, le=100, exclude=True)
+    per_trace: bool = Field(default=False, alias="por_traza", exclude=True)
+    traces: dict[str, TraceSettings] = Field(default_factory=dict, alias="trazas", exclude=True)
 
     @model_validator(mode="before")
     @classmethod
@@ -124,16 +154,42 @@ class SweepSettings(_Section):
     def _ifbw_out(self, value: float) -> str:
         return format_frequency(value, decimal=".")
 
-    def trace(self, name: str) -> tuple[float, int, float]:
-        """IFBW and averaging (those of all the traces) and display smoothing (% of the points) of a trace."""
+    def _legacy(self, name: str) -> float:
+        """Display smoothing of an S-parameter as templates before 0.18 gave it."""
         own = self.traces.get(name) if self.per_trace else None
-        smoothing = own.smoothing_pct if own and own.smoothing_pct is not None else self.smoothing_pct
-        return self.if_bandwidth, self.averages, smoothing
+        return own.smoothing_pct if own and own.smoothing_pct is not None else self.smoothing_pct
+
+    def adopt_legacy(self, algorithm: str | None) -> None:
+        """The smoothing of before 0.18 (all the traces or per S-parameter) as that of the lines of ``algorithm``."""
+        if self.lines or not (self.smoothing_pct or self.traces):
+            return
+        rl = max(self._legacy("S11"), self._legacy("S22"))
+        tl = max(self._legacy("S21"), self._legacy("S12"))
+        if rl or tl:
+            self.lines = {line: LineSmoothing(rl_pct=rl, tl_pct=tl) for line in smoothing_lines(algorithm)}
+
+    def line(self, line: str) -> tuple[float, float]:
+        """(RL %, TL %) of a line; 0 with the smoothing off."""
+        own = self.lines.get(line)
+        if not self.smoothing_enabled or own is None:
+            return 0.0, 0.0
+        return own.rl_pct, own.tl_pct
+
+    def trace(self, name: str) -> tuple[float, int, float]:
+        """IFBW and averaging (those of all the traces) and display smoothing (% of the points) of an S-parameter of
+        the measurement of the DUT: its RL or its TL."""
+        rl, tl = self.line(next(iter(self.lines), "dut")) if self.lines else (0.0, 0.0)
+        return self.if_bandwidth, self.averages, rl if name in ("S11", "S22") else tl
 
     def smoothing(self, traces: tuple[str, ...]) -> dict[str, float]:
-        """Display smoothing of each trace (only the traces with smoothing)."""
+        """Display smoothing of each S-parameter of the measurement of the DUT (only those with smoothing)."""
         values = {name: self.trace(name)[2] for name in traces}
         return {name: pct for name, pct in values.items() if pct > 0}
+
+    def line_smoothing(self, algorithm: str | None) -> dict[str, tuple[float, float]]:
+        """(RL %, TL %) of each line of the algorithm (those with smoothing)."""
+        found = {line: self.line(line) for line in smoothing_lines(algorithm)}
+        return {line: values for line, values in found.items() if any(values)}
 
 
 class CalibrationSettings(_Section):
@@ -233,7 +289,8 @@ class ProcedureTemplate(BaseModel):
     # frequencies of the test: those of the hardware setup, reduced to this range (never widened)
     test_range: FrequencyRangeField | None = Field(default=None, alias="rango_ensayo")
     # acceptance criteria of a directional coupler: tolerance of the coupling, directivity, IL, isolation, RL
-    coupler_criteria: dict[str, Any] = Field(default_factory=dict, alias="criterios_acoplador")  # values of the specification, by bands, and tolerancia_adicional_db
+    # the additional tolerances on the extreme values of the specification of a coupler (0.18): «tolerancias_adicionales»
+    coupler_criteria: dict[str, Any] = Field(default_factory=dict, alias="criterios_acoplador")
     # preferred hardware setup (the one chosen by default among those compatible) and EUT by default
     setup_id: str | None = Field(default=None, alias="hardware_setup")
     eut_id: str | None = Field(default=None, alias="eut")
@@ -258,6 +315,11 @@ class ProcedureTemplate(BaseModel):
         if isinstance(data, dict):
             return {k: v for k, v in data.items() if k not in OBSOLETE_TEMPLATE_KEYS}
         return data
+
+    @model_validator(mode="after")
+    def _smoothing_of_the_lines(self) -> "ProcedureTemplate":
+        self.sweep.adopt_legacy(self.algorithm)  # the smoothing per trace of before 0.18, per line
+        return self
 
     @field_validator("version", mode="before")
     @classmethod

@@ -156,3 +156,44 @@ def test_couplers_of_a_library_brought_to_0_17(library_copy, tmp_path):
     assert "carga_1" not in migrated.setups["acoplador_N_18G"].assignments and migrated.templates["acoplador_4p"].terminations is not None
     assert migrated.categories["acoplador"].fields["acoplamiento_min_db"].level == "ambos"
     assert migrate_coupler_category(library_copy, category_file, template_file) == []  # once
+
+
+def test_couplers_of_0_17_brought_to_0_18(library_copy, tmp_path):
+    """The nominal coupling of a group and the values of a test template go to the models; the single tolerance of
+    the template, to the tolerances of the coupling and the insertion loss; a group is no longer needed."""
+    from calelektra.catalog.migration import migrate_coupler_category
+
+    categories = library_copy / "catalogo" / "categorias"
+    category_file = tmp_path / "acoplador.yaml"
+    shutil.copy2(categories / "acoplador.yaml", category_file)
+    old = yaml.safe_load(category_file.read_text(encoding="utf-8"))
+    old["requiere_grupo"] = True
+    old["campos"]["acoplamiento_nominal_db"]["nivel"] = "grupo"
+    write(categories / "acoplador.yaml", old)
+    group = library_copy / "catalogo" / "grupos" / "acopladores_n_2_18ghz.yaml"
+    data = yaml.safe_load(group.read_text(encoding="utf-8"))
+    data["campos"]["acoplamiento_nominal_db"] = 20
+    data["criterio"] = "rango y acoplamiento"
+    write(group, data)
+    model = library_copy / "catalogo" / "modelos" / "acoplador_N_20dB.yaml"
+    data = yaml.safe_load(model.read_text(encoding="utf-8"))
+    for key in ("acoplamiento_nominal_db", "directividad_min_db"):
+        data["campos"].pop(key)
+    write(model, data)
+    template = library_copy / "procedimientos" / "acoplador_2_18ghz_20db.yaml"
+    data = yaml.safe_load(template.read_text(encoding="utf-8"))
+    data["criterios_acoplador"] = {"directividad_min_db": 12, "tolerancia_adicional_db": 0.5}
+    write(template, data)
+    codes = {issue.code for issue in Library.load(library_copy).load_issues}
+    assert {"categoria.anterior", "plantilla.criterios"} <= codes
+    done = migrate_coupler_category(library_copy, category_file, None)
+    assert any("acoplamiento nominal de su grupo" in line for line in done) and any("solo tolerancias" in line for line in done)
+    migrated = Library.load(library_copy)
+    assert not {"categoria.anterior", "plantilla.criterios"} & {issue.code for issue in migrated.load_issues}
+    values = migrated.models["acoplador_n_20db"].values
+    assert values["acoplamiento_nominal_db"] == 20 and values["directividad_min_db"] == 12
+    assert "acoplamiento_nominal_db" not in migrated.groups["acopladores_n_2_18ghz"].values
+    assert migrated.groups["acopladores_n_2_18ghz"].criterion == "rango de frecuencia"
+    criteria = migrated.procedures["acoplador_2_18ghz_20db"].coupler_criteria
+    assert criteria == {"tolerancias_adicionales": {"perdida_insercion_db": 0.5, "acoplamiento_db": 0.5}}
+    assert not migrated.categories["acoplador"].group_required

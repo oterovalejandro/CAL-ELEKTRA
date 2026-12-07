@@ -39,7 +39,7 @@ def of_the(name: str) -> str:
 
 
 def the(name: str) -> str:
-    """«el acoplamiento», «la directividad», «el VSWR de los puertos acoplados»."""
+    """«el acoplamiento», «la directividad», «el VSWR de las líneas acopladas»."""
     text = name if name[:4].isupper() else name[:1].lower() + name[1:]
     return f"la {text}" if text.split(" ")[0].lower() in FEMININE else f"el {text}"
 
@@ -165,7 +165,7 @@ TOLERANCE_TEXTS = {
     "directividad_min_db": ("directividad", "{} dB mínimo"),
     "aislamiento_min_db": ("aislamiento", "{} dB mínimo"),
     "vswr_linea_principal_max": ("VSWR de la línea principal", "{}:1 máximo"),
-    "vswr_acoplados_max": ("VSWR de los puertos acoplados", "{}:1 máximo"),
+    "vswr_acoplados_max": ("VSWR de las líneas acopladas", "{}:1 máximo"),
 }
 TOLERANCE_SENTENCE = (
     "Para la evaluación del cumplimiento de los criterios de aceptación, en el rango de frecuencia de {span}, "
@@ -209,12 +209,12 @@ def tolerance_comments(spec, span=None) -> list[str]:
                 continue
             number = f"{value:.2f}" if key.startswith("vswr") else f"{value:g}"
             sentences.append(TOLERANCE_SENTENCE.format(span=_span_text(low, high), value=pattern.format(number), parameter=the(parameter)))
-    if spec.extra_tolerance_db and span is not None:
-        sentences.append(
-            TOLERANCE_SENTENCE.format(
-                span=_span_text(span.start, span.stop),
-                value=f"{spec.extra_tolerance_db:g} dB",
-                parameter="el acoplamiento, la pérdida de inserción y el aislamiento",
-            )
-        )
+    if span is not None:  # the additional tolerances of the template, on the extreme values
+        from calelektra.procedures.coupler import TOLERANCES
+
+        for key, (parameter, unit) in TOLERANCES.items():
+            value = spec.tolerances.get(key, 0.0)
+            if value:
+                quantity = f"{value:g} %" if unit == "%" else f"{value:g} dB"
+                sentences.append(TOLERANCE_SENTENCE.format(span=_span_text(span.start, span.stop), value=quantity, parameter=parameter))
     return sentences

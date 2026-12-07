@@ -196,7 +196,7 @@ class EquipmentGroup(CatalogItem):
     name: str = Field(alias="nombre")
     category: str = Field(alias="categoria")
     manufacturer: str | None = Field(default=None, alias="fabricante")  # of the family; its models take it
-    criterion: str | None = Field(default=None, alias="criterio")  # what defines it: familia, norma, rango y acoplamiento…
+    criterion: str | None = Field(default=None, alias="criterio")  # what defines it: rango de frecuencia, conector, familia o norma
     description: str | None = Field(default=None, alias="descripcion")
     connectors: list[str] = Field(default_factory=list, alias="conectores")
     values: dict[str, Any] = _values_field()
@@ -334,7 +334,8 @@ class Eut(Equipment):
     """An equipment under calibration: its identification (that of the first page of the report) and its own data.
 
     Identified by its LE reference (the folder of its services, ``servicios/<LE>/eut.yaml``); it belongs to a
-    group and, optionally, to a model of the catalogue. Its own values (``campos``) may give any field: its
+    group and, optionally, to a model of the catalogue (or, without group, to a model without group: a directional
+    coupler, 0.18). Its own values (``campos``) may give any field: its
     connectors, its length and, if it has them, its own nominal values; ``tolerancias_cable`` and the values of the
     acceptance criteria of a coupler given here replace those of the test template.
     """
@@ -346,7 +347,7 @@ class Eut(Equipment):
     status: str | None = Field(default=None, exclude=True)
     manufacturer: str | None = Field(default=None, alias="fabricante")
     designation: str | None = Field(default=None, alias="modelo")  # as on the first page of the report
-    group_id: str = Field(alias="grupo")
+    group_id: str | None = Field(default=None, alias="grupo")  # None: that of a model without group (its category)
     cable_tolerances: dict[str, Any] | None = Field(default=None, alias="tolerancias_cable")  # own tolerances
     s_specifications: list[SpecFile] = Field(default_factory=list, alias="especificaciones_s")  # own pass / fail files
 

@@ -51,7 +51,7 @@ ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]*$")
 IDENTITY_BOX = "Identificación"
 SPEC_BOX = "Especificación"
 MORE_BOX = "Más datos de la hoja"
-CRITERIA = ["familia", "norma", "rango y acoplamiento", "conector"]
+CRITERIA = ["rango de frecuencia", "conector", "familia", "norma"]
 
 
 def _scrolling(widget: QWidget) -> QScrollArea:
@@ -89,7 +89,7 @@ class GroupDialog(QDialog):
             style.PageHeader(
                 self.windowTitle(),
                 "Lo que comparte una familia y no se vuelve a preguntar en sus modelos ni en sus equipos: los cables de una "
-                "familia, las LISN de una norma, los acopladores de un rango y un acoplamiento. Las plantillas de ensayo se "
+                "familia, las LISN de una norma, los acopladores de un rango de frecuencia. Las plantillas de ensayo se "
                 "asocian a un grupo.",
             )
         )
@@ -127,7 +127,7 @@ class GroupDialog(QDialog):
             check.setToolTip(key)
             self.family_checks[key] = check
             grid.addWidget(check, index // 4, index % 4)
-        families_note = QLabel("Dicen qué hardware setups le sirven; cada modelo elige sus conectores entre estos.")
+        families_note = QLabel("Los conectores establecen los hardware setups compatibles; cada modelo elige sus conectores entre estos.")
         families_note.setObjectName("pageSubtitle")
         form.addRow("Categoría", self.category)
         form.addRow("Identificador *", self.id_edit)

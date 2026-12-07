@@ -47,7 +47,7 @@ class CatalogView(QWidget):
                 "Catálogo de equipos",
                 "Las categorías definen los campos de cada tipo de equipo (con su tipo, unidad y nivel). Los grupos reúnen "
                 "los modelos que comparten lo que afecta al hardware setup y a los criterios de aceptación (familias de cable, "
-                "LISN por norma, acopladores por rango y acoplamiento); los modelos dan sus valores y cada unidad los suyos.",
+                "LISN por norma, acopladores por rango de frecuencia); los modelos dan sus valores y cada unidad los suyos.",
             )
         )
         self.tree = QTreeWidget()

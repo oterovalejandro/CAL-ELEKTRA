@@ -20,7 +20,7 @@ from calelektra.procedures.ambient import AmbientError
 from calelektra.procedures.cable_specs import CableSpecification
 from calelektra.procedures.coupler import CouplerSpecification
 from calelektra.procedures.engine import RunPlan
-from calelektra.procedures.model import ALGORITHMS, TRACES, SweepSettings
+from calelektra.procedures.model import ALGORITHMS, TRACES, SweepSettings, smoothing_lines
 from calelektra.procedures.package import save_test_package
 from calelektra.procedures.record import TestRecord
 from calelektra.procedures.record_uncertainty import (
@@ -49,16 +49,17 @@ def equipment_text(library: Library, equipment: Equipment) -> str:
     return text
 
 
-def trace_text(sweep: SweepSettings, traces: tuple[str, ...]) -> str:
-    """IFBW and averaging of all the traces, and their display smoothing (per trace when it differs)."""
+def trace_text(sweep: SweepSettings, traces: tuple[str, ...], algorithm: str | None = None) -> str:
+    """IFBW and averaging of all the traces, and their display smoothing (per line, RL and TL)."""
     text = f"IFBW {format_frequency(sweep.if_bandwidth)}, {sweep.averages} promedio{'s' if sweep.averages != 1 else ''}"
-    smoothing = sweep.smoothing(traces)
-    if not smoothing:
+    if not sweep.smoothing_enabled:
+        return text + ", visualización sin suavizado"
+    lines = sweep.line_smoothing(algorithm or {("S21",): "vna_transmision", ("S11",): "vna_1_puerto"}.get(tuple(traces), "vna_2_puertos"))
+    if not lines:
         return text
-    values = set(smoothing.values())
-    if len(smoothing) == len(traces) and len(values) == 1:
-        return text + f", visualización suavizada {values.pop():g} %"
-    return text + ", visualización suavizada: " + ", ".join(f"{name} {pct:g} %" for name, pct in smoothing.items())
+    names = smoothing_lines(algorithm)
+    parts = [f"{names.get(line, line)}: RL {rl:g} %, TL {tl:g} %" for line, (rl, tl) in lines.items()]
+    return text + ", visualización suavizada (" + "; ".join(parts) + ")"
 
 
 def plan_html(library: Library, plan: RunPlan) -> str:
@@ -75,7 +76,7 @@ def plan_html(library: Library, plan: RunPlan) -> str:
         lines.append(f"&nbsp;&nbsp;<b>Conectores de DUT admitidos:</b> {html.escape(plan.expanded.dut_connectors_text())}")
     if plan.frequency_plan is not None:
         lines.append(f"<b>Frecuencias</b> (del setup): {html.escape(plan.frequency_plan.describe())}")
-    lines.append(f"<b>Medida:</b> {sweep.power_dbm:g} dBm · {html.escape(trace_text(sweep, procedure.traces))}")
+    lines.append(f"<b>Medida:</b> {sweep.power_dbm:g} dBm · {html.escape(trace_text(sweep, procedure.traces, procedure.algorithm))}")
     if plan.vna is not None:
         simulated = " <span style='color:#6c3483'><b>(SIMULADO)</b></span>" if is_simulated(plan.vna, library) else ""
         lines.append(f"<b>VNA:</b> {plan.vna.id}{simulated}")
@@ -394,14 +395,22 @@ def show_plan_specifications(plot: SParameterPlot | CouplerPlots, plan: RunPlan)
         plot.set_limits(curves)
 
 
-def record_smoothing(record: TestRecord) -> dict[str, float]:
-    """Display smoothing of the traces, from the template as launched."""
-    template = record.launched_template()
+def template_smoothing(template) -> tuple[dict, bool]:
+    """The display smoothing of a template for its chart: per line (coupler) or per S-parameter, and whether the
+    VSWR and the group delay are averaged over 1 % of the points (the smoothing on)."""
     if template is None:
-        return {}
-    return template.sweep.smoothing(TRACES[template.algorithm])
+        return {}, True
+    sweep = template.sweep
+    if template.algorithm == "vna_acoplador":
+        return sweep.line_smoothing(template.algorithm), sweep.smoothing_enabled
+    return sweep.smoothing(TRACES[template.algorithm]), sweep.smoothing_enabled
+
+
+def record_smoothing(record: TestRecord) -> dict:
+    """Display smoothing of the traces, from the template as launched."""
+    return template_smoothing(record.launched_template())[0]
 
 
 def show_display_settings(plot: SParameterPlot | CouplerPlots, record: TestRecord) -> None:
-    """Smoothing of the traces of a test on its chart (the VSWR and the group delay: always 1 %)."""
-    plot.set_smoothing(record_smoothing(record))
+    """Smoothing of the traces of a test on its chart (the VSWR and the group delay: 1 %, unless it is off)."""
+    plot.set_smoothing(*template_smoothing(record.launched_template()))

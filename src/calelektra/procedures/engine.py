@@ -80,16 +80,17 @@ from calelektra.procedures.cable_specs import (
 )
 from calelektra.procedures.coupler import (
     COUPLER_FIELDS,
-    EXTRA_TOLERANCE,
     ORIGIN_KEY,
+    TOLERANCES_KEY,
     CouplerSpecification,
+    coupler_tolerances,
     coupler_summary,
     coupler_traces,
     coupler_verdict,
     evaluate_coupler,
     pair_name,
 )
-from calelektra.procedures.model import ALGORITHMS, COUPLER_PORTS, PLANES_NEEDED, CableTolerances, ProcedureTemplate
+from calelektra.procedures.model import ALGORITHMS, COUPLER_PORTS, PLANES_NEEDED, CableTolerances, ProcedureTemplate, smoothing_lines
 from calelektra.procedures.record import SETUP_SNAPSHOT, TEMPLATE_SNAPSHOT, StepRecord, TestRecord
 from calelektra.procedures.specs import VERDICTS, SpecResult, entries_verdict, evaluate_spec
 from calelektra.setups.analysis import SetupAnalysis, analyze_setup
@@ -305,14 +306,23 @@ def _planned_measurements(
 COMPATIBILITY_CODES = ("ensayo.setup", "conexion.conectores", "ensayo.rango_ensayo")  # what makes a setup unusable for a test
 
 
+def smoothing_record(procedure: ProcedureTemplate) -> dict[str, dict[str, float]]:
+    """The display smoothing of the lines of the template, as the record keeps it (``suavizado_lineas``)."""
+    found = {}
+    for line in smoothing_lines(procedure.algorithm):
+        rl, tl = procedure.sweep.line(line)
+        found[line] = {"rl_pct": rl, "tl_pct": tl}
+    return found
+
+
 def coupler_values(library: Library, procedure: ProcedureTemplate, dut: Equipment) -> dict[str, Any]:
     """Specification and acceptance criteria of a directional coupler (``docs/20``).
 
-    The nominal coupling is that of the EUT, its model or its group; each value of the specification (minimum
-    coupling, maximum insertion loss…) is the own tolerance of the equipment (a unit of the inventory or an EUT) if
-    it has one, otherwise that of the test template (``criterios_acoplador``), otherwise that of its model or
-    group (the manufacturer's). ``tolerancia_adicional_db`` of the template widens the coupling, the insertion loss
-    and the isolation. ``ORIGIN_KEY`` says where each value comes from (equipo, plantilla, modelo, grupo).
+    Each value of the specification (nominal, minimum and maximum coupling, maximum insertion loss…) is the own
+    tolerance of the equipment (a unit of the inventory or an EUT) if it has one, otherwise that of its model or
+    group (the manufacturer's). The test template only adds tolerances on the extreme values (``TOLERANCES_KEY``,
+    0.18): the values it gave before 0.18 are not used (``template_coupler_values``). ``ORIGIN_KEY`` says where each
+    value comes from (equipo, modelo, grupo).
     """
     resolved = library.fields_of(dut)
     values: dict[str, Any] = {}
@@ -323,13 +333,14 @@ def coupler_values(library: Library, procedure: ProcedureTemplate, dut: Equipmen
         values[key] = value.to_yaml() if hasattr(value, "to_yaml") else value
         if field is not None and field.source is not None and value is not None:
             origin[key] = "equipo" if field.source in ("equipo", "eut") else field.source
-    for key, value in procedure.coupler_criteria.items():
-        if key in COUPLER_FIELDS and key != "acoplamiento_nominal_db" and origin.get(key) != "equipo" and value is not None:
-            values[key] = value
-            origin[key] = "plantilla"
-    values[EXTRA_TOLERANCE] = procedure.coupler_criteria.get(EXTRA_TOLERANCE)
+    values[TOLERANCES_KEY] = coupler_tolerances(procedure.coupler_criteria)
     values[ORIGIN_KEY] = origin
     return values
+
+
+def template_coupler_values(procedure: ProcedureTemplate) -> list[str]:
+    """Values of the specification that a template of 0.16 – 0.17 gave (not used since 0.18)."""
+    return [key for key, value in procedure.coupler_criteria.items() if key in COUPLER_FIELDS and value is not None]
 
 
 def manufacturer_values(library: Library, dut: Equipment) -> dict[str, Any]:
@@ -533,7 +544,14 @@ def prepare_run(
     coupler_spec = None
     if dut is not None and algorithm == "vna_acoplador":
         values = coupler_values(library, procedure, dut)
-        coupler_spec = CouplerSpecification.from_fields(values, values.get(EXTRA_TOLERANCE), library.frequency_range_of(dut).range)
+        coupler_spec = CouplerSpecification.from_fields(values, values[TOLERANCES_KEY], library.frequency_range_of(dut).range)
+        ignored = template_coupler_values(procedure)
+        if ignored:
+            warning(
+                f"La plantilla da valores de la especificación del acoplador ({', '.join(ignored)}): desde 0.18 solo añade "
+                "tolerancias sobre los valores extremos; se usan los del modelo o los propios del equipo",
+                "ensayo.criterios",
+            )
         coupler_spec.origin = dict(values[ORIGIN_KEY])
         coupler_spec.manufacturer = manufacturer_values(library, dut)
         for problem in coupler_spec.problems:
@@ -1000,8 +1018,8 @@ class ProcedureRunner:
         return "ok", f"{identity}" + (" (simulado)" if self.vna.simulated else "")
 
     def _trace_settings(self) -> dict[str, dict]:
-        """Display smoothing of each trace (the IFBW and the averaging are those of all the traces)."""
-        return {trace: {"suavizado_visualizacion_pct": self.procedure.sweep.trace(trace)[2]} for trace in self.procedure.traces}
+        """Display smoothing of each line, RL and TL (the IFBW and the averaging are those of all the traces)."""
+        return smoothing_record(self.procedure)
 
     def _step_configuracion(self) -> tuple[str, str]:
         assert self.plan is not None and self.vna is not None and self.plan.frequency_plan is not None
@@ -1024,20 +1042,19 @@ class ProcedureRunner:
             "ifbw": format_frequency(sweep.if_bandwidth, decimal="."),
             "potencia_dbm": sweep.power_dbm,
             "promedios": sweep.averages,
-            "suavizado_visualizacion_pct": sweep.smoothing_pct,
-            "por_traza": sweep.per_trace,
+            "suavizado_activo": sweep.smoothing_enabled,
         }
         if plan.mode == "lineal" and plan.points > 1:
             record.sweep["paso"] = format_frequency(plan.frequencies[1] - plan.frequencies[0], decimal=".")
         if plan.list_path is not None and record.folder is not None:
             record.sweep["lista"] = self._keep_file(plan.list_path, "listas")
-        if sweep.per_trace:
-            record.sweep["trazas"] = self._trace_settings()
+        if sweep.smoothing_enabled and sweep.lines:
+            record.sweep["suavizado_lineas"] = self._trace_settings()
         text = plan.describe() + f", IFBW {format_frequency(sweep.if_bandwidth)}, {sweep.power_dbm:g} dBm"
         if sweep.averages > 1:
             text += f", {sweep.averages} promedios"
-        if sweep.per_trace:
-            text += " (suavizado por traza)"
+        if not sweep.smoothing_enabled:
+            text += " (visualización sin suavizado)"
         return "ok", text
 
     def _plane_text(self, plane: PlaneInfo) -> str:

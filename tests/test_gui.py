@@ -317,13 +317,13 @@ def test_template_calls_a_setup_and_defines_the_eut(window, qapp, library_copy):
     editor.group.setCurrentIndex(editor.group.findData("cable_coaxial_292"))
     editor.setup.setCurrentIndex(editor.setup.findData("cable_vna_292"))
     editor.eut.setCurrentIndex(editor.eut.findData("LE9101.002"))
-    editor.traces.per_trace.setChecked(True)
     editor.traces.ifbw.setText("300 Hz")  # IFBW and averaging: those of all the traces
-    editor.traces.table.item(0, 2).setText("2")  # smoothing of S21: columns Todas, S11, S21, S12, S22
+    editor.traces.table.item(0, 1).setText("2")  # smoothing of the transmissions: columns RL, TL
     assert view.save()
     data = yaml.safe_load((library_copy / "procedimientos/cable_292_mascara.yaml").read_text(encoding="utf-8"))
     assert data["hardware_setup"] == "cable_vna_292" and data["eut"] == "LE9101.002" and data["grupo"] == "cable_coaxial_292"
-    assert data["barrido"]["ifbw"] == "300 Hz" and data["barrido"]["trazas"]["S21"] == {"suavizado_pct": 2.0} and "modo" not in data["barrido"]
+    assert data["barrido"]["ifbw"] == "300 Hz" and data["barrido"]["suavizado_lineas"] == {"dut": {"rl_pct": 1.0, "tl_pct": 2.0}}
+    assert "modo" not in data["barrido"] and "trazas" not in data["barrido"]
     # a double click on the diagram opens the hardware setup in its own tab
     QTest.mouseDClick(editor.diagram.viewport(), Qt.MouseButton.LeftButton)
     opened = window.workspace.currentWidget()
@@ -331,18 +331,30 @@ def test_template_calls_a_setup_and_defines_the_eut(window, qapp, library_copy):
     assert view.action_launch.isEnabled()
 
 
-def test_trace_settings_table_has_a_column_per_trace(qapp):
+def test_trace_settings_table_has_a_row_per_line(qapp):
+    # 0.18: a row per transmission line of the EUT and the columns RL and TL; the smoothing can be turned off
     editor = TraceEditor()
-    assert editor.table.rowCount() == 1 and editor.table.columnCount() == 5  # «Suavizado (%)» × Todas, S11, S21, S12, S22
-    assert [editor.table.horizontalHeaderItem(c).text() for c in range(5)] == ["Todas", "S11", "S21", "S12", "S22"]
+    assert editor.table.rowCount() == 1 and editor.table.columnCount() == 2 and editor.enabled.isChecked()
+    assert [editor.table.horizontalHeaderItem(c).text() for c in range(2)] == ["RL (%)", "TL (%)"]
     editor.load(SweepSettings(ifbw="300 Hz", promedios=4, suavizado_pct=1, por_traza=True, trazas={"S22": {"suavizado_pct": 2}}))
     assert (editor.ifbw.text(), editor.averages.value()) == ("300 Hz", 4)
-    assert [editor.table.item(0, c).text() for c in range(5)] == ["1", "", "", "", "2"]
-    assert editor.values() == {"ifbw": "300 Hz", "promedios": 4, "suavizado_pct": 1.0, "por_traza": True, "trazas": {"S22": {"suavizado_pct": 2.0}}}
-    editor.per_trace.setChecked(False)
-    assert not editor.table.item(0, 4).flags() & Qt.ItemFlag.ItemIsEnabled  # the cells of each trace, off
-    editor.set_traces(("S11",))  # 1 port
-    assert [editor.table.isColumnHidden(c) for c in range(5)] == [False, False, True, True, True]
+    assert [editor.table.item(0, c).text() for c in range(2)] == ["2", "1"]  # those of before 0.18: the largest of each column
+    assert editor.values() == {"ifbw": "300 Hz", "promedios": 4, "suavizado_activo": True, "suavizado_lineas": {"dut": {"rl_pct": 2.0, "tl_pct": 1.0}}}
+    editor.enabled.setChecked(False)
+    assert not editor.table.isEnabled() and editor.values()["suavizado_activo"] is False  # the values are kept
+    editor.set_algorithm("vna_1_puerto")  # 1 port: only RL
+    assert [editor.table.isColumnHidden(c) for c in range(2)] == [False, True]
+    assert editor.values()["suavizado_lineas"] == {"dut": {"rl_pct": 2.0}}
+    # a directional coupler: the main line, the coupling lines and the isolation
+    editor.set_algorithm("vna_acoplador")
+    assert editor.table.rowCount() == 3 and [editor.table.isColumnHidden(c) for c in range(2)] == [False, False]
+    assert [editor.table.verticalHeaderItem(r).text() for r in range(3)] == ["Línea principal", "Líneas de acoplamiento", "Aislamiento"]
+    editor.table.item(1, 1).setText("3")
+    assert editor.values()["suavizado_lineas"] == {"acoplamiento": {"rl_pct": 0.0, "tl_pct": 3.0}}
+    editor.table.item(2, 0).setText("200")
+    with pytest.raises(ValueError, match="Suavizado de Aislamiento, RL"):
+        editor.values()
+    editor.table.item(2, 0).setText("")
     editor.ifbw.setText("1 kHz x")
     with pytest.raises(ValueError, match="IFBW"):
         editor.values()
@@ -416,23 +428,21 @@ def test_template_editor_for_coupler_pairs_and_eut_ports(window, qapp):
     editor.pairs.item(isolation).setCheckState(Qt.CheckState.Unchecked)
     template = editor.build()
     assert ("In", "Coupl. Rev") not in template.measured_pairs() and len(template.measured_pairs()) == 3
-    # the criteria: the values of the template by bands, its extra tolerance and what results with the EUT
-    assert editor.coupler_criteria["directividad_min_db"].edit.text() == "12"
-    editor.coupler_criteria["directividad_min_db"].edit.setText("14 hasta 8 GHz; 12 hasta 18 GHz")
-    editor.coupler_extra.setValue(0.5)
+    # 0.18: the template only gives the additional tolerances (over the extreme values of the specification of the EUT)
+    assert set(editor.coupler_tolerances) == {"perdida_insercion_db", "acoplamiento_db", "directividad_db", "vswr_pct"}
+    assert all(box.value() == 0 for box in editor.coupler_tolerances.values()) and editor.build().coupler_criteria == {}
+    editor.coupler_tolerances["acoplamiento_db"].setValue(0.5)
+    editor.coupler_tolerances["vswr_pct"].setValue(10)
     criteria = editor.build().coupler_criteria
-    assert criteria["directividad_min_db"] == [{"hasta": "8 GHz", "valor": 14.0}, {"hasta": "18 GHz", "valor": 12.0}]
-    assert criteria["tolerancia_adicional_db"] == 0.5 and criteria["tolerancia_acoplamiento_db"] == 1
+    assert criteria == {"tolerancias_adicionales": {"acoplamiento_db": 0.5, "vswr_pct": 10.0}}
     editor.refresh_check()
-    assert "14 dB mínimo en el rango 2000 MHz a 8000 MHz" in editor.coupler_info.text() and "Tolerancia adicional" in editor.coupler_info.text()
-    editor.coupler_criteria["directividad_min_db"].edit.setText("catorce")
-    with pytest.raises(ValueError, match="Criterios del acoplador, Directividad mínima"):
-        editor.build()
+    info = editor.coupler_info.text()
+    assert "20 dB ± 1 dB" in info and "Tolerancias adicionales" in info  # the specification and, apart, the tolerances
+    assert "0.5 dB sobre el acoplamiento" in info and "10 % sobre el VSWR" in info
     view._set_dirty(False)  # discard the change
-    # a template of a model with its specification by bands and points: the card shows what the model declares
+    # a template of a model with its specification by bands: the card shows what results with the EUT
     view.reload(select="acoplador_0_9_9ghz_35db")
     editor = view.editor
-    assert editor.coupler_criteria["acoplamiento_min_db"].edit.placeholderText() == "— (modelo: 33 hasta 1,05 GHz; 31 hasta 9 GHz)"
     assert editor.build().coupler_criteria == {} and "22 dB mínimo a 900 MHz" in editor.coupler_info.text()
 
     view.reload(select="cable_292_insertable")
@@ -807,7 +817,7 @@ def test_transmission_and_coupler_tests_in_the_window(window, qapp):
         assert [item for item in chart.plot.getPlotItem().items if isinstance(item, pg.FillBetweenItem)]
     # the criteria of the template: VSWR ≤ 1.4985 (RL 14 dB), IL ≤ 1.2 dB, coupling 20 ± 1 dB, isolation ≥ 19 + 12 dB
     reflection_lines, transmission_lines = plots.nominal_lines()
-    assert [line.label for line in reflection_lines] == ["Espec. RL línea principal (In, Out)", "Espec. RL puertos acoplados"]
+    assert [line.label for line in reflection_lines] == ["Espec. RL línea principal (In, Out)", "Espec. RL líneas acopladas"]
     assert np.allclose(reflection_lines[0].values, 14, atol=1e-3)
     labels = [line.label for line in transmission_lines if line.label]
     assert labels == ["Espec. IL máx.", "Espec. acoplamiento mín. – máx.", "Espec. aislamiento mín."]

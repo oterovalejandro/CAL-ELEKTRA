@@ -1,0 +1,11 @@
+# Acopladores direccionales N de 0,9 a 9 GHz. El grupo agrupa por rango de frecuencia y
+# conector; el acoplamiento nominal y la especificación son de cada modelo (desde 0.18).
+formato: calelektra/grupo@0.3
+id: acopladores_n_0_9_9ghz
+nombre: Acopladores direccionales N, 0,9 – 9 GHz
+categoria: acoplador
+criterio: rango de frecuencia
+descripcion: Acopladores direccionales bidireccionales con conectores N, de 0,9 a 9 GHz.
+conectores: [N]
+campos:
+  rango_frecuencia: [900 MHz, 9 GHz]

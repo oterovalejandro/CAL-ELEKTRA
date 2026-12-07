@@ -15,11 +15,11 @@ descripcion: >
   inserción, acoplamiento Fwd y Rev, aislamiento y directividad frente a la
   especificación del fabricante, y certificado de calibración.
 algoritmo: vna_acoplador
-grupo: acoplador_0_9_9ghz_35db
+grupo: acopladores_n_0_9_9ghz
 hardware_setup: acoplador_N_9G
 eut: LE9302.001
-criterios_acoplador:
-  tolerancia_adicional_db: 0
+criterios_acoplador:           # tolerancias adicionales sobre los valores extremos de la especificación
+  tolerancias_adicionales: {}
 pares:
   - [In, Out]
   - [In, "Coupl. Fwd"]
@@ -29,7 +29,11 @@ barrido:
   potencia_dbm: -10
   ifbw: 1 kHz
   promedios: 1
-  suavizado_pct: 0
+  suavizado_activo: true    # % de los puntos por línea del acoplador, RL y TL (vacías: sin suavizado)
+  suavizado_lineas:
+    principal: { rl_pct: 0, tl_pct: 0 }
+    acoplamiento: { rl_pct: 0, tl_pct: 0 }
+    aislamiento: { rl_pct: 0, tl_pct: 0 }
 calibracion:
   metodo: automatico
 verificacion:

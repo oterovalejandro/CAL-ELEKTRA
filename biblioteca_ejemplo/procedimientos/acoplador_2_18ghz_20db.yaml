@@ -1,10 +1,10 @@
 # Plantilla de ensayo: acoplador direccional LE9301.001 con el hardware setup
 # «Acoplador direccional — 4 puertos» (acoplador_N_18G). Se miden los cuatro pares
 # del laboratorio (el primer puerto en P1, el segundo en P2; los otros dos en las
-# cargas de 50 Ω): In–Out (línea principal), In–Coupl. Fwd (acoplamiento Fwd),
+# cargas de 50 Ω del kit): In–Out (línea principal), In–Coupl. Fwd (acoplamiento Fwd),
 # Out–Coupl. Rev (acoplamiento Rev) e In–Coupl. Rev (aislamiento → directividad =
-# aislamiento − acoplamiento Rev). El modelo de ejemplo no da especificación: la dan
-# los criterios de la plantilla (docs/20).
+# aislamiento − acoplamiento Rev). La especificación es la del modelo (20 dB ± 1 dB…);
+# la plantilla solo añadiría tolerancias sobre sus valores extremos (docs/20).
 formato: calelektra/procedimiento@0.3
 id: acoplador_2_18ghz_20db
 nombre: Acoplador direccional 2 – 18 GHz, 20 dB → .s2p por par
@@ -16,15 +16,9 @@ descripcion: >
   aislamiento y directividad, pasa / falla frente a los valores nominales y
   exportación a .s2p por par y CSV.
 algoritmo: vna_acoplador
-grupo: acoplador_2_18ghz_20db                 # plantilla del grupo: los EUT de este grupo
+grupo: acopladores_n_2_18ghz                 # plantilla del grupo: los EUT de este grupo
 hardware_setup: acoplador_N_18G   # setup preferido (al lanzar se elige entre los compatibles)
 eut: LE9301.001                # EUT por defecto (para probar la plantilla sin servicio)
-criterios_acoplador:       # especificación de la plantilla (un EUT con valores propios la sustituye)
-  tolerancia_acoplamiento_db: 1          # 20 dB ± 1 dB
-  directividad_min_db: 12
-  perdidas_insercion_max_db: 1.2
-  vswr_linea_principal_max: 1.4985       # RL 14 dB
-  vswr_acoplados_max: 1.4985
 pares:
   - [In, Out]
   - [In, "Coupl. Fwd"]
@@ -34,7 +28,11 @@ barrido:
   potencia_dbm: -10
   ifbw: 1 kHz
   promedios: 1
-  suavizado_pct: 0
+  suavizado_activo: true    # % de los puntos por línea del acoplador, RL y TL (vacías: sin suavizado)
+  suavizado_lineas:
+    principal: { rl_pct: 0, tl_pct: 0 }
+    acoplamiento: { rl_pct: 0, tl_pct: 0 }
+    aislamiento: { rl_pct: 0, tl_pct: 0 }
 calibracion:
   metodo: automatico
 verificacion:

@@ -3,20 +3,22 @@
 # Coupl. Rev (acoplado de la onda reflejada; el aislado de un acoplador simple).
 #
 # Cada dato en su sitio:
-#   - grupo (rango y acoplamiento): el acoplamiento nominal y el rango de la familia;
-#   - modelo: sus conectores y la especificación del fabricante, por bandas de frecuencia (cada
-#     valor vale hasta la frecuencia máxima de su banda). El grupo puede dar una especificación
-#     común; el modelo la sustituye y cada equipo puede tener la suya.
-# Los criterios de aceptación son esta especificación con la tolerancia adicional de la plantilla
-# de ensayo, o las tolerancias propias del equipo (unidad del inventario o EUT), distintas de las
-# del fabricante: el certificado lo dice en un comentario. Signo: atenuaciones en dB positivos, como el
+#   - grupo, opcional (rango de frecuencia, conector, familia o norma): el rango y los conectores
+#     que comparten sus modelos;
+#   - modelo: sus conectores, su acoplamiento nominal y la especificación del fabricante, por
+#     bandas de frecuencia (cada valor vale hasta la frecuencia máxima de su banda). El acoplamiento
+#     se da como mínimo y máximo o como nominal ± tolerancia, no las dos cosas. Cada equipo puede
+#     tener sus tolerancias propias.
+# Los criterios de aceptación son esta especificación (o las tolerancias propias del equipo,
+# unidad del inventario o EUT) con las tolerancias adicionales de la plantilla de ensayo sobre sus
+# valores extremos: el certificado dice en un comentario lo que no es del fabricante. Signo: atenuaciones en dB positivos, como el
 # fabricante; VSWR como relación (1,50 = 1,50:1).
 formato: calelektra/categoria@0.3
 id: acoplador
 nombre: Acoplador direccional
 clase: pasivo
 rf: true
-requiere_grupo: true
+requiere_grupo: false
 puertos:
   - { nombre: In, conector: conector_entrada }
   - { nombre: Out, conector: conector_salida }
@@ -26,19 +28,20 @@ campos:
   rango_frecuencia:
     etiqueta: Rango de frecuencia
     tipo: rango_frecuencia
-    nivel: modelo
+    nivel: grupo
     obligatorio: true
     grupo: Identificación
-    descripcion: El del grupo; un modelo solo puede reducirlo.
+    descripcion: El del grupo (un modelo del grupo solo puede reducirlo) o el del modelo sin grupo.
   acoplamiento_nominal_db:
     etiqueta: Acoplamiento nominal
     tipo: numero
     unidad: dB
     minimo: 0
-    nivel: grupo
-    obligatorio: true
-    grupo: Identificación
-    descripcion: El que da nombre a la familia (20 dB, 35 dB, 40 dB…).
+    nivel: modelo
+    grupo: Especificación
+    descripcion: >-
+      El del modelo (20 dB, 35 dB, 40 dB…). Con la tolerancia, da la ventana del acoplamiento si el
+      fabricante no da mínimo y máximo.
   # ── especificación del fabricante (modelo; el grupo puede dar una común; un equipo, sus tolerancias propias) ──
   acoplamiento_min_db:
     etiqueta: Acoplamiento mínimo
@@ -48,8 +51,8 @@ campos:
     nivel: ambos
     grupo: Especificación
     descripcion: >-
-      Un valor o por bandas («33 hasta 1,05 GHz; 31 hasta 9 GHz»). Con el máximo,
-      la ventana del acoplamiento Fwd y Rev. Sin mínimo ni máximo: el nominal ± la tolerancia.
+      Un valor o por bandas («33 hasta 1,05 GHz; 31 hasta 9 GHz»). Con el máximo, la ventana del
+      acoplamiento Fwd y Rev. O mínimo y máximo, o nominal ± tolerancia: no las dos cosas.
   acoplamiento_max_db: { etiqueta: Acoplamiento máximo, tipo: numero_bandas, unidad: dB, minimo: 0, nivel: ambos, grupo: Especificación }
   tolerancia_acoplamiento_db:
     etiqueta: Tolerancia del acoplamiento (±)
@@ -58,7 +61,7 @@ campos:
     minimo: 0
     nivel: ambos
     grupo: Especificación
-    descripcion: Sobre el acoplamiento nominal («40 dB ± 1 dB»), si el fabricante no da mínimo y máximo.
+    descripcion: Sobre el acoplamiento nominal («40 dB ± 1 dB»), si el fabricante no da mínimo y máximo (no con ellos).
   perdidas_insercion_max_db:
     etiqueta: Pérdida de inserción máxima
     tipo: numero_bandas
@@ -77,7 +80,7 @@ campos:
     grupo: Especificación
     descripcion: Acoplamiento + directividad. Si no se da, el acoplamiento mínimo + la directividad mínima.
   vswr_linea_principal_max: { etiqueta: VSWR máximo de la línea principal (In, Out), tipo: numero_bandas, minimo: 1, nivel: ambos, grupo: Especificación }
-  vswr_acoplados_max: { etiqueta: VSWR máximo de los puertos acoplados, tipo: numero_bandas, minimo: 1, nivel: ambos, grupo: Especificación }
+  vswr_acoplados_max: { etiqueta: VSWR máximo de las líneas acopladas (Coupl. Fwd, Coupl. Rev), tipo: numero_bandas, minimo: 1, nivel: ambos, grupo: Especificación }
   perdidas_retorno_min_db:
     etiqueta: Pérdidas de retorno mínimas
     tipo: numero

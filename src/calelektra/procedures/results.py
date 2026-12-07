@@ -168,7 +168,7 @@ def write_coupler_csv(path: Path, f: np.ndarray, traces: dict, spec=None, k: flo
         names = {
             "cpl_low": "Límite inferior acoplamiento (dB)", "cpl_high": "Límite superior acoplamiento (dB)",
             "il_low": "Límite pérdida de inserción (dB)", "iso_high": "Límite aislamiento (dB)", "dir_low": "Límite directividad (dB)",
-            "vswr_main": "Límite VSWR línea principal", "vswr_coupled": "Límite VSWR puertos acoplados",
+            "vswr_main": "Límite VSWR línea principal", "vswr_coupled": "Límite VSWR líneas acopladas",
         }
         for key, values in spec.limits(f).items():
             if np.isfinite(values).any():

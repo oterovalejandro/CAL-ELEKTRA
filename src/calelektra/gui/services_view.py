@@ -38,7 +38,7 @@ from calelektra.catalog.library import Library, LibraryError
 from calelektra.catalog.model import Eut
 from calelektra.gui import style
 from calelektra.gui.cable_widgets import CableNominalCard, CableTolerancesEditor
-from calelektra.gui.coupler_spec import SPEC_KEYS, CouplerSpecCard
+from calelektra.gui.coupler_spec import TABLE_KEYS, CouplerSpecCard
 from calelektra.gui.equipment_dialogs import COUPLER_CATEGORY, export_specifications_dialog, model_specification, range_start
 from calelektra.gui.field_form import FieldForm
 from calelektra.gui.icons import icon
@@ -84,6 +84,8 @@ class EutDialog(QDialog):
         for group in sorted(library.groups.values(), key=lambda g: (g.category, g.name)):
             category = library.categories.get(group.category)
             self.group.addItem(icon("catalogo", style.INDIGO.name()), f"{group.name}  ·  {category.name if category else group.category}", group.id)
+        if self._groupless_models():  # a directional coupler may have no group: its model gives its category
+            self.group.addItem("— sin grupo (un modelo sin grupo) —", None)
         self.model = QComboBox()
         self.notes = QLineEdit()
         form.addRow("Referencia LE *", self.reference)
@@ -159,17 +161,41 @@ class EutDialog(QDialog):
         else:
             self.reference_note.setText("La escribe el operador; es la carpeta del EUT y el inicio de la referencia de sus documentos")
 
+    def _groupless_models(self) -> list:
+        """Models without group of the categories that do not require one (directional couplers)."""
+        return [
+            model
+            for model in sorted(self.library.models.values(), key=lambda m: m.display_name)
+            if (not model.group_id or model.group_id not in self.library.groups)
+            and (category := self.library.categories.get(model.category)) is not None
+            and not category.group_required
+            and category.id == COUPLER_CATEGORY
+        ]
+
+    def _category(self):
+        """The category of the EUT: that of its group or, without group, that of its model."""
+        group = self.library.groups.get(self.group.currentData() or "")
+        if group is not None:
+            return self.library.categories.get(group.category)
+        model = self.library.models.get(self.model.currentData() or "")
+        return self.library.categories.get(model.category) if model is not None else None
+
     def _group_changed(self, model_id: str | None = None, values: dict | None = None) -> None:
-        group = self.library.groups.get(self.group.currentData())
+        group = self.library.groups.get(self.group.currentData() or "")
         wanted = model_id if model_id is not None else self.model.currentData()
         self.model.blockSignals(True)
         self.model.clear()
-        self.model.addItem("— ninguno (el grupo da sus valores) —", None)
-        for model in self.library.models_of_group(group.id) if group else []:
-            self.model.addItem(model.display_name, model.id)
+        if group is not None:
+            self.model.addItem("— ninguno (el grupo da sus valores) —", None)
+            for model in self.library.models_of_group(group.id):
+                self.model.addItem(model.display_name, model.id)
+        else:
+            self.model.addItem("— elija el modelo —", None)
+            for model in self._groupless_models():
+                self.model.addItem(model.display_name, model.id)
         self.model.setCurrentIndex(max(self.model.findData(wanted), 0) if wanted else 0)
         self.model.blockSignals(False)
-        category = self.library.categories.get(group.category) if group else None
+        category = self._category()
         cable = category is not None and category.id in CABLE_CATEGORIES
         self.tolerances_card.setVisible(cable)
         self.nominal_card.setVisible(cable)
@@ -182,19 +208,23 @@ class EutDialog(QDialog):
                 self.manufacturer.setText(model.manufacturer)
             if not self.designation.text().strip():
                 self.designation.setText(model.designation)
+        category = self._category()  # without group, the model gives the category
+        cable = category is not None and category.id in CABLE_CATEGORIES
+        self.tolerances_card.setVisible(cable)
+        self.nominal_card.setVisible(cable)
         self._build_fields(self.form.values() if self.form is not None and not self.form.errors() else {})  # what it inherits
 
     def _build_fields(self, values: dict) -> None:
         if self.form is not None:
             self.form.setParent(None)
             self.form.deleteLater()
-        group = self.library.groups.get(self.group.currentData())
-        category = self.library.categories.get(group.category) if group else None
+        group = self.library.groups.get(self.group.currentData() or "")
+        category = self._category()
         model = self.library.models.get(self.model.currentData() or "")
         specs = category.fields if category else {}
         self.inherited = resolve(specs, model.values if model else {}, None, group.values if group else {})  # its model, its group
         coupler = category is not None and category.id == COUPLER_CATEGORY
-        keys = [key for key in specs if key not in SPEC_KEYS] if coupler else None
+        keys = [key for key in specs if key not in TABLE_KEYS] if coupler else None
         # its own values: those of the cable first; what its group gives, folded (own nominal values, optional)
         self.form = FieldForm(specs, "eut", values, self.inherited, keys=keys, collapsed=("Hoja de datos", "Más datos de la hoja", "Especificación"))
         self.form.changed.connect(self._update_nominal)
@@ -211,7 +241,7 @@ class EutDialog(QDialog):
             self.coupler_spec = None
         self.coupler_card.setVisible(coupler)
         if coupler:
-            self.coupler_spec = CouplerSpecCard({key: specs[key] for key in SPEC_KEYS if key in specs})
+            self.coupler_spec = CouplerSpecCard({key: specs[key] for key in TABLE_KEYS if key in specs})
             span = self.inherited.get("rango_frecuencia")
             self.coupler_spec.load(model_specification(model, group), values, range_start(span.value) if span else None)
             self.coupler_card.body.addWidget(self.coupler_spec)
@@ -241,8 +271,8 @@ class EutDialog(QDialog):
         if not self.name.text().strip():
             raise FieldError("Indique la denominación del EUT")
         group_id = self.group.currentData()
-        if not group_id:
-            raise FieldError("Elija el grupo del EUT")
+        if not group_id and not self.model.currentData():
+            raise FieldError("Elija el grupo del EUT o, si no tiene grupo, su modelo del catálogo")
         assert self.form is not None
         errors = self.form.errors()
         if errors:
@@ -284,7 +314,7 @@ class EutDialog(QDialog):
                 own = self.coupler_spec.values()
             except FieldError as exc:
                 raise FieldError(f"Tolerancias propias: {exc}") from exc
-            values = {k: v for k, v in values.items() if k not in SPEC_KEYS} | {k: v for k, v in own.items() if v is not None}
+            values = {k: v for k, v in values.items() if k not in TABLE_KEYS} | {k: v for k, v in own.items() if v is not None}
         return values
 
     def export_specifications(self, path: str | Path | None = None) -> Path | None:
@@ -538,7 +568,7 @@ class ServicesView(QWidget):
             ("Denominación", eut.name or "—"),
             ("Fabricante · modelo", " · ".join(part for part in (eut.manufacturer, eut.designation) if part) or "—"),
             ("Nº de serie", eut.serial_number or "—"),
-            ("Grupo", group.name if group else eut.group_id),
+            ("Grupo", group.name if group else (eut.group_id or "— sin grupo (el de su modelo) —")),
             ("Modelo del catálogo", model.display_name if model else "—"),
         ]
         own = ", ".join(f"{key} = {value}" for key, value in eut.values.items())
@@ -550,8 +580,11 @@ class ServicesView(QWidget):
             rows.append(("Equipo propio", f"«{twin.id}» del inventario: al cerrar un servicio se actualiza su calibración"))
         if eut.notes:
             rows.append(("Notas", eut.notes))
-        templates = self.library.templates_using(group_id=eut.group_id)
-        rows.append(("Plantillas de su grupo", ", ".join(templates) or "ninguna"))
+        if eut.group_id:
+            templates = self.library.templates_using(group_id=eut.group_id)
+            rows.append(("Plantillas de su grupo", ", ".join(templates) or "ninguna"))
+        else:
+            rows.append(("Plantillas", "sin grupo: las plantillas de ensayo de su algoritmo que no son de un grupo"))
         self.eut_text.setText("".join(f"<b>{html.escape(k)}:</b> {html.escape(str(v))}<br>" for k, v in rows))
 
     def _show_service(self, service: Service | None) -> None:

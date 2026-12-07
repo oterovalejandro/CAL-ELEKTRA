@@ -24,11 +24,9 @@ barrido:
   potencia_dbm: -10
   ifbw: 1 kHz               # IFBW y promedios: los de todas las trazas (un solo barrido)
   promedios: 1
-  suavizado_pct: 0          # suavizado de la visualización (% de los puntos) de todas las trazas…
-  por_traza: true           # …o de cada traza (vacío = el valor de todas)
-  trazas:
-    S11: { suavizado_pct: 1 }
-    S22: { suavizado_pct: 1 }
+  suavizado_activo: true    # suavizado de la visualización (no) o como se dice por línea (% de los puntos)
+  suavizado_lineas:
+    dut: { rl_pct: 1, tl_pct: 0 }   # RL: las reflexiones (S11, S22); TL: las transmisiones (S21, S12)
 calibracion:
   metodo: automatico        # automatico | TOSM | UOSM | existente
   guardar_en_vna: false

@@ -7,6 +7,8 @@ import re
 from datetime import date, timedelta
 from pathlib import Path
 
+import yaml
+
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -30,7 +32,7 @@ from PySide6.QtWidgets import (
 
 from calelektra.catalog.fields import FieldError, resolve
 from calelektra.catalog.library import CABLE_CATEGORY, Library, LibraryError
-from calelektra.catalog.specifications import export_specifications
+from calelektra.catalog.specifications import coupler_values_from_rf, export_specifications
 from calelektra.catalog.model import (
     STATUS_NAMES,
     Calibration,
@@ -46,7 +48,7 @@ from calelektra.core.units import UnitError
 from calelektra.core.touchstone import TouchstoneError, read_touchstone
 from calelektra.gui import style
 from calelektra.gui.cable_widgets import CableNominalCard
-from calelektra.gui.coupler_spec import SPEC_KEYS, CouplerSpecCard, CouplerSpecTable
+from calelektra.gui.coupler_spec import TABLE_KEYS, CouplerSpecCard, CouplerSpecTable
 from calelektra.procedures.cable_specs import cable_specification
 from calelektra.gui.field_form import FieldForm
 from calelektra.gui.group_dialog import (
@@ -94,7 +96,7 @@ def export_specifications_dialog(parent: QWidget, library: Library, item: Equipm
 def model_specification(model: EquipmentModel | None, group: EquipmentGroup | None) -> dict:
     """The specification of a coupler given by its model or, without it, its group (the manufacturer's)."""
     found = {}
-    for key in SPEC_KEYS:
+    for key in TABLE_KEYS:
         value = model.values.get(key) if model is not None else None
         if value is None and group is not None:
             value = group.values.get(key)
@@ -410,12 +412,12 @@ class EquipmentDialog(QDialog):
         group = self.library.group_of(model) if model is not None else None
         inherited = resolve(category.fields, model.values if model else {}, None, group.values if group else None)
         coupler = category.id == COUPLER_CATEGORY
-        keys = [key for key in category.fields if key not in SPEC_KEYS] if coupler else None
+        keys = [key for key in category.fields if key not in TABLE_KEYS] if coupler else None
         self.form = FieldForm(category.fields, "equipo", values, inherited, keys=keys)
         self.fields_layout.addWidget(self.form)
         if coupler:  # the RF parameters of its model and, if wanted, its own tolerances
             self.coupler_card = style.Card("Parámetros RF y tolerancias", icon_name="veredicto")
-            self.coupler_spec = CouplerSpecCard({key: category.fields[key] for key in SPEC_KEYS if key in category.fields})
+            self.coupler_spec = CouplerSpecCard({key: category.fields[key] for key in TABLE_KEYS if key in category.fields})
             span = inherited.get("rango_frecuencia")
             self.coupler_spec.load(model_specification(model, group), values, range_start(span.value) if span else None)
             self.coupler_card.body.addWidget(self.coupler_spec)
@@ -545,7 +547,7 @@ class EquipmentDialog(QDialog):
                 own = self.coupler_spec.values()
             except FieldError as exc:
                 raise FieldError(f"Tolerancias propias: {exc}") from exc
-            values = {k: v for k, v in values.items() if k not in SPEC_KEYS} | {k: v for k, v in own.items() if v is not None}
+            values = {k: v for k, v in values.items() if k not in TABLE_KEYS} | {k: v for k, v in own.items() if v is not None}
         calibration = None
         if any(edit.text().strip() for edit in (self.certificate, self.laboratory, self.issued, self.due)):
             calibration = Calibration(
@@ -715,7 +717,17 @@ class ModelDialog(QDialog):
         coupler_note.setObjectName("pageSubtitle")
         coupler_note.setWordWrap(True)
         self.coupler_table = CouplerSpecTable()
+        import_row = QHBoxLayout()
+        self.import_button = QPushButton(icon("importar", style.PRIMARY.name()), "Importar especificaciones…")
+        self.import_button.setToolTip(
+            "Un fichero .yaml de especificaciones de acoplador (el formato de los ficheros del laboratorio: bandas "
+            "f_mhz con min / max) o uno exportado por CAL-ELEKTRA: llena la tabla"
+        )
+        self.import_button.clicked.connect(lambda: self.import_specifications())
+        import_row.addStretch(1)
+        import_row.addWidget(self.import_button)
         self.coupler_card.body.addWidget(coupler_note)
+        self.coupler_card.body.addLayout(import_row)
         self.coupler_card.body.addWidget(self.coupler_table)
         self.fields_layout.addWidget(self.coupler_card)
         self.kit_file: str | None = model.kit_file if model else None
@@ -922,10 +934,10 @@ class ModelDialog(QDialog):
         group = self.current_group() if hasattr(self, "inherited_card") else None
         keys = [key for key, spec in specs.items() if spec.level != "grupo"] if group is not None else None
         if category is not None and category.id == COUPLER_CATEGORY:  # the specification goes in its table
-            keys = [key for key in (keys if keys is not None else specs) if key not in SPEC_KEYS]
-            self.coupler_table.specs = {key: specs[key] for key in SPEC_KEYS if key in specs}
-            if any(values.get(key) is not None for key in SPEC_KEYS):  # loading a model (a change of group keeps the table)
-                self.coupler_table.load({key: values.get(key) for key in SPEC_KEYS})
+            keys = [key for key in (keys if keys is not None else specs) if key not in TABLE_KEYS]
+            self.coupler_table.specs = {key: specs[key] for key in TABLE_KEYS if key in specs}
+            if any(values.get(key) is not None for key in TABLE_KEYS):  # loading a model (a change of group keeps the table)
+                self.coupler_table.load({key: values.get(key) for key in TABLE_KEYS})
         self.inherited = resolve(specs, {}, None, group.values) if group is not None else {}
         self.form = FieldForm(specs, "modelo", values, self.inherited, keys=keys)
         if group is not None:
@@ -965,7 +977,7 @@ class ModelDialog(QDialog):
                 bands = self.coupler_table.values()
             except FieldError as exc:
                 raise FieldError(f"Especificación del fabricante: {exc}") from exc
-            values = {k: v for k, v in values.items() if k not in SPEC_KEYS} | {k: v for k, v in bands.items() if v is not None}
+            values = {k: v for k, v in values.items() if k not in TABLE_KEYS} | {k: v for k, v in bands.items() if v is not None}
         communication = dict(self.original.communication or {}) if self.original else {}
         driver = self.driver.currentData() if self.driver.currentIndex() > 0 else (self.driver.currentText().split(" — ")[0].strip() or None)
         if category.has_connection:
@@ -999,6 +1011,28 @@ class ModelDialog(QDialog):
         else:
             model = EquipmentModel(**update)
         return model
+
+    def import_specifications(self, path: str | Path | None = None) -> bool:
+        """The specification of a coupler from a .yaml file (that of the laboratory or one exported) into its table."""
+        if path is None:
+            filename, _ = QFileDialog.getOpenFileName(self, "Importar especificaciones", str(self.library.root), "YAML (*.yaml *.yml)")
+            if not filename:
+                return False
+            path = filename
+        try:
+            data = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+            if not isinstance(data, dict):
+                raise ValueError("el fichero no es un documento YAML")
+            values = data["especificaciones"] if isinstance(data.get("especificaciones"), dict) else coupler_values_from_rf(data)
+        except (OSError, ValueError, yaml.YAMLError) as exc:
+            QMessageBox.warning(self, "Importar especificaciones", f"No se puede leer «{Path(path).name}»: {exc}")
+            return False
+        self.coupler_table.load({key: values.get(key) for key in TABLE_KEYS})
+        span = values.get("rango_frecuencia")
+        editor = self.form.editors.get("rango_frecuencia") if self.form is not None else None
+        if span is not None and editor is not None:
+            editor.set_value(span)  # a model without group gives its range
+        return True
 
     def export_specifications(self, path: str | Path | None = None) -> Path | None:
         """The specifications of the model as they are in the form, to a .yaml file."""

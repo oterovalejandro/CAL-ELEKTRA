@@ -1,0 +1,11 @@
+# Acopladores direccionales N de 2 a 18 GHz. El grupo agrupa por rango de frecuencia y
+# conector; el acoplamiento nominal y la especificación son de cada modelo (desde 0.18).
+formato: calelektra/grupo@0.3
+id: acopladores_n_2_18ghz
+nombre: Acopladores direccionales N, 2 – 18 GHz
+categoria: acoplador
+criterio: rango de frecuencia
+descripcion: Acopladores direccionales de 4 puertos con conectores N, de 2 a 18 GHz.
+conectores: [N]
+campos:
+  rango_frecuencia: [2 GHz, 18 GHz]

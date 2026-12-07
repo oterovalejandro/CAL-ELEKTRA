@@ -71,11 +71,11 @@ def test_the_specification_of_a_model_in_one_table(qapp, library):
     table.table.setColumnCount(2 + len(table.keys))
     table.load(model.values)
     values = table.values()
-    assert values["vswr_linea_principal_max"] == 1.5  # the same in every band: one number
+    assert values["vswr_linea_principal_max"] == 1.4985  # the same in every band: one number
     assert same_values(values["acoplamiento_min_db"], model.values["acoplamiento_min_db"])
     assert values["perdidas_insercion_max_db"] == [{"hasta": "900 MHz", "valor": 0.2}, {"hasta": "6 GHz", "valor": 0.25}, {"hasta": "9 GHz", "valor": 0.3}]
     table.set_cell(0, "vswr_acoplados_max", "0,9")  # below the minimum of its field
-    with pytest.raises(Exception, match="VSWR máximo de los puertos acoplados"):
+    with pytest.raises(Exception, match="VSWR máximo de las líneas acopladas"):
         table.values()
 
 
@@ -90,14 +90,14 @@ def test_the_dialog_of_a_coupler_model(qapp, library, tmp_path):
     dialog.coupler_table.set_cell(5, "directividad_min_db", "9")  # 8 dB → 9 dB from 8 to 9 GHz
     built = dialog.build()
     assert built.values["directividad_min_db"][-1] == {"hasta": "9 GHz", "valor": 9.0} and built.s_specifications == []
-    assert built.values["vswr_linea_principal_max"] == 1.5 and built.values["conector_entrada"] == model.values["conector_entrada"]
-    # its specifications, to a YAML file
+    assert built.values["vswr_linea_principal_max"] == 1.4985 and built.values["conector_entrada"] == model.values["conector_entrada"]
+    # its specifications, to a YAML file: the RF part in the format of the files of the laboratory (0.18)
     path = dialog.export_specifications(tmp_path / "zgbdc.yaml")
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
     assert data["formato"] == SPECIFICATION_FORMAT and data["modelo"] == "zgbdc35_93hp" and data["categoria"] == "acoplador"
-    assert data["especificaciones"]["directividad_min_db"][-1] == {"hasta": "9 GHz", "valor": 9.0}
-    assert data["especificaciones"]["rango_frecuencia"] == ["900 MHz", "9 GHz"] and data["origen"]["rango_frecuencia"] == "grupo"
-    assert data["origen"]["acoplamiento_nominal_db"] == "grupo" and data["origen"]["acoplamiento_min_db"] == "modelo"
+    assert data["directividad"][-1] == {"f_mhz": [8000, 9000], "min": 9.0} and "especificaciones" not in data
+    assert data["rango_mhz"] == [900, 9000] and data["origen"]["rango_frecuencia"] == "grupo"
+    assert data["origen"]["acoplamiento_nominal_db"] == "modelo" and data["origen"]["acoplamiento_min_db"] == "modelo"
     # a model of another category keeps its S-parameter specifications, its variant and its state
     cable = ModelDialog(library, library.models["cable_coaxial_n"])
     assert cable.specs_card.isVisibleTo(cable) and not cable.coupler_card.isVisibleTo(cable)
@@ -137,19 +137,20 @@ def test_own_tolerances_of_a_coupler_and_their_comment(qapp, library, tmp_path):
     assert context["secundaria"][-1]["limite_acoplamiento"] == "-30.0, -37.0 dB"  # the tables: those evaluated
 
 
-def test_criteria_of_the_template_and_the_uncertainty(library, tmp_path):
-    """Criteria of the template other than the model: a comment; a value that passes only without U: another."""
-    template = library.procedures[TEMPLATE].model_copy(deep=True)
-    template.coupler_criteria = {"perdidas_insercion_max_db": 0.22, "tolerancia_adicional_db": 0}
-    record = run(library, template, ambient=tmp_path)
-    assert record.verdict == "PASA" and record.nominal_values["origen"]["perdidas_insercion_max_db"] == "plantilla"
+def test_criteria_of_the_eut_and_the_uncertainty(library, tmp_path):
+    """Criteria of the EUT other than its model: a comment; a value that passes only without U: another."""
+    eut = library.euts["LE9302.001"].model_copy(deep=True)
+    eut.values["perdidas_insercion_max_db"] = 0.12  # the simulated coupler: 70 % of it
+    library.save_eut(eut)
+    record = run(library, ambient=tmp_path)
+    assert record.verdict == "PASA" and record.nominal_values["origen"]["perdidas_insercion_max_db"] == "equipo"
     results = coupler_results(record)
     il = results.traces["il_fwd"]
-    margin = il.values + 0.22  # IL in the sign of S21: ≥ −0.22 dB
+    margin = il.values + 0.12  # IL in the sign of S21: ≥ −0.12 dB
     assert (margin >= 0).all() and ((margin - il.uncertainty) < 0).any()  # it would fail with the uncertainty
     _, certificate = generate_certificate(library, record, report_date=date(2026, 12, 7))
     comments = certificate.context["comentarios"]
-    assert any(c.startswith("Para la evaluación") and "0.22 dB máximo sobre la pérdida de inserción" in c for c in comments)
+    assert any(c.startswith("Para la evaluación") and "0.12 dB máximo sobre la pérdida de inserción" in c for c in comments)
     assert (
         "No se tiene en cuenta la incertidumbre en la evaluación del cumplimiento de los criterios de aceptación de la pérdida de inserción."
         in comments
@@ -161,9 +162,10 @@ def test_criteria_of_the_template_and_the_uncertainty(library, tmp_path):
 
 
 def test_certificate_of_a_failed_coupler_without_ambient_conditions(qapp, library):
-    template = library.procedures[TEMPLATE].model_copy(deep=True)
-    template.coupler_criteria = {"directividad_min_db": 40}
-    record = run(library, template)
+    eut = library.euts["LE9302.001"].model_copy(deep=True)
+    eut.values["acoplamiento_min_db"] = 36  # the simulated coupler: 35 dB
+    library.save_eut(eut)
+    record = run(library)
     assert record.verdict == "FALLA" and record.conditions.get("estado") != "cargadas"
     dialog = CertificateDialog(library, record)  # the dialog of a coupler (it failed with the tables of a cable)
     assert dialog.certificate.context["resultado_final"] == "FALLA" and dialog.conditions_button.isVisibleTo(dialog) is not None
@@ -194,4 +196,5 @@ def test_export_the_specifications_of_an_eut(library, tmp_path):
     path = export_specifications(library, eut, tmp_path / "eut.yaml", date(2026, 12, 7))
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
     assert data["equipo"] == "LE9302.001" and data["fabricante"] == "Mini-Circuits" and data["designacion"] == "ZGBDC35-93HP+"
-    assert data["origen"]["vswr_acoplados_max"] == "modelo" and "conector_entrada" not in data["especificaciones"]
+    assert data["origen"]["vswr_acoplados_max"] == "modelo" and "conector_entrada" not in data["origen"]
+    assert data["vswr_puertos_acoplados"] == [{"f_mhz": [900, 6000], "max": 1.4326}, {"f_mhz": [6000, 9000], "max": 1.4985}]

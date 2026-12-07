@@ -6,7 +6,7 @@ Este paso fija la estructura del caso del **cable de RF con VNA**, que sirve par
 |---|---|---|
 | **Hardware setup** (configurado) | El banco de un **grupo de cables**: VNA, kit, cables de medida… y las **frecuencias** de medida: lineal (nº de puntos o paso), logarítmico (nº de puntos) o lista CSV, dentro de su rango requerido | `hardware_setups/configurados/*.yaml` (listas en `hardware_setups/listas/`) |
 | **Modelo del EUT** (catálogo) | Las **especificaciones S** (ficheros S2P/S1P) que dan el **pasa / falla** de cada unidad del modelo | `catalogo/modelos/*.yaml` (`especificaciones_s`; ficheros en `catalogo/especificaciones/`) |
-| **Plantilla de ensayo** (*test template*) | **Llama a un hardware setup** y define el **EUT**; además potencia, **IFBW y promedios** (de todas las trazas), **suavizado de la visualización** (de todas las trazas o por traza), calibración, verificación y exportación | `procedimientos/*.yaml` |
+| **Plantilla de ensayo** (*test template*) | **Llama a un hardware setup** y define el **EUT**; además potencia, **IFBW y promedios** (de todas las trazas), **suavizado de la visualización** (desactivable; por línea de transmisión, columnas RL y TL), calibración, verificación y exportación | `procedimientos/*.yaml` |
 | **Ensayo** | El **registro** de una medida lanzada a partir de una plantilla en una **carpeta** elegida por el usuario | `<carpeta>/<ensayo>/ensayo.yaml` y sus ficheros |
 
 ## 5.1 Qué cambia respecto a la versión 0.4
@@ -108,23 +108,22 @@ barrido:
   potencia_dbm: -10
   ifbw: 1 kHz                     # IFBW y promedios: los de todas las trazas (un solo barrido)
   promedios: 1
-  suavizado_pct: 0                # suavizado de la visualización de todas las trazas…
-  por_traza: true                 # …o de cada traza (vacío = el valor de todas)
-  trazas:
-    S11: { suavizado_pct: 1 }
-    S22: { suavizado_pct: 1 }
+  suavizado_activo: true          # sin él, las trazas tal como se midieron (también el VSWR y el retardo)
+  suavizado_lineas:               # suavizado de la visualización por línea (0.18), % de los puntos
+    dut: { rl_pct: 1, tl_pct: 0 } # RL: reflexiones (S11, S22); TL: transmisiones (S21, S12)
 calibracion: { metodo: automatico }
 verificacion: { activa: true, tolerancia_s21_db: 0.1, s11_max_db: -30 }
 exportacion: { formato: RI, unidad_frecuencia: HZ, nombre_fichero: "{dut}_{fecha}", csv: true }
 ```
 
 - **IFBW y promedios** (0.10.3): son los de todas las trazas, así que el DUT se mide en un solo barrido. La calibración y la verificación usan los mismos.
-- **Suavizado**: media móvil de la magnitud en dB y de la fase desenrollada sobre el % de puntos indicado, como la apertura de suavizado del ZNB. Solo se aplica al dibujar las trazas (casilla *Suavizado* de la gráfica); los ficheros exportados llevan la medida sin suavizar (lo indica su cabecera). El VSWR y el retardo de grupo se suavizan siempre al 1 % ([`13_certificado_de_cables.md`](13_certificado_de_cables.md)).
-- **Editor:** en la tarjeta «Medida: potencia y trazas», la potencia, el IFBW y los promedios; debajo, la tabla del suavizado, con una columna por traza (Todas, S11, S21, S12, S22) y una fila. Con «Suavizado por traza», una celda vacía toma el valor de «Todas».
+- **Suavizado**: media móvil de la magnitud en dB y de la fase desenrollada sobre el % de puntos indicado, como la apertura de suavizado del ZNB. Solo se aplica al dibujar las trazas (casilla *Suavizado* de la gráfica); los ficheros exportados llevan la medida sin suavizar (lo indica su cabecera). Con el suavizado activo, el VSWR y el retardo de grupo se dibujan siempre suavizados al 1 % ([`13_certificado_de_cables.md`](13_certificado_de_cables.md)); desactivado (`suavizado_activo: false`), las gráficas enseñan todo tal como se midió. El certificado los suaviza siempre al 1 %.
+- **Por línea y por columna** (0.18): una fila por línea de transmisión del EUT (la medida del DUT; en un acoplador, la línea principal, las de acoplamiento y el aislamiento, docs/20 §4.3) y dos columnas, RL (reflexiones) y TL (transmisiones). Solo se ven las columnas que mide el algoritmo. Ya no hay suavizado por traza: el de todas las trazas (`suavizado_pct`) o por traza (`por_traza`, `trazas`) de las plantillas anteriores se lee como RL = el mayor de S11 y S22 y TL = el mayor de S21 y S12, y desaparece al guardarlas.
+- **Editor:** en la tarjeta «Medida: potencia y trazas», la potencia, el IFBW y los promedios; debajo, la casilla «Suavizado de la visualización» y la tabla del suavizado, con una fila por línea y las columnas RL y TL.
 - **Hardware setup:** un doble clic en el diagrama del setup de la plantilla lo abre en su propia pestaña.
 - Las plantillas de versiones anteriores se siguen leyendo: se ignoran las claves de frecuencias, `plantillas_compatibles` y `especificaciones`, y el IFBW y los promedios por traza.
 
-![La tarjeta «Medida: potencia y trazas» con la tabla del suavizado por traza](capturas/v10/08_plantilla_trazas.png)
+![La tabla del suavizado por línea de una plantilla de acopladores (0.18)](capturas/v18/78_suavizado_por_lineas.png)
 
 ## 5.6 El ensayo: registro de la medida
 

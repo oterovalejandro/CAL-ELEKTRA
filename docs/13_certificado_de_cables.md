@@ -55,7 +55,7 @@ Las gráficas de parámetros S tienen una unidad más: **«Retardo de grupo (ns)
 - La fase se desenrolla con el retardo de toda la traza, así que una lista de frecuencias con pasos grandes no se confunde.
 - La zona sombreada es la incertidumbre del retardo, U_φ / (360°·f). Es grande a baja frecuencia: 0,11 ns a 10 MHz con 0,4° de fase.
 - Las especificaciones no se dibujan sobre el retardo.
-- **El VSWR también se dibuja siempre suavizado al 1 %** («VSWR, suavizado 1 %»), con la banda de incertidumbre de cada punto alrededor. El suavizado de la plantilla de ensayo (ajustes de trazas) sigue valiendo para las magnitudes en dB y la fase.
+- **El VSWR también se dibuja siempre suavizado al 1 %** («VSWR, suavizado 1 %»), con la banda de incertidumbre de cada punto alrededor. El suavizado de la plantilla de ensayo (columnas RL y TL, docs/05) sigue valiendo para las magnitudes en dB y la fase. Desde 0.18, con el suavizado de la plantilla desactivado, las gráficas del programa enseñan el VSWR y el retardo tal como se midieron; el certificado, siempre suavizados al 1 %.
 
 | | |
 |---|---|

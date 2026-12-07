@@ -1,11 +1,12 @@
-"""Lleva los acopladores direccionales de una biblioteca a la versión 0.17 (especificación por bandas de frecuencia,
-tolerancias propias de cada equipo).
+"""Lleva los acopladores direccionales de una biblioteca a la versión 0.18 (especificación por bandas de frecuencia,
+tolerancias propias de cada equipo, grupo opcional, puertos libres en las cargas del kit).
 
     python tools/migrar_acopladores.py <biblioteca>
 
-La categoría «acoplador» de la biblioteca de ejemplo sustituye a la de la biblioteca y cada modelo de acoplador sin
-grupo pasa a uno («Acopladores <fabricante>»). Copia antes cada fichero que cambia en
-``<biblioteca>/copia_antes_de_0.17/``. Ver docs/20_acopladores_y_limitaciones.md §9.
+La categoría «acoplador» y la plantilla de setup «acoplador_4p» de la biblioteca de ejemplo sustituyen a las de la
+biblioteca; el acoplamiento nominal de los grupos y los valores de la especificación que daban las plantillas de
+ensayo pasan a los modelos, y las plantillas se quedan con sus tolerancias adicionales. Copia antes cada fichero que
+cambia en ``<biblioteca>/copia_antes_de_0.18/``. Ver docs/20_acopladores_y_limitaciones.md §9.
 """
 
 from __future__ import annotations

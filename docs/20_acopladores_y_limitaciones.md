@@ -1,21 +1,24 @@
 # 20 · Acopladores direccionales y limitaciones de uso
 
-Versiones 0.16 y 0.17. Qué cubre este documento:
+Versiones 0.16 a 0.18. Qué cubre este documento:
 
 1. **Especificación del fabricante por bandas de frecuencia:**
-   - va en el modelo y se edita en una sola tabla, una fila por banda;
+   - va en el modelo, que puede no estar en ningún grupo, y se edita en una sola tabla, una fila por banda;
+   - el acoplamiento se da con su nominal y su tolerancia, o con sus valores mínimo y máximo;
    - cada valor vale hasta la frecuencia máxima de su banda;
-   - cada equipo (unidad del inventario o EUT) puede tener sus tolerancias propias.
-2. **Medida como el laboratorio:**
+   - cada equipo (unidad del inventario o EUT) puede tener sus tolerancias propias;
+   - se exporta y se importa en el formato de los ficheros de especificaciones del laboratorio.
+2. **Tolerancias adicionales de la plantilla de ensayo:** sobre la pérdida de inserción, el acoplamiento y la directividad (dB) y el VSWR (%).
+3. **Medida como el laboratorio:**
    - cuatro pares de puertos, evaluados por puerto y por sentido;
    - la directividad, que no se mide, sale del aislamiento menos el acoplamiento Rev.
    - Los puertos libres de cada medida van a las cargas del kit de calibración, con transiciones si hacen falta.
-3. **Certificado del acoplador:** se genera con la plantilla de Word del laboratorio, aunque el veredicto sea FALLA y falten las condiciones ambientales.
-4. **Limitaciones de uso** en todos los certificados (cables y acopladores):
+4. **Certificado del acoplador:** se genera con la plantilla de Word del laboratorio, aunque el veredicto sea FALLA y falten las condiciones ambientales.
+5. **Limitaciones de uso** en todos los certificados (cables y acopladores):
    - un puerto que no se debe usar;
    - un parámetro no garantizado, con toda su traza o en un rango;
    - un rango de frecuencias de uso.
-5. **Comentarios del certificado:**
+6. **Comentarios del certificado:**
    - tolerancias distintas de las del fabricante;
    - calibración limitada;
    - incertidumbre no tenida en cuenta;
@@ -25,6 +28,23 @@ Versiones 0.16 y 0.17. Qué cubre este documento:
 El EUT del ejemplo es un Mini-Circuits ZGBDC35-93HP+ (referencia ficticia LE9302.001). Su especificación es la de su hoja de datos, la misma que trae el certificado LE0487.043 del laboratorio.
 
 ![Certificado del acoplador de ejemplo: criterios y comentarios, figuras y tabla 5 con la directividad](capturas/v17/70_certificado_acoplador.png)
+
+**Novedades de 0.18**
+
+- **El acoplamiento** se especifica de una de dos formas, que no se mezclan: el nominal y su tolerancia, o los valores mínimo y máximo. La tabla del modelo tiene un selector para elegirla (§2).
+- **El VSWR** es el de la línea principal y el de las líneas acopladas.
+- **Fichero de especificaciones:** la parte RF sigue el formato de los ficheros del laboratorio (`f_mhz`, `min`, `max`). El modelo también lo importa (§2.1).
+- **Grupos de acopladores:**
+  - un acoplador puede no pertenecer a ningún grupo;
+  - el acoplamiento nominal es del modelo, no del grupo;
+  - el grupo solo agrupa por rango de frecuencia, conector, familia o norma.
+  - El diálogo del grupo dice: «Los conectores establecen los hardware setups compatibles; cada modelo elige sus conectores entre estos.»
+- **La plantilla de ensayo** ya no da valores de la especificación: solo las tolerancias adicionales de la pérdida de inserción, el acoplamiento y la directividad (dB) y del VSWR (%). Se aplican a los valores extremos, tanto si la especificación es nominal ± tolerancia como si es mínimo y máximo (§3).
+- **El suavizado de la visualización** (todos los algoritmos):
+  - se puede desactivar;
+  - la tabla tiene una fila por línea de transmisión (en un acoplador: la principal, las de acoplamiento y el aislamiento) y dos columnas, RL y TL (§4.3);
+  - ya no hay suavizado por traza.
+- **`tools/migrar_acopladores.py`** lleva las bibliotecas de 0.17 a 0.18 (§9).
 
 **Novedades de 0.17**
 
@@ -49,21 +69,23 @@ El EUT del ejemplo es un Mini-Circuits ZGBDC35-93HP+ (referencia ficticia LE9302
 
 | Dato | Dónde | Nivel del campo |
 |---|---|---|
-| Familia (rango y acoplamiento), conectores que admite | Grupo · Identificación | (del grupo) |
-| Acoplamiento nominal (20 dB, 35 dB, 40 dB…) | Grupo · Identificación | `grupo` |
-| Rango de frecuencia | Grupo · Identificación; el modelo solo lo reduce | `modelo` |
+| Familia (por rango de frecuencia, conector, familia o norma) y conectores que admite | Grupo, opcional desde 0.18 | (del grupo) |
+| Rango de frecuencia | Grupo; sin grupo, el modelo | `grupo` |
+| Acoplamiento nominal (20 dB, 35 dB, 40 dB…) | Modelo · Especificación (desde 0.18; antes, del grupo) | `modelo` |
 | Especificación del fabricante, por bandas (ver la lista de valores bajo la tabla) | Modelo: tabla «Especificación del fabricante por bandas de frecuencia». El grupo puede dar una común | `ambos` |
 | Tolerancias propias de un equipo concreto (otras que las del fabricante) | Unidad del inventario o EUT: tarjeta «Parámetros RF y tolerancias» | `ambos` |
 | Conectores In, Out, Coupl. Fwd y Coupl. Rev | Modelo | `modelo` |
-| Tolerancia adicional y valores que sustituyen a los del modelo | Plantilla de ensayo (`criterios_acoplador`) | — |
+| Tolerancias adicionales | Plantilla de ensayo (`criterios_acoplador.tolerancias_adicionales`) | — |
 
 Los valores de la especificación del fabricante son:
 
-- acoplamiento mínimo y máximo, o la tolerancia sobre el nominal;
+- el acoplamiento, de una de dos formas: el nominal y su tolerancia (`tolerancia_acoplamiento_db`), o los valores mínimo y máximo (`acoplamiento_min_db`, `acoplamiento_max_db`);
 - pérdida de inserción máxima;
 - directividad mínima;
 - aislamiento mínimo;
-- VSWR máximo de la línea principal y de los puertos acoplados.
+- VSWR máximo de la línea principal (In, Out) y de las líneas acopladas (Coupl. Fwd, Coupl. Rev).
+
+- **Sin grupo** (0.18): el modelo de un acoplador puede no estar en ningún grupo; entonces da también su rango de frecuencia. Un EUT puede no tener grupo si tiene un modelo del catálogo: el diálogo del EUT ofrece «— sin grupo (un modelo sin grupo) —» y, con él, los modelos sin grupo. Se ensaya con cualquier plantilla de acopladores: el editor de plantillas lo ofrece junto a los EUT del grupo de la plantilla, y al prepararlo el ensayo avisa de que no es de ningún grupo (`ensayo.grupo`, aviso; un EUT de otro grupo es un error).
 
 - **Los puertos de la categoría:**
   - In (entrada) y Out (salida);
@@ -95,52 +117,105 @@ campos:
     - { hasta: 900 MHz, valor: 0.20 }
     - { hasta: 6 GHz, valor: 0.25 }
     - { hasta: 9 GHz, valor: 0.30 }
+  acoplamiento_nominal_db: 35          # del modelo desde 0.18
   directividad_min_db:
     - { hasta: 900 MHz, valor: 22 }
     - { hasta: 3 GHz, valor: 20 }
     - { hasta: 6 GHz, valor: 14 }
     - { hasta: 8 GHz, valor: 12 }
     - { hasta: 9 GHz, valor: 8 }
-  vswr_linea_principal_max: 1.5
+  vswr_linea_principal_max: 1.4985    # RL 14 dB, el del fichero del laboratorio
   vswr_acoplados_max:                  # «≤ 1.43:1 (900-6000 MHz) y ≤ 1.50:1 (6000-9000 MHz)»
-    - { hasta: 6 GHz, valor: 1.43 }
-    - { hasta: 9 GHz, valor: 1.50 }
+    - { hasta: 6 GHz, valor: 1.4326 }  # RL 15 dB
+    - { hasta: 9 GHz, valor: 1.4985 }
 ```
 
 - **Un valor que la hoja da en una frecuencia** vale hasta ella, desde la anterior. La directividad del ejemplo es de 22 dB a 900 MHz, 20 dB de 0,9 a 3 GHz, 14 dB de 3 a 6 GHz, 12 dB de 6 a 8 GHz y 8 dB de 8 a 9 GHz.
 - **Los valores en frecuencias puntuales de 0.16** (`en`) ya no se leen: un YAML con `en` da un error que pide escribirlo por bandas.
 - **La tabla del modelo** («Especificación del fabricante por bandas de frecuencia», `gui/coupler_spec.py`):
+  - encima, el selector «Acoplamiento»: «mínimo y máximo» o «nominal ± tolerancia», con el campo del nominal; la tabla solo enseña las columnas de la forma elegida (0.18);
   - una fila por banda, con «Desde» (el final de la anterior), «Hasta» y una columna por valor;
   - las bandas son las de todos los valores juntos;
   - al guardar, cada columna es un número si vale lo mismo en todas las bandas; si no, sus bandas, con las consecutivas iguales unidas.
   - El campo «Hasta» completa la unidad como los demás campos de frecuencia.
 - **El certificado** escribe cada banda en el rango de uso: «0.25 dB máximo en el rango 900 MHz a 6000 MHz». Una banda que solo llega al inicio del rango se escribe «0.20 dB máximo a 900 MHz».
-- **Ventana del acoplamiento:**
+- **Ventana del acoplamiento:** una forma u otra, nunca las dos (0.18: con mínimo y máximo, una tolerancia no tendría sentido):
   - con mínimo y máximo, son los límites;
-  - sin ellos, el nominal ± `tolerancia_acoplamiento_db` (por bandas también): «20 dB ± 1 dB».
+  - con nominal ± `tolerancia_acoplamiento_db` (por bandas también), «20 dB ± 1 dB»: los límites son nominal − tolerancia y nominal + tolerancia.
+  - La tabla guarda solo las columnas de la forma elegida; con nominal ± tolerancia exige el nominal. Un modelo que trae las dos (de antes de 0.18) se abre con «mínimo y máximo», que es la que se evalúa.
 - **Aislamiento:** si el fabricante no lo da, es el acoplamiento mínimo + la directividad mínima, como en los certificados del laboratorio.
 
 ![La especificación de un modelo de acoplador por bandas de frecuencia](capturas/v17/71_modelo_acoplador_bandas.png)
 
-## 3. Criterios de aceptación y tolerancias propias
+![Un modelo con el acoplamiento como nominal ± tolerancia (0.18)](capturas/v18/76_modelo_nominal_tolerancia.png)
 
-Los criterios son la especificación más la tolerancia que añade la plantilla de ensayo. Cada valor se toma del primero que lo tenga:
+### 2.1 El fichero de especificaciones (formato del laboratorio)
 
-1. el equipo calibrado (unidad del inventario o EUT), si tiene tolerancias propias;
-2. la plantilla de ensayo (`criterios_acoplador`);
-3. el modelo del EUT;
-4. su grupo.
+«Exportar especificaciones…» (modelo, equipo del inventario o EUT; `catalog/specifications.py`) escribe la parte RF de un acoplador en el formato de los ficheros de especificaciones del laboratorio:
+
+- frecuencias en MHz;
+- atenuaciones en dB positivos, como las declara el fabricante, y VSWR como relación;
+- cada parámetro, una lista de bandas `{f_mhz: [inicio, fin], min / max: valor}` dentro del rango del acoplador.
+
+Delante van la cabecera de CAL-ELEKTRA (`formato: calelektra/especificaciones@0.3`, categoría, modelo o equipo, fabricante, designación, fecha de exportación) y detrás `origen`, de dónde sale cada valor (`equipo`, `eut`, `modelo`, `grupo` o `defecto`).
 
 ```yaml
-# procedimientos/acoplador_2_18ghz_20db.yaml (extracto): el modelo de ejemplo no da especificación
-criterios_acoplador:
-  tolerancia_acoplamiento_db: 1          # 20 dB ± 1 dB
-  directividad_min_db: 12
-  perdidas_insercion_max_db: 1.2
-  vswr_linea_principal_max: 1.4985       # RL 14 dB
-  vswr_acoplados_max: 1.4985
-  tolerancia_adicional_db: 0             # ensancha el acoplamiento, la pérdida de inserción y el aislamiento
+# Especificaciones de Mini-Circuits ZGBDC35-93HP+ exportadas por CAL-ELEKTRA (extracto)
+dispositivo: Mini-Circuits ZGBDC35-93HP+
+rango_mhz: [900, 9000]
+tolerancia_db: 0.0                 # la tolerancia adicional la da la plantilla de ensayo
+acoplamiento:
+  - {f_mhz: [900, 1050], min: 33.0, max: 37.5}
+  - {f_mhz: [1050, 8000], min: 31.0, max: 37.5}
+  - {f_mhz: [8000, 9000], min: 31.0, max: 37.0}
+perdida_insercion:
+  - {f_mhz: [900, 900], max: 0.2}
+  - {f_mhz: [900, 6000], max: 0.25}
+  - {f_mhz: [6000, 9000], max: 0.3}
+vswr_linea_principal:
+  - {f_mhz: [900, 9000], max: 1.4985}
+vswr_puertos_acoplados:
+  - {f_mhz: [900, 6000], max: 1.4326}
+  - {f_mhz: [6000, 9000], max: 1.4985}
 ```
+
+- **Bandas:** cada una vale hasta su frecuencia final; donde dos bandas se tocan, la primera da el valor en esa frecuencia, como en los ficheros del laboratorio. Una banda que solo llega al inicio del rango (`[900, 900]`) da el valor en esa frecuencia.
+- **El acoplamiento** se escribe siempre con su mínimo y su máximo; un nominal ± tolerancia, como nominal − tolerancia y nominal + tolerancia.
+- **Parámetros sin dato** del fabricante: se omiten. El aislamiento solo aparece si el fabricante lo declara.
+- **«Importar especificaciones…»** en el diálogo de un modelo de acoplador (`coupler_values_from_rf`) lee un fichero en ese formato (del laboratorio o exportado) y lo pone en la tabla:
+  - cada banda `[inicio, fin]` vale hasta su fin;
+  - un hueco entre bandas es una banda sin valor («—»);
+  - si las bandas se solapan, manda la primera de la lista;
+  - `rango_mhz` da el rango de un modelo sin grupo;
+  - `tolerancia_db` no se importa: es de la plantilla de ensayo.
+  - Un fichero del laboratorio que reparte los valores puntuales de la hoja con la regla del punto medio se importa tal como está escrito, con sus bandas.
+
+## 3. Criterios de aceptación y tolerancias propias
+
+Los criterios son la especificación más las tolerancias adicionales de la plantilla de ensayo. Cada valor de la especificación se toma del primero que lo tenga:
+
+1. el equipo calibrado (unidad del inventario o EUT), si tiene tolerancias propias;
+2. el modelo del EUT;
+3. su grupo.
+
+Desde 0.18 la plantilla de ensayo no da valores de la especificación (antes podía sustituir los del modelo): solo sus tolerancias adicionales.
+
+```yaml
+# procedimientos/acoplador_0_9_9ghz_35db.yaml (extracto)
+criterios_acoplador:
+  tolerancias_adicionales:               # sobre los valores extremos de la especificación; 0 o sin clave: ninguna
+    perdida_insercion_db: 0              # IL máxima + t
+    acoplamiento_db: 0                   # ventana del acoplamiento: mínimo − t, máximo + t
+    directividad_db: 0                   # directividad mínima − t
+    vswr_pct: 0                          # VSWR máximo × (1 + t/100)
+```
+
+- **Valores extremos** (0.18): la tolerancia adicional se aplica a los límites que resultan de la especificación, tanto si el acoplamiento es nominal ± tolerancia como si es mínimo y máximo. El aislamiento, que es acoplamiento + directividad, se ensancha con las dos (§5).
+- **El VSWR** en %, como la tolerancia sobre el VSWR de los cables.
+- **Plantillas de antes de 0.18:**
+  - su `tolerancia_adicional_db` única se lee como la de la pérdida de inserción y la del acoplamiento, que eran las que ensanchaba;
+  - los valores de la especificación que daban se ignoran, con el aviso `plantilla.criterios` al cargar la biblioteca y `ensayo.criterios` al preparar el ensayo. El editor los enseña en un aviso y los quita al guardar la plantilla.
+  - `tools/migrar_acopladores.py` los pasa a los modelos de su grupo que no los tienen (§9).
 
 - **«Parámetros RF y tolerancias»** en el diálogo de un acoplador del inventario («Equipos») y en el de un EUT («Servicios»):
   - la tabla de la especificación de su modelo (o de su grupo), para verla;
@@ -148,22 +223,23 @@ criterios_acoplador:
   - Se guardan solo los valores que cambian; los demás siguen siendo los del modelo.
   - La ficha del inventario enseña los parámetros RF y marca los propios.
 - **El registro del ensayo** guarda en `valores_nominales`:
-  - de dónde sale cada valor (`origen`: `equipo`, `plantilla`, `modelo` o `grupo`);
-  - si alguno no es del fabricante, la especificación del fabricante (`fabricante`).
+  - de dónde sale cada valor (`origen`: `equipo`, `modelo` o `grupo`; los registros de 0.16 y 0.17 pueden tener `plantilla`);
+  - si alguno no es del fabricante, la especificación del fabricante (`fabricante`);
+  - las tolerancias adicionales de la plantilla (`tolerancias_adicionales`).
 - **En el certificado:**
   - los criterios de aceptación son los declarados por el fabricante;
   - cada tolerancia distinta es un comentario, una frase por banda:
     «Para la evaluación del cumplimiento de los criterios de aceptación, en el rango de frecuencia de 1.05 GHz a 9 GHz, se ha tenido en cuenta una tolerancia de 30 dB mínimo sobre el acoplamiento, distinta a la declarada por el fabricante.»
-  - La tolerancia adicional de la plantilla da otra frase: «… una tolerancia de 0.5 dB sobre el acoplamiento, la pérdida de inserción y el aislamiento, distinta a la declarada por el fabricante.»
+  - Cada tolerancia adicional de la plantilla da otra frase, en todo el rango de uso: «… se ha tenido en cuenta una tolerancia de 0.5 dB sobre el acoplamiento, distinta a la declarada por el fabricante.», «… de 5 % sobre el VSWR…».
   - Las tablas y las figuras llevan los límites con los que se evaluó.
-- **La tarjeta «Criterios de aceptación del acoplador»** del editor de plantillas:
-  - un campo por valor, por bandas, con el botón «Bandas…»;
-  - vacío, vale el del modelo, que se muestra como sugerencia: «— (modelo: 33 hasta 1,05 GHz; 31 hasta 9 GHz)»;
-  - la tolerancia adicional;
-  - debajo, los criterios que resultan con el EUT elegido.
-- **La plantilla del ZGBDC35-93HP+** (`acoplador_0_9_9ghz_35db`) no da valores: usa los del modelo.
+- **La tarjeta «Criterios de aceptación del acoplador»** del editor de plantillas (0.18):
+  - cuatro campos, sin bandas: las tolerancias adicionales de la pérdida de inserción, el acoplamiento y la directividad (dB) y del VSWR (%); 0 es «ninguna»;
+  - debajo, los criterios que resultan con el EUT elegido y, aparte, las tolerancias adicionales.
+- **Las plantillas de ejemplo** no dan tolerancias adicionales: usan la especificación del modelo.
 
 ![Las tolerancias propias de un acoplador](capturas/v17/72_tolerancias_propias.png)
+
+![Las tolerancias adicionales de una plantilla de ensayo de acopladores (0.18)](capturas/v18/77_plantilla_tolerancias_adicionales.png)
 
 ## 4. Las medidas: cuatro pares
 
@@ -238,14 +314,45 @@ Las otras pestañas:
   - directividad.
 - **«Tabla»:** las tablas 4 y 5 del certificado (§6.3).
 
+### 4.3 El suavizado de la visualización, por línea (0.18)
+
+El suavizado de la plantilla de ensayo («Medida: potencia y trazas») solo cambia cómo se dibujan las trazas. Las medidas, el pasa / falla, las tablas y los ficheros exportados usan los datos tal como se midieron.
+
+- **Una fila por línea de transmisión** del EUT:
+  - en un acoplador, la línea principal (par In – Out), las líneas de acoplamiento (In – Coupl. Fwd y Out – Coupl. Rev) y el aislamiento (In – Coupl. Rev);
+  - en los demás algoritmos, una sola fila, la medida del DUT.
+- **Dos columnas:**
+  - RL, las reflexiones (en un acoplador, la de cada puerto con la línea del par que la da: In y Out con la principal, Coupl. Fwd y Coupl. Rev con las de acoplamiento);
+  - TL, las transmisiones.
+  - Solo se ven las que el algoritmo mide: TL en `vna_transmision`, RL en `vna_1_puerto`.
+- **«Suavizado de la visualización»:** sin marcar, las gráficas enseñan las trazas tal como se midieron, también el VSWR y el retardo de grupo, que con él marcado se suavizan siempre al 1 % de los puntos, como el laboratorio. Los valores de la tabla se guardan aunque esté desactivado.
+- **El certificado** (tablas y figuras) sigue usando el VSWR y el retardo de grupo suavizados al 1 %, como el laboratorio.
+
+```yaml
+# procedimientos/acoplador_0_9_9ghz_35db.yaml (extracto)
+barrido:
+  suavizado_activo: true
+  suavizado_lineas:                     # % de los puntos; sin fila, sin suavizado
+    principal: { rl_pct: 1, tl_pct: 0 }
+    acoplamiento: { rl_pct: 0, tl_pct: 2 }
+```
+
+- **Plantillas anteriores:** el suavizado de todas las trazas (`suavizado_pct`) o por traza (`por_traza`, `trazas`) se lee y pasa a las filas de su algoritmo: RL el mayor de S11 y S22, TL el mayor de S21 y S12. Al guardar la plantilla desaparece.
+- **El registro del ensayo** guarda en `barrido` el suavizado con el que se lanzó (`suavizado_activo`, `suavizado_lineas`); la ventana del ensayo lo usa.
+
+![El suavizado por línea de un acoplador (0.18)](capturas/v18/78_suavizado_por_lineas.png)
+
 ## 5. La evaluación
 
-Cada punto del rango de uso se compara con su límite. El rango de uso es el nominal del acoplador dentro de las frecuencias del ensayo. Los límites, en el signo de los parámetros S, con t la tolerancia adicional:
+Cada punto del rango de uso se compara con su límite. El rango de uso es el nominal del acoplador dentro de las frecuencias del ensayo. Los límites, en el signo de los parámetros S, con t_IL, t_C, t_D (dB) y t_V (%) las tolerancias adicionales de la plantilla:
 
 ```
-−(C_max + t) ≤ C_fwd, C_rev ≤ −(C_min − t)        IL_fwd, IL_rev ≥ −(IL_max + t)
-I ≤ −(I_min − t)                                    D ≥ D_min        VSWR ≤ VSWR_max
+−(C_max + t_C) ≤ C_fwd, C_rev ≤ −(C_min − t_C)      IL_fwd, IL_rev ≥ −(IL_max + t_IL)
+I ≤ −(I_min − t_C − t_D)                            D ≥ D_min − t_D
+VSWR ≤ VSWR_max · (1 + t_V/100)
 ```
+
+Con nominal ± tolerancia, C_min = nominal − tolerancia y C_max = nominal + tolerancia. Sin aislamiento declarado, I_min = C_min + D_min.
 
 - **La incertidumbre no se suma al valor medido** (regla de decisión del laboratorio). Un punto que pasa, pero no pasaría con valor ± U, hace que el certificado diga: «No se tiene en cuenta la incertidumbre en la evaluación del cumplimiento de los criterios de aceptación de la pérdida de inserción.» (§6.2).
 - **Entradas del registro (`evaluacion`):** una por criterio, con su `clave`:
@@ -402,27 +509,32 @@ limitaciones:
 
 | EUT | Grupo · modelo | Plantilla | Setup |
 |---|---|---|---|
-| LE9301.001 | `acoplador_2_18ghz_20db` · `acoplador_n_20db` (sin especificación) | `acoplador_2_18ghz_20db` (criterios en la plantilla) | `acoplador_N_18G`, 2 – 18 GHz, 321 puntos |
-| LE9302.001 (ficticio) | `acoplador_0_9_9ghz_35db` · `zgbdc35_93hp` (Mini-Circuits ZGBDC35-93HP+) | `acoplador_0_9_9ghz_35db` (la especificación del modelo, procedimiento ATN-Q-IO-22-181) | `acoplador_N_9G`, 0,9 – 9 GHz, 811 puntos |
+| LE9301.001 | `acopladores_n_2_18ghz` · `acoplador_n_20db` (20 dB ± 1 dB, IL ≤ 1,2 dB, D ≥ 12 dB, VSWR ≤ 1,4985) | `acoplador_2_18ghz_20db` | `acoplador_N_18G`, 2 – 18 GHz, 321 puntos |
+| LE9302.001 (ficticio) | `acopladores_n_0_9_9ghz` · `zgbdc35_93hp` (Mini-Circuits ZGBDC35-93HP+, mínimo y máximo por bandas) | `acoplador_0_9_9ghz_35db` (la especificación del modelo, procedimiento ATN-Q-IO-22-181) | `acoplador_N_9G`, 0,9 – 9 GHz, 811 puntos |
+
+- **Grupos** (0.18): «Acopladores direccionales N, 2 – 18 GHz» y «… 900 MHz – 9 GHz», por rango de frecuencia; el acoplamiento nominal está en cada modelo. Los criterios que la plantilla `acoplador_2_18ghz_20db` daba hasta 0.17 están ahora en su modelo.
 
 - **Puertos libres:** los dos setups los terminan con las cargas del KIT-N-01. Su kit tiene una carga macho y una hembra, y un acoplador con puertos N hembra necesita dos macho: el análisis avisa de que hace falta otra. LOAD-N-01 y LOAD-N-02 siguen en el inventario.
 - **VNA simulado:** el acoplador tiene el acoplamiento nominal y una directividad 9 dB por encima de la mejor declarada. Su pérdida de inserción es el 70 % de la máxima declarada, o 0,15 + 0,12·√f(GHz) dB si no la declara. Los dos ejemplos pasan.
 
 ## 9. Bibliotecas anteriores: `tools/migrar_acopladores.py`
 
-Al cargar una biblioteca, CAL-ELEKTRA avisa en dos casos:
+Al cargar una biblioteca, CAL-ELEKTRA avisa en tres casos:
 
-- su categoría `acoplador` es anterior a 0.16 (especificación escalar) o de 0.16 (sin tolerancias propias de cada equipo): aviso `categoria.anterior`;
-- su plantilla de setup `acoplador_4p` tiene cargas propias: aviso `plantilla_setup.anterior`.
+- su categoría `acoplador` es anterior a 0.16 (especificación escalar), de 0.16 (sin tolerancias propias de cada equipo) o de 0.17 (grupo obligatorio y acoplamiento nominal en el grupo): aviso `categoria.anterior`;
+- su plantilla de setup `acoplador_4p` tiene cargas propias: aviso `plantilla_setup.anterior`;
+- una plantilla de ensayo da valores de la especificación en `criterios_acoplador` (0.16 y 0.17): aviso `plantilla.criterios`.
 
 ```bash
 python tools/migrar_acopladores.py <biblioteca>
 ```
 
-- Copia antes cada fichero que cambia en `<biblioteca>/copia_antes_de_0.17/`.
+- Copia antes cada fichero que cambia en `<biblioteca>/copia_antes_de_0.18/`.
 - La categoría `acoplador` y la plantilla `acoplador_4p` de la biblioteca de ejemplo sustituyen a las suyas.
 - Los setups configurados con esa plantilla pierden `carga_1` y `carga_2`.
-- Un modelo de acoplador sin grupo pasa a «Acopladores <fabricante>».
+- **El acoplamiento nominal de un grupo** pasa a los modelos del grupo que no lo tienen, y el grupo deja de darlo. Un grupo «rango y acoplamiento» pasa a «rango de frecuencia».
+- **Los valores de la especificación de una plantilla de ensayo** pasan a los modelos de su grupo que no los tienen; la plantilla se queda con `tolerancias_adicionales`, y su `tolerancia_adicional_db` única pasa a las de la pérdida de inserción y el acoplamiento.
+- Un modelo de acoplador sin grupo se queda sin grupo (0.18); solo se quita una referencia a un grupo que no existe.
 - Los valores de los modelos (escalares) siguen valiendo: un número es una banda que cubre todo el rango.
 
 ## 10. Lo que se ha tenido en cuenta del procesado del laboratorio
@@ -446,13 +558,14 @@ La regla del punto medio para los valores en frecuencias puntuales, que se tomó
 |---|---|
 | Bandas | `core/bands.py`: `BandValues` (`parse`, `at`, `to_yaml`; bandas sin valor) |
 | Magnitudes, especificación, evaluación, fallos por punto | `procedures/coupler.py`: `coupler_traces`, `CouplerSpecification` (`from_fields`, `limits`, `criteria_lines`, `to_record`, `from_record`, `manufacturer_specification`, `declared_specification`), `evaluate_coupler(…, excluded)`, `coupler_failures`, `coupler_verdict` |
-| Criterios del equipo, la plantilla, el modelo y el grupo | `procedures/engine.py`: `coupler_values` (con `origen`), `manufacturer_values` |
+| Criterios del equipo, el modelo y el grupo; tolerancias adicionales | `procedures/engine.py`: `coupler_values` (con `origen` y `tolerancias_adicionales`), `manufacturer_values`, `template_coupler_values`; `procedures/coupler.py`: `TOLERANCES`, `coupler_tolerances` |
+| Suavizado por línea | `procedures/model.py`: `SweepSettings` (`suavizado_activo`, `suavizado_lineas`, `adopt_legacy`, `line`, `line_smoothing`), `SMOOTHING_LINES`, `smoothing_lines`; `gui/template_widgets.py`: `TraceEditor`; `gui/plots.py`: `shown_vswr`, `shown_delay`, `pair_line` |
 | Comentarios de conformidad | `procedures/conformity.py`: `tolerance_comments`, `limitation_comment`, `uncertainty_comment`, `coupler_uncertainty_parameters`, `cable_uncertainty_parameters` |
 | Certificado | `procedures/coupler_report.py`: `coupler_results`, `figure_list`, `draw_coupler_figures`, `coupler_tables`, `prepare_coupler_certificate`; `procedures/report.py`: `common_context`, `REPORT_TEMPLATES` |
 | Figuras | `procedures/figures.py`: `coupler_figure`, `save_figure` |
 | Puertos libres en las cargas del kit | `setups/model.py`: `Terminations` (`terminaciones`), `ConfiguredSetup.transitions` (`transiciones`), `transition_place`; `setups/paths.py`: `Termination`, `ExpandedSetup.terminations`, `termination_issues`; `catalog/library.py`: `kit_loads` |
 | Limitaciones | `procedures/limitations.py`: `UsageLimitation`, `limitations_of`, `excluded_points`, `with_limitations`, `limitation_proposals`, `apply_limitations` |
-| Especificaciones exportadas | `catalog/specifications.py`: `specifications_document`, `export_specifications` (formato `calelektra/especificaciones@0.3`) |
+| Especificaciones exportadas e importadas | `catalog/specifications.py`: `specifications_document`, `export_specifications` (formato `calelektra/especificaciones@0.3`; la parte RF de un acoplador, `coupler_rf`, `rf_text`), `coupler_values_from_rf` |
 | Migración | `catalog/migration.py`: `migrate_coupler_category`, `coupler_category_outdated`; `tools/migrar_acopladores.py` |
-| GUI | `gui/coupler_spec.py` (`CouplerSpecTable`, `CouplerSpecCard`), `gui/equipment_dialogs.py` (modelo y equipo, «Exportar especificaciones…»), `gui/services_view.py` (EUT), `gui/limitations_dialog.py`, `gui/report_tables.py` (`COUPLER_TABLES`), `gui/plots.py` (`CouplerPlots.directivity`), `gui/setup_editor.py` (transiciones), `gui/setup_diagram.py` (cargas del kit), tarjeta de criterios en `gui/procedures_view.py` |
-| Tests | `tests/test_coupler_tolerances.py`, `tests/test_coupler_certificate.py`, `tests/test_limitations.py`, `tests/test_engine.py`, `tests/test_migration.py` |
+| GUI | `gui/coupler_spec.py` (`CouplerSpecTable` con `COUPLING_MODES`, `CouplerSpecCard`), `gui/equipment_dialogs.py` (modelo y equipo, «Exportar especificaciones…», «Importar especificaciones…»), `gui/services_view.py` (EUT), `gui/limitations_dialog.py`, `gui/report_tables.py` (`COUPLER_TABLES`), `gui/plots.py` (`CouplerPlots.directivity`), `gui/setup_editor.py` (transiciones), `gui/setup_diagram.py` (cargas del kit), tarjeta de criterios en `gui/procedures_view.py` (`COUPLER_TOLERANCE_ROWS`) |
+| Tests | `tests/test_coupler_018.py`, `tests/test_coupler_tolerances.py`, `tests/test_coupler_certificate.py`, `tests/test_limitations.py`, `tests/test_engine.py`, `tests/test_migration.py` |

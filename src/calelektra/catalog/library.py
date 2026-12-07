@@ -217,6 +217,21 @@ class Library:
                 "(docs/20 §9).",
                 template.source_path,
             )
+        spec_keys = {
+            "acoplamiento_min_db", "acoplamiento_max_db", "tolerancia_acoplamiento_db", "perdidas_insercion_max_db",
+            "directividad_min_db", "aislamiento_min_db", "vswr_linea_principal_max", "vswr_acoplados_max",
+        }  # fmt: skip
+        for procedure in self.procedures.values():
+            given = sorted(key for key, value in procedure.coupler_criteria.items() if key in spec_keys and value is not None)
+            if given:
+                self._issue(
+                    Severity.WARNING,
+                    "plantilla.criterios",
+                    f"Plantilla de ensayo «{procedure.id}»: da valores de la especificación del acoplador ({', '.join(given)}); desde "
+                    "0.18 solo da tolerancias adicionales y no se usan. «python tools/migrar_acopladores.py <biblioteca>» los "
+                    "pasa a los modelos de su grupo (docs/20 §9).",
+                    procedure.source_path,
+                )
         category = self.categories.get("acoplador")
         why = coupler_category_outdated(category) if category is not None else None
         if why:
@@ -494,16 +509,21 @@ class Library:
                     self._issue(severity, "equipo.incertidumbre", f"Equipo «{eq.id}»: {message}", eq.source_path, equipment_id=eq.id)
         for eut in self.euts.values():
             owner = f"EUT «{eut.id}»"
-            group = self.groups.get(eut.group_id)
-            if group is None:
+            group = self.groups.get(eut.group_id) if eut.group_id else None
+            model = self.models.get(eut.model_id) if eut.model_id else None
+            if eut.group_id and group is None:
                 self._issue(Severity.ERROR, "eut.grupo", f"{owner}: el grupo «{eut.group_id}» no existe", eut.source_path, equipment_id=eut.id)
                 continue
-            model = self.models.get(eut.model_id) if eut.model_id else None
+            if group is None and model is None:  # a model without group (a directional coupler) gives its category
+                self._issue(
+                    Severity.ERROR, "eut.grupo", f"{owner}: sin grupo, hace falta su modelo del catálogo", eut.source_path, equipment_id=eut.id
+                )
+                continue
             if eut.model_id and model is None:
                 self._issue(Severity.ERROR, "eut.modelo", f"{owner}: el modelo «{eut.model_id}» no existe", eut.source_path, equipment_id=eut.id)
-            elif model is not None and model.group_id != group.id:
+            elif model is not None and group is not None and model.group_id != group.id:
                 self._issue(Severity.WARNING, "eut.modelo", f"{owner}: el modelo «{model.id}» no es del grupo «{group.id}»", eut.source_path, equipment_id=eut.id)
-            category = self.categories.get(group.category)
+            category = self.categories.get(group.category if group is not None else model.category)
             if category is not None:
                 self.load_issues.extend(validate_values(category.fields, eut.values, "eut", owner, str(eut.source_path)))
                 resolved = resolved_fields(category, model, eut, group)  # without a model, it gives what a model gives
@@ -588,7 +608,10 @@ class Library:
     def group_of(self, item: Equipment | EquipmentModel) -> EquipmentGroup | None:
         """The group of a model, of an equipment (that of its model) or of an EUT (its own)."""
         if isinstance(item, Eut):
-            return self.groups.get(item.group_id)
+            if item.group_id:
+                return self.groups.get(item.group_id)
+            model = self.model_of(item)  # an EUT without group: that of its model, if it has one
+            return self.groups.get(model.group_id) if model is not None and model.group_id else None
         model = item if isinstance(item, EquipmentModel) else self.model_of(item)
         return self.groups.get(model.group_id) if model is not None and model.group_id else None
 

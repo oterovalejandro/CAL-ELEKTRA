@@ -304,6 +304,7 @@ def coupler_captures(window: MainWindow, library: Library, out: Path) -> None:
     grab(dialog, out / "62_limitaciones.png")
     dialog.close()
     coupler_captures_17(window, library, out, record)
+    coupler_captures_18(window, library, out)
 
 
 def _scroll_to(widget, area: QScrollArea) -> None:
@@ -341,6 +342,33 @@ def coupler_captures_17(window: MainWindow, library: Library, out: Path, record)
     test.tabs.setCurrentWidget(test.plots)
     test.plots.coupler.mode.setCurrentIndex(test.plots.coupler.mode.findData("vswr_db"))
     grab(window, out / "75_acoplador_directividad.png")
+
+
+def coupler_captures_18(window: MainWindow, library: Library, out: Path) -> None:
+    """0.18 (docs/20): the coupling as nominal ± tolerance, the additional tolerances of a template and the smoothing
+    per line of the coupler."""
+    model = ModelDialog(library, library.models["acoplador_n_20db"], parent=window)
+    model.resize(1100, 860)
+    model.show()
+    _scroll_to(model.coupler_card, model.fields_holder.parentWidget().parentWidget())
+    grab(model, out / "76_modelo_nominal_tolerancia.png")
+    model.close()
+    window.show_section("procedimientos")
+    view = window.procedures_view
+    view.reload(select="acoplador_0_9_9ghz_35db")
+    editor = view.editor
+    editor.coupler_tolerances["acoplamiento_db"].setValue(0.5)
+    editor.coupler_tolerances["vswr_pct"].setValue(5)
+    editor.refresh_check()
+    scroll = editor.parentWidget().parentWidget()
+    _scroll_to(editor.coupler_card, scroll)
+    grab(window, out / "77_plantilla_tolerancias_adicionales.png")
+    editor.traces.table.item(0, 0).setText("1")
+    editor.traces.table.item(1, 1).setText("2")
+    _scroll_to(editor.traces, scroll)
+    grab(window, out / "78_suavizado_por_lineas.png")
+    view._set_dirty(False)
+    scroll.verticalScrollBar().setValue(0)
 
 
 def main() -> None:

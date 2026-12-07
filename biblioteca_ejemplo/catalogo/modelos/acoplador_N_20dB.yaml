@@ -1,11 +1,19 @@
 # Acoplador direccional genérico de 20 dB con conectores N hembra (valores de ejemplo).
+# La especificación es nominal ± tolerancia (20 dB ± 1 dB); hasta 0.17 la daba la
+# plantilla de ensayo, que desde 0.18 solo añade tolerancias.
 formato: calelektra/modelo@0.3
 id: acoplador_n_20db
 categoria: acoplador
-grupo: acoplador_2_18ghz_20db
+grupo: acopladores_n_2_18ghz
 fabricante: Genérico
 modelo: Acoplador direccional 20 dB, 2 – 18 GHz
 campos:
+  acoplamiento_nominal_db: 20
+  tolerancia_acoplamiento_db: 1
+  perdidas_insercion_max_db: 1.2
+  directividad_min_db: 12
+  vswr_linea_principal_max: 1.4985      # RL 14 dB
+  vswr_acoplados_max: 1.4985
   conector_entrada: { familia: N, genero: hembra }
   conector_salida: { familia: N, genero: hembra }
   conector_acoplado: { familia: N, genero: hembra }

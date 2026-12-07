@@ -28,12 +28,14 @@ frequency of its band):
 coupling window (minimum and maximum, or nominal ± tolerance), maximum insertion
 loss, minimum directivity, minimum isolation (by default the minimum coupling
 plus the minimum directivity, as the certificates of the laboratory), maximum
-VSWR of the main line and of the coupled ports. A tolerance of the test template
-widens the coupling, the insertion loss and the isolation. In the sign of the
-S-parameters (dB, negative):
+VSWR of the main line and of the coupled lines. The test template only adds
+tolerances on the extreme values (0.18): t_IL, t_C and t_D in dB and t_VSWR in %,
+whether the coupling is given as minimum and maximum or as nominal ± tolerance.
+In the sign of the S-parameters (dB, negative):
 
-    −(C_max + t) ≤ C_fwd, C_rev ≤ −(C_min − t)     IL_fwd, IL_rev ≥ −(IL_max + t)
-    I ≤ −(I_min − t)                                 D ≥ D_min       VSWR ≤ VSWR_max
+    −(C_max + t_C) ≤ C_fwd, C_rev ≤ −(C_min − t_C)        IL_fwd, IL_rev ≥ −(IL_max + t_IL)
+    I ≤ −(I_min − t_C − t_D)                                D ≥ D_min − t_D
+    VSWR ≤ VSWR_max · (1 + t_VSWR/100)
 
 Each point of the frequency range of use (the nominal range of the coupler,
 inside the frequencies of the test) is compared with its limit; the margin is
@@ -248,7 +250,28 @@ SPEC_FIELDS = {
     "vswr_acoplados_max": "vswr_coupled_max",
 }
 COUPLER_FIELDS = ("acoplamiento_nominal_db", *SPEC_FIELDS, "perdidas_retorno_min_db")
-EXTRA_TOLERANCE = "tolerancia_adicional_db"  # of the test template: widens the coupling, the IL and the isolation
+EXTRA_TOLERANCE = "tolerancia_adicional_db"  # before 0.18: one tolerance of the template on the coupling, the IL and the isolation
+TOLERANCES_KEY = "tolerancias_adicionales"  # of the test template (0.18): on the extreme values of the specification
+TOLERANCES = {  # key → (the quantity, with its article; unit)
+    "perdida_insercion_db": ("la pérdida de inserción", "dB"),
+    "acoplamiento_db": ("el acoplamiento", "dB"),
+    "directividad_db": ("la directividad", "dB"),
+    "vswr_pct": ("el VSWR", "%"),
+}
+
+
+def coupler_tolerances(criteria: Mapping[str, Any] | None) -> dict[str, float]:
+    """The additional tolerances of a template (or of a record): those of 0.18, or the single one of 0.16 – 0.17
+    (``tolerancia_adicional_db``: on the coupling and the insertion loss, so on the isolation too)."""
+    criteria = criteria or {}
+    found = {key: 0.0 for key in TOLERANCES}
+    legacy = criteria.get(EXTRA_TOLERANCE)
+    if legacy:
+        found["perdida_insercion_db"] = found["acoplamiento_db"] = float(legacy)
+    for key, value in (criteria.get(TOLERANCES_KEY) or {}).items():
+        if key in found and value is not None:
+            found[key] = float(value)
+    return found
 ORIGIN_KEY = "origen"  # where each value comes from: equipo (own tolerance), plantilla, modelo or grupo
 MANUFACTURER_KEY = "fabricante"  # the specification of the manufacturer (model or group), when the criteria differ
 
@@ -277,15 +300,20 @@ class CouplerSpecification:
     isolation_min: BandValues | None = None
     vswr_main_max: BandValues | None = None
     vswr_coupled_max: BandValues | None = None
-    extra_tolerance_db: float = 0.0
+    tolerances: dict[str, float] = field(default_factory=lambda: {key: 0.0 for key in TOLERANCES})  # of the template
     nominal_range: FrequencyRange | None = None  # where it is evaluated
     problems: list[str] = field(default_factory=list)
     origin: dict[str, str] = field(default_factory=dict)  # key → equipo | plantilla | modelo | grupo
     manufacturer: dict[str, Any] = field(default_factory=dict)  # the values of the model or the group (key → YAML)
 
     @classmethod
-    def from_fields(cls, fields: Mapping[str, Any], extra_tolerance_db: float | None = None, nominal_range: FrequencyRange | None = None) -> CouplerSpecification:
-        spec = cls(extra_tolerance_db=float(extra_tolerance_db or 0.0), nominal_range=nominal_range)
+    def from_fields(
+        cls, fields: Mapping[str, Any], tolerances: Mapping[str, float] | float | None = None, nominal_range: FrequencyRange | None = None
+    ) -> CouplerSpecification:
+        """``tolerances``: the additional ones of the template (a number: the single one of 0.16 – 0.17)."""
+        if not isinstance(tolerances, Mapping):
+            tolerances = coupler_tolerances({EXTRA_TOLERANCE: tolerances})
+        spec = cls(tolerances={**{key: 0.0 for key in TOLERANCES}, **{k: float(v or 0.0) for k, v in tolerances.items()}}, nominal_range=nominal_range)
         nominal = fields.get("acoplamiento_nominal_db")
         spec.nominal_coupling = float(nominal) if nominal is not None else None
         for key, attribute in SPEC_FIELDS.items():
@@ -338,7 +366,8 @@ class CouplerSpecification:
         """Limits at each frequency, in the sign of the S-parameters (dB) and in VSWR; NaN where there is none."""
         f = np.asarray(frequencies, dtype=float)
         nan = np.full(len(f), np.nan)
-        t = self.extra_tolerance_db
+        t_il, t_c, t_d = (self.tolerances.get(key, 0.0) for key in ("perdida_insercion_db", "acoplamiento_db", "directividad_db"))
+        factor = 1 + self.tolerances.get("vswr_pct", 0.0) / 100
 
         def at(bands: BandValues | None) -> np.ndarray:
             return bands.at(f) if bands is not None else nan.copy()
@@ -346,13 +375,13 @@ class CouplerSpecification:
         low, high = self.coupling_window()
         isolation = self.isolation_limit()
         out = {
-            "cpl_low": -(at(high) + t),  # the coupling Fwd / Rev (S21) ≥ this
-            "cpl_high": -(at(low) - t),  # … and ≤ this
-            "il_low": -(at(self.insertion_loss_max) + t),
-            "iso_high": -(at(isolation) - t),
-            "dir_low": at(self.directivity_min),
-            "vswr_main": at(self.vswr_main_max),
-            "vswr_coupled": at(self.vswr_coupled_max),
+            "cpl_low": -(at(high) + t_c),  # the coupling Fwd / Rev (S21) ≥ this
+            "cpl_high": -(at(low) - t_c),  # … and ≤ this
+            "il_low": -(at(self.insertion_loss_max) + t_il),
+            "iso_high": -(at(isolation) - t_c - t_d),  # isolation = coupling + directivity
+            "dir_low": at(self.directivity_min) - t_d,
+            "vswr_main": at(self.vswr_main_max) * factor,
+            "vswr_coupled": at(self.vswr_coupled_max) * factor,
         }
         outside = ~self.inside(f)
         for values in out.values():
@@ -382,12 +411,26 @@ class CouplerSpecification:
         if self.vswr_main_max is not None:
             vswr.append(f"Línea principal (entrada/salida): {_vswr_text(self.vswr_main_max, span)}")
         if self.vswr_coupled_max is not None:
-            vswr.append(f"Puertos acoplados: {_vswr_text(self.vswr_coupled_max, span)}")
+            vswr.append(f"Líneas acopladas: {_vswr_text(self.vswr_coupled_max, span)}")
         if vswr:
             found.append(("VSWR máximo", vswr))
-        if self.extra_tolerance_db:
-            found.append(("Tolerancia adicional", [f"{_n(self.extra_tolerance_db)} dB sobre el acoplamiento, la pérdida de inserción y el aislamiento"]))
+        extra = self.tolerance_texts()
+        if extra:
+            found.append(("Tolerancias adicionales", extra))
         return found
+
+    @property
+    def has_tolerances(self) -> bool:
+        return any(value for value in self.tolerances.values())
+
+    def tolerance_texts(self) -> list[str]:
+        """«0.5 dB sobre el acoplamiento», «5 % sobre el VSWR»: the additional tolerances of the template."""
+        texts = []
+        for key, (name, unit) in TOLERANCES.items():
+            value = self.tolerances.get(key, 0.0)
+            if value:
+                texts.append(f"{_n(value)} {unit} sobre {name}")
+        return texts
 
     def describe(self) -> str:
         return "; ".join(f"{name}: {', '.join(lines)}" for name, lines in self.criteria_lines())
@@ -399,13 +442,13 @@ class CouplerSpecification:
         for key, attribute in SPEC_FIELDS.items():
             value = getattr(self, attribute)
             data[key] = value.to_yaml() if value is not None else None
-        if self.extra_tolerance_db:
-            data[EXTRA_TOLERANCE] = self.extra_tolerance_db
+        if self.has_tolerances:
+            data[TOLERANCES_KEY] = {key: value for key, value in self.tolerances.items() if value}
         if self.nominal_range is not None:
             data["rango_hz"] = [self.nominal_range.start, self.nominal_range.stop]
         if self.origin:
             data[ORIGIN_KEY] = dict(self.origin)
-        if any(where in ("equipo", "plantilla") for where in self.origin.values()) or self.extra_tolerance_db:
+        if any(where in ("equipo", "plantilla") for where in self.origin.values()) or self.has_tolerances:
             data[MANUFACTURER_KEY] = {key: value for key, value in self.manufacturer.items() if key in SPEC_FIELDS and value is not None}
         return {key: value for key, value in data.items() if value is not None}
 
@@ -430,14 +473,14 @@ class CouplerSpecification:
                 fields[f"{key}_min_db"] = value
             elif key == "perdidas_retorno":
                 fields["perdidas_retorno_min_db"] = value
-        spec = cls.from_fields(fields, data.get(EXTRA_TOLERANCE), nominal_range)
+        spec = cls.from_fields(fields, coupler_tolerances(data), nominal_range)
         spec.origin = dict(data.get(ORIGIN_KEY) or {})
         spec.manufacturer = dict(data.get(MANUFACTURER_KEY) or {})
         return spec
 
     def manufacturer_specification(self) -> CouplerSpecification | None:
         """The specification of the manufacturer, when the criteria are not it (own tolerances, template, tolerance)."""
-        if not self.manufacturer and not self.extra_tolerance_db:
+        if not self.manufacturer and not self.has_tolerances:
             return None
         values = dict(self.manufacturer) | {"acoplamiento_nominal_db": self.nominal_coupling}
         return CouplerSpecification.from_fields(values, None, self.nominal_range)
@@ -448,7 +491,7 @@ class CouplerSpecification:
         manufacturer = self.manufacturer_specification()
         if manufacturer is None:
             return self
-        declared = replace(self, extra_tolerance_db=0.0, problems=[], origin=dict(self.origin), manufacturer=dict(self.manufacturer))
+        declared = replace(self, tolerances={key: 0.0 for key in TOLERANCES}, problems=[], origin=dict(self.origin), manufacturer=dict(self.manufacturer))
         for attribute in SPEC_FIELDS.values():
             if getattr(manufacturer, attribute) is not None:
                 setattr(declared, attribute, getattr(manufacturer, attribute))
@@ -536,7 +579,7 @@ class Criterion:
 
 CRITERIA = (
     Criterion("vswr_linea_principal", "VSWR de la línea principal", "", (("In", "vswr_in"), ("Out", "vswr_out")), ("vswr_main",), "maximo"),
-    Criterion("vswr_acoplados", "VSWR de los puertos acoplados", "", (("Coupl. Fwd", "vswr_cpl_fwd"), ("Coupl. Rev", "vswr_cpl_rev")), ("vswr_coupled",), "maximo"),
+    Criterion("vswr_acoplados", "VSWR de las líneas acopladas", "", (("Coupl. Fwd", "vswr_cpl_fwd"), ("Coupl. Rev", "vswr_cpl_rev")), ("vswr_coupled",), "maximo"),
     Criterion("perdida_insercion", "Pérdida de inserción", "dB", (("Fwd", "il_fwd"), ("Rev", "il_rev")), ("il_low",), "minimo"),
     Criterion("acoplamiento", "Acoplamiento", "dB", (("Fwd", "cpl_fwd"), ("Rev", "cpl_rev")), ("cpl_low", "cpl_high"), "ventana"),
     Criterion("aislamiento", "Aislamiento (acoplamiento + directividad)", "dB", (("I", "iso"),), ("iso_high",), "maximo"),
@@ -673,12 +716,13 @@ def coupler_failures(frequencies: np.ndarray, traces: Mapping[str, CouplerTrace]
 def _criterion_text(spec: CouplerSpecification, key: str) -> str:
     """The criterion of an entry, as the certificate writes it."""
     if key.startswith("vswr"):
-        start = "Línea principal" if key == "vswr_linea_principal" else "Puertos acoplados"
+        start = "Línea principal" if key == "vswr_linea_principal" else "Líneas acopladas"
         lines = [line for name, lines in spec.criteria_lines() if name == "VSWR máximo" for line in lines if line.startswith(start)]
         return "; ".join(line.split(": ", 1)[-1] for line in lines)
     text = "; ".join(", ".join(lines) for name, lines in spec.criteria_lines() if _matches(name, key))
     if not text and key == "aislamiento" and spec.isolation_limit() is not None:
-        return "acoplamiento mínimo + directividad mínima" + (f" − {_n(spec.extra_tolerance_db)} dB" if spec.extra_tolerance_db else "")
+        t = spec.tolerances.get("acoplamiento_db", 0.0) + spec.tolerances.get("directividad_db", 0.0)
+        return "acoplamiento mínimo + directividad mínima" + (f" − {_n(t)} dB" if t else "")
     return text
 
 

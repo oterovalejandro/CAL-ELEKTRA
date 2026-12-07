@@ -527,16 +527,15 @@ class ImportRunner(ProcedureRunner):
             "ifbw": format_frequency(sweep.if_bandwidth, decimal="."),
             "potencia_dbm": sweep.power_dbm,
             "promedios": sweep.averages,
-            "suavizado_visualizacion_pct": sweep.smoothing_pct,
-            "por_traza": sweep.per_trace,
+            "suavizado_activo": sweep.smoothing_enabled,
             "origen": "ficheros importados" + ("" if same else " (no son las frecuencias del hardware setup)") + "; IFBW, potencia y promedios: los de la plantilla",
         }
         if mode == "lineal" and len(f) > 1:
             record["paso"] = format_frequency(f[1] - f[0], decimal=".")
         if same and plan_f is not None and plan_f.list_path is not None:
             record["lista"] = self._keep_file(plan_f.list_path, "listas")
-        if sweep.per_trace:
-            record["trazas"] = self._trace_settings()
+        if sweep.smoothing_enabled and sweep.lines:
+            record["suavizado_lineas"] = self._trace_settings()
         return record
 
     def _comments(self, extra: list[str]) -> list[str]:

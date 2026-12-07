@@ -57,7 +57,7 @@ def test_certificate_of_the_example_coupler(library, tmp_path):
         "0.20 dB máximo a 900 MHz", "0.25 dB máximo en el rango 900 MHz a 6000 MHz", "0.30 dB máximo en el rango 6000 MHz a 9000 MHz",
     ]  # fmt: skip
     assert criteria["VSWR máximo"] == [
-        "Línea principal (entrada/salida): ≤ 1.50:1", "Puertos acoplados: ≤ 1.43:1 (900-6000 MHz) y ≤ 1.50:1 (6000-9000 MHz)",
+        "Línea principal (entrada/salida): ≤ 1.50:1", "Líneas acopladas: ≤ 1.43:1 (900-6000 MHz) y ≤ 1.50:1 (6000-9000 MHz)",
     ]  # fmt: skip
     comments = context["comentarios"]
     directivity = next(comment for comment in comments if comment.startswith("La directividad"))

@@ -86,13 +86,19 @@ def test_setup_analysis_checks_the_frequencies(library):
 def test_trace_settings_inherit_from_all_traces():
     # IFBW and averaging are those of all the traces: the per-trace ones of earlier versions are read and dropped
     sweep = SweepSettings(ifbw="1 kHz", promedios=2, suavizado_pct=0, por_traza=True, trazas={"S21": {"ifbw": "100 Hz"}, "S11": {"suavizado_pct": 5}})
+    # the smoothing per S-parameter of before 0.18: the RL and TL columns of the lines of the algorithm
+    sweep.adopt_legacy("vna_2_puertos")
     assert sweep.trace("S21") == (1e3, 2, 0.0)
-    assert sweep.trace("S11") == (1e3, 2, 5.0)
-    assert sweep.trace("S22") == (1e3, 2, 0.0)
-    assert sweep.smoothing(("S11", "S21", "S12", "S22")) == {"S11": 5.0}
-    assert set(sweep.traces) == {"S11"} and sweep.model_dump(by_alias=True)["trazas"] == {"S11": {"suavizado_pct": 5.0}}
-    sweep.per_trace = False
-    assert sweep.trace("S11") == (1e3, 2, 0.0)  # per-trace values are kept but not used
+    assert sweep.trace("S11") == (1e3, 2, 5.0) and sweep.trace("S22") == (1e3, 2, 5.0)
+    assert sweep.smoothing(("S11", "S21", "S12", "S22")) == {"S11": 5.0, "S22": 5.0}
+    dumped = sweep.model_dump(by_alias=True)
+    assert dumped["suavizado_lineas"] == {"dut": {"rl_pct": 5.0, "tl_pct": 0.0}} and "trazas" not in dumped and "suavizado_pct" not in dumped
+    sweep.smoothing_enabled = False
+    assert sweep.trace("S11") == (1e3, 2, 0.0) and sweep.line_smoothing("vna_2_puertos") == {}  # the smoothing off
+    # a coupler: the main line, the coupling lines and the isolation
+    old = SweepSettings(suavizado_pct=2)
+    old.adopt_legacy("vna_acoplador")
+    assert set(old.lines) == {"principal", "acoplamiento", "aislamiento"} and old.line("aislamiento") == (2.0, 2.0)
 
 
 def test_templates_of_earlier_versions_load():

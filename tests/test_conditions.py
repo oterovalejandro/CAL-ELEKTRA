@@ -168,8 +168,8 @@ def test_package_keeps_all_the_information_of_the_test(library, tmp_path):
     assert "PENDIENTES: no se ha cargado el fichero de la sonda TPH" in summary and "Estado: PENDIENTE" in summary
     assert setup["setup"]["id"] == record.setup["id"] and {e["id"] for e in setup["equipos"]} >= {"VNA-01", "LE9101.002"}
     assert template["id"] == "cable_292_mascara" and template["hardware_setup"] == record.setup["id"]
-    # the traces as measured: the display smoothing of the template (S11, S22: 1 %) is not applied
-    assert template["barrido"]["trazas"]["S11"]["suavizado_pct"] == 1
+    # the traces as measured: the display smoothing of the template (RL: 1 %) is not applied
+    assert template["barrido"]["suavizado_lineas"]["dut"] == {"rl_pct": 1.0, "tl_pct": 0.0}
     path = tmp_path / "medida.s2p"
     path.write_text(s2p)
     assert np.allclose(read_touchstone(path).s, result.data["DUT"], rtol=1e-6, atol=1e-9)

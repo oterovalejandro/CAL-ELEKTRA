@@ -198,9 +198,9 @@ def migrate_cable_categories(root: str | Path, category_file: str | Path | None 
     return CableMigration(Path(root), Path(category_file)).run()
 
 
-# ── directional couplers (0.17) ─────────────────────────────────────────────
+# ── directional couplers (0.17 and 0.18) ────────────────────────────────────
 COUPLER_CATEGORY = "acoplador"
-COUPLER_BACKUP_FOLDER = "copia_antes_de_0.17"
+COUPLER_BACKUP_FOLDER = "copia_antes_de_0.18"
 COUPLER_MARKERS = ("acoplamiento_min_db", "vswr_linea_principal_max")  # fields of the specification by bands (0.16)
 
 
@@ -211,6 +211,9 @@ def coupler_category_outdated(category: Any) -> str | None:
         return "su especificación no admite bandas de frecuencia (es anterior a la versión 0.16)"
     if any(fields[key].level not in ("ambos", "equipo") for key in COUPLER_MARKERS):
         return "cada equipo no puede tener sus tolerancias propias (es de la versión 0.16)"
+    nominal = fields.get("acoplamiento_nominal_db")
+    if getattr(category, "group_required", False) or (nominal is not None and nominal.level == "grupo"):
+        return "sus modelos deben ir en un grupo y el acoplamiento nominal es del grupo (es de la versión 0.17)"
     return None
 
 
@@ -219,9 +222,10 @@ OLD_LOAD_ROLES = ("carga_1", "carga_2")  # the loads of the setups of couplers b
 
 
 class CouplerMigration:
-    """The category ``acoplador`` of the example replaces that of the library; a model without group gets one; the
-    setup template ``acoplador_4p`` with loads is replaced (the free ports go on the loads of the kit) and its setups
-    lose their loads."""
+    """The category ``acoplador`` of the example replaces that of the library (a model may have no group since 0.18);
+    the setup template ``acoplador_4p`` with loads is replaced (the free ports go on the loads of the kit) and its
+    setups lose their loads; the nominal coupling of the groups and the values of the specification that the test
+    templates gave go to the models (0.18)."""
 
     def __init__(self, root: Path, category_file: Path, template_file: Path | None = None):
         self.root = Path(root)
@@ -245,62 +249,106 @@ class CouplerMigration:
     def needed(self) -> bool:
         if self.template_file is not None and self._template_path() is not None:
             return True
-        return self._category_needed()
+        return self._category_needed() or bool(self._group_values()) or bool(self._template_values())
+
+    # ── 0.18: the nominal coupling and the specification are of the models ──
+    SPEC_KEYS = (
+        "acoplamiento_min_db", "acoplamiento_max_db", "tolerancia_acoplamiento_db", "perdidas_insercion_max_db",
+        "directividad_min_db", "aislamiento_min_db", "vswr_linea_principal_max", "vswr_acoplados_max",
+    )  # fmt: skip
+
+    def _group_values(self) -> dict[Path, dict[str, Any]]:
+        """Groups of couplers that give the nominal coupling (before 0.18): path → their data."""
+        found = {}
+        for path in sorted((self.root / "catalogo" / "grupos").glob("*.yaml")):
+            data = _load(path)
+            if data.get("categoria") == COUPLER_CATEGORY and "acoplamiento_nominal_db" in (data.get("campos") or {}):
+                found[path] = data
+        return found
+
+    def _template_values(self) -> dict[Path, dict[str, Any]]:
+        """Test templates that give values of the specification of a coupler or the single tolerance of 0.16 – 0.17."""
+        found = {}
+        for path in sorted((self.root / "procedimientos").glob("*.yaml")):
+            data = _load(path)
+            criteria = data.get("criterios_acoplador") or {}
+            if any(key in criteria for key in (*self.SPEC_KEYS, "tolerancia_adicional_db")):
+                found[path] = data
+        return found
+
+    def _to_models(self, group_id: str | None, values: dict[str, Any], what: str) -> None:
+        """Values of a group or a template to the models of the group that do not give them."""
+        for path in sorted((self.root / "catalogo" / "modelos").glob("*.yaml")):
+            data = _load(path)
+            if data.get("categoria") != COUPLER_CATEGORY or not group_id or data.get("grupo") != group_id:
+                continue
+            fields = dict(data.get("campos") or {})
+            added = {key: value for key, value in values.items() if fields.get(key) is None and value is not None}
+            if not added:
+                continue
+            self._backup(path)
+            data["campos"] = {**fields, **added}
+            dump_yaml(data, path, header=f"Migrado a los acopladores de 0.18: {what}")
+            self.done.append(f"{path.relative_to(self.root)}: {', '.join(added)} ({what})")
+
+    def _specification_to_models(self) -> None:
+        for path, data in self._group_values().items():
+            fields = dict(data.get("campos") or {})
+            self._to_models(str(data.get("id")), {"acoplamiento_nominal_db": fields.pop("acoplamiento_nominal_db")}, "acoplamiento nominal de su grupo")
+            self._backup(path)
+            data["campos"] = fields
+            if data.get("criterio") == "rango y acoplamiento":
+                data["criterio"] = "rango de frecuencia"
+            dump_yaml(data, path, header="Migrado a los acopladores de 0.18: el acoplamiento nominal es de cada modelo")
+            self.done.append(f"{path.relative_to(self.root)}: sin acoplamiento nominal (pasa a sus modelos)")
+        for path, data in self._template_values().items():
+            criteria = dict(data.get("criterios_acoplador") or {})
+            values = {key: criteria.pop(key) for key in self.SPEC_KEYS if key in criteria}
+            if values:
+                self._to_models(data.get("grupo"), values, f"criterios de la plantilla de ensayo «{data.get('id')}»")
+            legacy = criteria.pop("tolerancia_adicional_db", None)
+            tolerances = dict(criteria.get("tolerancias_adicionales") or {})
+            if legacy:
+                tolerances.setdefault("perdida_insercion_db", legacy)
+                tolerances.setdefault("acoplamiento_db", legacy)
+            criteria["tolerancias_adicionales"] = tolerances
+            self._backup(path)
+            data["criterios_acoplador"] = criteria
+            dump_yaml(data, path, header="Migrado a los acopladores de 0.18: la plantilla solo da tolerancias adicionales")
+            self.done.append(f"{path.relative_to(self.root)}: solo tolerancias adicionales (los valores, a los modelos de su grupo)")
 
     def _category_needed(self) -> bool:
         path = self.root / "catalogo" / "categorias" / f"{COUPLER_CATEGORY}.yaml"
         if not path.is_file():
             return False
-        fields = _load(path).get("campos") or {}
+        data = _load(path)
+        fields = data.get("campos") or {}
         levels = [str((fields.get(key) or {}).get("nivel", "ambos")) if isinstance(fields.get(key), dict) else "" for key in COUPLER_MARKERS]
-        return any(key not in fields for key in COUPLER_MARKERS) or any(level not in ("ambos", "equipo") for level in levels)
+        nominal = fields.get("acoplamiento_nominal_db")
+        old_group = bool(data.get("requiere_grupo")) or (isinstance(nominal, dict) and nominal.get("nivel") == "grupo")
+        return any(key not in fields for key in COUPLER_MARKERS) or any(level not in ("ambos", "equipo") for level in levels) or old_group
 
     def run(self) -> list[str]:
         if not self.needed():
             return []
         self._setups()
+        self._specification_to_models()
         if not self._category_needed():
             return self.done
         target = self.root / "catalogo" / "categorias" / f"{COUPLER_CATEGORY}.yaml"
         self._backup(target)
         shutil.copy2(self.category_file, target)
-        self.done.append(f"{target.relative_to(self.root)}: categoría «Acoplador direccional» de 0.17 (especificación por bandas)")
-        groups = {str(_load(p).get("id")): p for p in (self.root / "catalogo" / "grupos").glob("*.yaml")}
-        created: dict[str, dict[str, Any]] = {}
+        self.done.append(f"{target.relative_to(self.root)}: categoría «Acoplador direccional» de 0.18 (especificación por bandas, grupo opcional)")
+        # since 0.18 a coupler needs no group: only a reference to a group that does not exist is dropped
+        groups = {str(_load(p).get("id")) for p in (self.root / "catalogo" / "grupos").glob("*.yaml")}
         for path in sorted((self.root / "catalogo" / "modelos").glob("*.yaml")):
             data = _load(path)
-            if data.get("categoria") != COUPLER_CATEGORY or (data.get("grupo") and data["grupo"] in groups):
+            if data.get("categoria") != COUPLER_CATEGORY or not data.get("grupo") or data["grupo"] in groups:
                 continue
-            manufacturer = str(data.get("fabricante") or "Genérico")
-            group_id = f"acopladores_{_slug(manufacturer)}"
-            group = created.setdefault(
-                group_id,
-                {
-                    "formato": "calelektra/grupo@0.3",
-                    "id": group_id,
-                    "nombre": f"Acopladores {manufacturer}",
-                    "categoria": COUPLER_CATEGORY,
-                    "fabricante": manufacturer,
-                    "criterio": "rango y acoplamiento",
-                    "descripcion": "Creado al migrar los acopladores (0.17): revise qué modelos son de la misma familia.",
-                    "conectores": [],
-                },
-            )
-            for key in ("conector_entrada", "conector_salida", "conector_acoplado", "conector_aislado"):
-                connector = (data.get("campos") or {}).get(key)
-                family = connector.get("familia") if isinstance(connector, dict) else None
-                if family and family not in group["conectores"]:
-                    group["conectores"].append(family)
             self._backup(path)
-            data["grupo"] = group_id
-            dump_yaml(data, path, header="Migrado a los acopladores de 0.17: en un grupo")
-            self.done.append(f"{path.relative_to(self.root)}: en el grupo «{group['nombre']}»")
-        for group_id, group in created.items():
-            if group_id in groups:
-                continue
-            path = self.root / "catalogo" / "grupos" / f"{group_id}.yaml"
-            dump_yaml(group, path, header="Grupo creado al migrar los acopladores (0.17)")
-            self.done.append(f"{path.relative_to(self.root)}: grupo creado para sus modelos")
+            missing = data.pop("grupo")
+            dump_yaml(data, path, header="Migrado a los acopladores de 0.18: sin grupo")
+            self.done.append(f"{path.relative_to(self.root)}: sin grupo (el grupo «{missing}» no existe)")
         return self.done
 
     def _setups(self) -> None:
@@ -323,7 +371,7 @@ class CouplerMigration:
 
 
 def migrate_coupler_category(root: str | Path, category_file: str | Path | None = None, template_file: str | Path | None = None) -> list[str]:
-    """Bring the directional couplers of a library to 0.17 (``docs/20`` §9); the category and the setup template
+    """Bring the directional couplers of a library to 0.18 (``docs/20`` §9); the category and the setup template
     are those of the example library unless given."""
     from calelektra.gui.app import EXAMPLE_LIBRARY
 

@@ -43,6 +43,7 @@ from calelektra.core.networks import (
     gamma_to_impedance,
     group_delay,
     smoothed,
+    step_delay,
 )
 from calelektra.core.touchstone import TouchstoneError, read_touchstone
 from calelektra.core.units import UnitError, parse_frequency
@@ -121,13 +122,30 @@ def _template_smoothing(mode: str, reflection: bool) -> bool:
     return not (mode == "retardo" or (mode == "vswr_db" and reflection))
 
 
-def smoothing_tip(smoothing: dict[str, float]) -> str:
+def smoothing_tip(smoothing: dict, fixed: bool = True) -> str:
+    if not fixed:
+        return "La plantilla de ensayo desactiva el suavizado: las trazas se muestran tal como se midieron, el VSWR y el retardo también"
     template = (
         "Suavizado de la plantilla de ensayo: solo cambia la visualización, no los datos"
         if smoothing
         else "La plantilla de ensayo no define suavizado (ajustes de trazas)"
     )
     return f"{template}. {FIXED_SMOOTHING}"
+
+
+def shown_vswr(
+    gamma_magnitude: np.ndarray, u_db: np.ndarray | None, fixed: bool = True
+) -> tuple[np.ndarray, tuple[np.ndarray, np.ndarray] | None]:
+    """The VSWR as the charts show it: averaged over 1 % of the points, or as measured with the smoothing off."""
+    if fixed:
+        return smoothed_vswr(gamma_magnitude, u_db)
+    y = vswr(gamma_magnitude)
+    return y, (vswr_band(gamma_magnitude, u_db) if u_db is not None else None)
+
+
+def shown_delay(frequencies: np.ndarray, values: np.ndarray, fixed: bool = True) -> np.ndarray:
+    """The group delay (s): averaged over 1 % of the points, or between consecutive points with the smoothing off."""
+    return group_delay(frequencies, values) if fixed else step_delay(frequencies, values)
 
 
 def band_segments(y: np.ndarray, u: np.ndarray, wrap: bool = False) -> list[slice]:
@@ -186,6 +204,7 @@ class SParameterPlot(QWidget):
         self.visible: dict[str, bool] = {}
         self.limits: list[SpecCurve] = []
         self.smoothing: dict[str, float] = {}  # trace (S11…) → % of the points; display only
+        self.fixed_smoothing = True  # the VSWR and the group delay over 1 % (off: the smoothing of the template is off)
         self.uncertainty: dict[str, dict[str, tuple[np.ndarray, np.ndarray]]] = {}  # data set → trace → (U dB, U °)
         self.coverage_factor = 2.0
         self.result = result
@@ -277,9 +296,11 @@ class SParameterPlot(QWidget):
         self.uncertainty_box.setText(f"Incertidumbre (k={coverage_factor:g})")
         self.redraw()
 
-    def set_smoothing(self, smoothing: dict[str, float]) -> None:
-        """Display smoothing per trace (% of the points); the data sets are not changed."""
+    def set_smoothing(self, smoothing: dict[str, float], fixed: bool = True) -> None:
+        """Display smoothing per trace (% of the points); the data sets are not changed. ``fixed``: the VSWR and the
+        group delay over 1 % of the points (False: the template turns the smoothing off)."""
         self.smoothing = {name: pct for name, pct in smoothing.items() if pct > 0}
+        self.fixed_smoothing = fixed
         self.smooth_box.setText(smoothing_text(self.smoothing))
         self.redraw()
 
@@ -332,7 +353,7 @@ class SParameterPlot(QWidget):
             self.show_limits.setToolTip("El modelo del EUT no tiene especificaciones S")
         self.smooth_box.setVisible(bool(self.smoothing) or self.result)
         self.smooth_box.setEnabled(bool(self.smoothing))
-        self.smooth_box.setToolTip(smoothing_tip(self.smoothing))
+        self.smooth_box.setToolTip(smoothing_tip(self.smoothing, self.fixed_smoothing))
         self.uncertainty_box.setVisible(bool(self.uncertainty))
         if impedance:
             tip = (
@@ -365,13 +386,13 @@ class SParameterPlot(QWidget):
         transmissions = any(not _is_reflection(trace[2]) for trace in traces)
         split = mode == "vswr_db" and reflections and transmissions  # transmissions on the second axis
         left = {
-            "vswr_db": f"VSWR, suavizado {SMOOTHING_PCT:g} %" if reflections else "Magnitud (dB)",
+            "vswr_db": (f"VSWR, suavizado {SMOOTHING_PCT:g} %" if self.fixed_smoothing else "VSWR") if reflections else "Magnitud (dB)",
             "db": "Magnitud (dB)",
             "fase": "Fase (°)",
             "z": "Impedancia |Z|",
             "z_db": "Impedancia |Z| (dBΩ)",
             "z_fase": "Fase de Z (°)",
-            "retardo": f"Retardo de grupo (ns), suavizado {SMOOTHING_PCT:g} %",
+            "retardo": f"Retardo de grupo (ns), suavizado {SMOOTHING_PCT:g} %" if self.fixed_smoothing else "Retardo de grupo (ns)",
         }[mode]
         self.plot.setLabel("left", left, units="Ω" if mode == "z" else None)
         if split:
@@ -420,12 +441,12 @@ class SParameterPlot(QWidget):
         if u is not None and len(u[0]) != len(values):
             u = None
         if mode == "retardo":
-            y = group_delay(frequencies, values) * 1e9
+            y = shown_delay(frequencies, values, self.fixed_smoothing) * 1e9
             with np.errstate(divide="ignore", invalid="ignore"):
                 spread = np.where(frequencies > 0, u[1] / (360.0 * frequencies) * 1e9, np.nan) if u is not None else None
             return y, ((y - spread, y + spread) if spread is not None else None)
         if mode == "vswr_db" and _is_reflection(parameter):
-            return smoothed_vswr(np.abs(values), u[0] if u is not None else None)
+            return shown_vswr(np.abs(values), u[0] if u is not None else None, self.fixed_smoothing)
         if mode in ("vswr_db", "db"):
             y = _db(values)
             return y, ((y - u[0], y + u[0]) if u is not None else None)
@@ -600,6 +621,14 @@ class TraceChart(QWidget):
 
 
 
+LINE_NAMES = {"principal": "Línea principal", "acoplamiento": "Líneas de acoplamiento", "aislamiento": "Aislamiento"}
+
+
+def pair_line(name: str) -> str:
+    """The line of a coupler that a pair of ports measures: the main line, a coupling line or the isolation."""
+    return {"IL": "principal", "I": "aislamiento"}.get(transmission_symbol(name) or "", "acoplamiento")
+
+
 class CouplerPlots(QWidget):
     """Directional coupler: the reflection of each port, the transmission of each measured pair and the directivity.
 
@@ -621,7 +650,8 @@ class CouplerPlots(QWidget):
         self.limits: list[SpecCurve] = []  # S2P specifications do not apply: the coupler has its nominal values
         self.spec: CouplerSpecification | None = None
         self.nominal_range: FrequencyRange | None = None
-        self.smoothing: dict[str, float] = {}
+        self.smoothing: dict[str, tuple[float, float]] = {}  # line of the coupler → (RL %, TL %); display only
+        self.fixed_smoothing = True
         self.uncertainty: dict[str, dict[str, tuple[np.ndarray, np.ndarray]]] = {}
         self.coverage_factor = 2.0
         layout = QVBoxLayout(self)
@@ -687,10 +717,18 @@ class CouplerPlots(QWidget):
         self.uncertainty_box.setText(f"Incertidumbre (k={coverage_factor:g})")
         self.redraw()
 
-    def set_smoothing(self, smoothing: dict[str, float]) -> None:
-        """Display smoothing per S-parameter (% of the points): the reflections with that of S11 / S22, the transmissions with S21."""
-        self.smoothing = {name: pct for name, pct in smoothing.items() if pct > 0}
-        self.smooth_box.setText(smoothing_text(self.smoothing))
+    def set_smoothing(self, smoothing: dict, fixed: bool = True) -> None:
+        """Display smoothing of each line of the coupler (0.18): line → (RL %, TL %), the reflections of the ports with
+        the RL of the line of their measurement, the transmissions with its TL. Before 0.18, per S-parameter (S11 → RL,
+        S21 → TL, of every line). ``fixed``: the VSWR over 1 % of the points."""
+        if smoothing and all(not isinstance(value, (tuple, list)) for value in smoothing.values()):
+            rl = max(float(smoothing.get("S11", 0)), float(smoothing.get("S22", 0)))
+            tl = max(float(smoothing.get("S21", 0)), float(smoothing.get("S12", 0)))
+            smoothing = {line: (rl, tl) for line in LINE_NAMES}
+        self.smoothing = {line: (float(rl), float(tl)) for line, (rl, tl) in smoothing.items() if rl or tl}
+        self.fixed_smoothing = fixed
+        details = ", ".join(f"{LINE_NAMES.get(line, line)} RL {rl:g} % · TL {tl:g} %" for line, (rl, tl) in self.smoothing.items())
+        self.smooth_box.setText(f"Suavizado ({details})" if details else "Suavizado")
         self.redraw()
 
     def set_limits(self, curves: list[SpecCurve]) -> None:
@@ -715,8 +753,10 @@ class CouplerPlots(QWidget):
         self, mode: str, name: str, parameter: str, values: np.ndarray, reflection: bool
     ) -> tuple[np.ndarray, tuple[np.ndarray, np.ndarray] | None]:
         """A trace in the units of ``mode`` (losses in dB, VSWR or phase) and its uncertainty band."""
-        if self.smooth_box.isChecked() and parameter in self.smoothing and _template_smoothing(mode, reflection):
-            values = smooth(values, self.smoothing[parameter])
+        rl, tl = self.smoothing.get(pair_line(name), (0.0, 0.0))
+        pct = rl if reflection else tl
+        if self.smooth_box.isChecked() and pct and _template_smoothing(mode, reflection):
+            values = smooth(values, pct)
         u = self.uncertainty.get(name, {}).get(parameter) if self.uncertainty_box.isChecked() else None
         if u is not None and len(u[0]) != len(values):
             u = None
@@ -724,7 +764,7 @@ class CouplerPlots(QWidget):
             y = np.degrees(np.angle(values))
             return y, ((y - u[1], y + u[1]) if u is not None else None)
         if mode == "vswr_db" and reflection:
-            return smoothed_vswr(np.abs(values), u[0] if u is not None else None)
+            return shown_vswr(np.abs(values), u[0] if u is not None else None, self.fixed_smoothing)
         y = -_db(values)
         return y, ((y - u[0], y + u[0]) if u is not None else None)
 
@@ -793,7 +833,7 @@ class CouplerPlots(QWidget):
         grid = np.geomspace(span[0], span[1], 801) if self.log_x.isChecked() else np.linspace(span[0], span[1], 801)
         limits = self.spec.limits(grid)
         reflection = []
-        for key, label in (("vswr_main", "línea principal (In, Out)"), ("vswr_coupled", "puertos acoplados")):
+        for key, label in (("vswr_main", "línea principal (In, Out)"), ("vswr_coupled", "líneas acopladas")):
             values = limits[key]
             if not np.isfinite(values).any():
                 continue
@@ -827,7 +867,7 @@ class CouplerPlots(QWidget):
             else "Sin especificación: el acoplador no la tiene o el ensayo no la guardó"
         )
         self.smooth_box.setEnabled(bool(self.smoothing))
-        self.smooth_box.setToolTip(smoothing_tip(self.smoothing))
+        self.smooth_box.setToolTip(smoothing_tip(self.smoothing, self.fixed_smoothing))
         self.uncertainty_box.setVisible(bool(self.uncertainty))
 
     def redraw(self) -> None:
@@ -837,7 +877,7 @@ class CouplerPlots(QWidget):
         log_x = self.log_x.isChecked() and bool(pairs) and all(f[0] > 0 for f, _ in pairs.values())
         reflection_lines, transmission_lines = self.nominal_lines(mode)
         reflection = {
-            "vswr_db": (f"VSWR de cada puerto (suavizado {SMOOTHING_PCT:g} %)", "VSWR"),
+            "vswr_db": (f"VSWR de cada puerto (suavizado {SMOOTHING_PCT:g} %)" if self.fixed_smoothing else "VSWR de cada puerto", "VSWR"),
             "db": ("Pérdidas de retorno (RL) de cada puerto", "RL (dB)"),
             "fase": ("Fase de la reflexión de cada puerto", "Fase (°)"),
         }[mode]

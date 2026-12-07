@@ -88,7 +88,7 @@ def test_per_trace_smoothing_and_unsmoothed_data(library, monkeypatch):
     record = result.record
     # every sweep, the DUT's too, with the IFBW and averaging of all the traces; S11 and S22 are shown smoothed
     assert calls and set(calls) == {(1e3, 1)}
-    assert record.sweep["trazas"]["S11"] == {"suavizado_visualizacion_pct": 1.0} and record.sweep["trazas"]["S21"] == {"suavizado_visualizacion_pct": 0.0}
+    assert record.sweep["suavizado_activo"] is True and record.sweep["suavizado_lineas"]["dut"] == {"rl_pct": 1.0, "tl_pct": 0.0}
     # smoothing is only for display: the exported S11 is the measured one
     data = read_touchstone(next(record.folder / f for f in record.files if f.endswith(".s2p")))
     assert np.allclose(data.s, result.data["DUT"], rtol=1e-6, atol=1e-9)
@@ -214,7 +214,7 @@ def test_directional_coupler_by_port_pairs(library):
     assert sum(name.endswith(".s2p") for name in record.files) == 4
     entries = {entry["nombre"]: entry for entry in record.spec_results}
     assert set(entries) == {
-        "VSWR de la línea principal", "VSWR de los puertos acoplados", "Pérdida de inserción", "Acoplamiento",
+        "VSWR de la línea principal", "VSWR de las líneas acopladas", "Pérdida de inserción", "Acoplamiento",
         "Aislamiento (acoplamiento + directividad)", "Directividad",
     }
     assert entries["Acoplamiento"]["criterio"].startswith("20 dB ± 1 dB") and all(e["resultado"] == "PASA" for e in entries.values())

@@ -240,7 +240,12 @@ class TestDetail(QWidget):
                 f"<b>Frecuencias</b> (del setup): {html.escape(str(sweep.get('modo', sweep.get('tipo', ''))))} {sweep.get('inicio')} – {sweep.get('fin')}, "
                 f"{sweep.get('puntos')} puntos · IFBW {sweep.get('ifbw')}, {sweep.get('potencia_dbm')} dBm"
             )
-            if sweep.get("por_traza"):
+            if sweep.get("suavizado_activo") is False:
+                text += " (visualización sin suavizado)"
+            elif sweep.get("suavizado_lineas"):
+                lines = [f"{line} RL {v.get('rl_pct', 0):g} % · TL {v.get('tl_pct', 0):g} %" for line, v in sweep["suavizado_lineas"].items() if any(v.values())]
+                text += (" (suavizado: " + "; ".join(lines) + ")") if lines else ""
+            elif sweep.get("por_traza"):
                 text += " (suavizado por traza)"
             parts.append(text)
         if record.instrument:

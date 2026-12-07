@@ -22,7 +22,6 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
     QComboBox,
-    QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
     QHBoxLayout,
@@ -46,7 +45,7 @@ from calelektra.gui import style
 from calelektra.gui.frequency_input import install_frequency_completion
 from calelektra.gui.icons import icon
 from calelektra.catalog.model import SPEC_CRITERIA, SPEC_QUANTITIES, SpecFile
-from calelektra.procedures.model import SweepSettings
+from calelektra.procedures.model import DEFAULT_SMOOTHING_LINES, SMOOTHING_COLUMNS, SweepSettings, smoothing_lines
 from calelektra.setups.frequencies import FrequencyError, plan_frequencies, read_frequency_list
 from calelektra.setups.model import LINEAR_DEFINITIONS, SWEEP_MODES, FrequencySettings
 
@@ -227,17 +226,24 @@ class FrequencyEditor(QWidget):
         return True
 
 
-TRACE_COLUMNS = ("Todas", "S11", "S21", "S12", "S22")
+SMOOTHING_HEADERS = {"rl": "RL (%)", "tl": "TL (%)"}
+SMOOTHING_TIPS = {
+    "rl": "Reflexiones (S11, S22): RL en dB y fase; el VSWR, siempre al 1 % si el suavizado está activo",
+    "tl": "Transmisiones (S21, S12): magnitud en dB y fase; el retardo de grupo, siempre al 1 % si el suavizado está activo",
+}
 TRACE_ROW_HEIGHT = 28
 
 
 class TraceEditor(QWidget):
-    """IFBW and averaging of all the traces, and the display smoothing of all of them or of each trace.
+    """IFBW and averaging of all the traces, and the display smoothing (0.18).
 
-    The smoothing is a table of one row and a column per trace («Todas», S11,
-    S21, S12, S22); with «Suavizado por traza», an empty cell takes the value
-    of «Todas». ``form`` holds the IFBW and the averaging, so the template
-    editor can add its own rows (source power).
+    The smoothing can be turned off. It is a table with a row per transmission
+    line of the EUT (the main line, the coupling lines and the isolation of a
+    directional coupler; the measurement of the DUT otherwise) and two columns,
+    RL (the reflections) and TL (the transmissions), in % of the points; the
+    columns that the algorithm does not measure are hidden. ``form`` holds the
+    IFBW and the averaging, so the template editor can add its own rows (source
+    power).
     """
 
     changed = Signal()
@@ -245,6 +251,7 @@ class TraceEditor(QWidget):
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         self._loading = False
+        self.lines: dict[str, str] = dict(DEFAULT_SMOOTHING_LINES)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         self.form = QFormLayout()
@@ -258,65 +265,90 @@ class TraceEditor(QWidget):
         self.form.addRow("IFBW", self.ifbw)
         self.form.addRow("Promedios", self.averages)
         layout.addLayout(self.form)
-        self.per_trace = QCheckBox("Suavizado por traza")
-        self.per_trace.setToolTip("Una celda vacía toma el valor de «Todas»")
-        layout.addWidget(self.per_trace)
-        self.table = QTableWidget(1, len(TRACE_COLUMNS))
-        self.table.setHorizontalHeaderLabels(list(TRACE_COLUMNS))
-        self.table.horizontalHeaderItem(0).setToolTip("Todas las trazas")
-        self.table.setVerticalHeaderLabels(["Suavizado (%)"])
-        self.table.verticalHeaderItem(0).setToolTip("Solo visualización: los datos, el pasa / falla y los ficheros no se suavizan")
+        self.enabled = QCheckBox("Suavizado de la visualización")
+        self.enabled.setChecked(True)
+        self.enabled.setToolTip("Sin marcar, las gráficas muestran las trazas tal como se midieron, también el VSWR y el retardo de grupo")
+        layout.addWidget(self.enabled)
+        self.table = QTableWidget(0, len(SMOOTHING_HEADERS))
+        self.table.setHorizontalHeaderLabels(list(SMOOTHING_HEADERS.values()))
+        for column, key in enumerate(SMOOTHING_HEADERS):
+            self.table.horizontalHeaderItem(column).setToolTip(SMOOTHING_TIPS[key])
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         self.table.verticalHeader().setDefaultSectionSize(TRACE_ROW_HEIGHT)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.table.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.table.setFixedHeight(self.table.horizontalHeader().sizeHint().height() + TRACE_ROW_HEIGHT + 2 * self.table.frameWidth() + 2)
         layout.addWidget(self.table)
         hint = QLabel(
             "El IFBW y los promedios son los de todas las trazas: el DUT se mide en un solo barrido. El suavizado (media "
-            "móvil de la magnitud en dB y de la fase sobre el % de puntos indicado) solo cambia la visualización: los datos, "
-            "el pasa / falla y los ficheros exportados no se suavizan. El VSWR y el retardo de grupo se suavizan siempre al 1 %."
+            "móvil de la magnitud en dB y de la fase sobre el % de puntos indicado, por línea y por columna: RL las "
+            "reflexiones, TL las transmisiones) solo cambia la visualización: los datos, el pasa / falla y los ficheros "
+            "exportados no se suavizan. Con él activo, el VSWR y el retardo de grupo se muestran siempre al 1 %, como el "
+            "laboratorio (las tablas del certificado, siempre)."
         )
         hint.setObjectName("pageSubtitle")
         hint.setWordWrap(True)
         layout.addWidget(hint)
-        for column in range(len(TRACE_COLUMNS)):
-            item = QTableWidgetItem("")
-            item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-            self.table.setItem(0, column, item)
         self.ifbw.textEdited.connect(self._edited)
         self.averages.valueChanged.connect(self._edited)
-        self.per_trace.toggled.connect(self._edited)
+        self.enabled.toggled.connect(self._edited)
         self.table.itemChanged.connect(self._edited)
-        self.set_traces(TRACE_COLUMNS[1:])
+        self.set_algorithm(None)
+
+    def set_algorithm(self, algorithm: str | None) -> None:
+        """A row per line of the algorithm and the columns it measures (only TL in a transmission, only RL in 1 port)."""
+        current = self._cells() if self.table.rowCount() else {}
+        self.algorithm = algorithm
+        self.lines = smoothing_lines(algorithm)
+        columns = SMOOTHING_COLUMNS.get(str(algorithm), ("rl", "tl"))
+        self.table.blockSignals(True)
+        self.table.setRowCount(len(self.lines))
+        self.table.setVerticalHeaderLabels(list(self.lines.values()))
+        for row, line in enumerate(self.lines):
+            for column, key in enumerate(SMOOTHING_HEADERS):
+                item = QTableWidgetItem(current.get((line, key), ""))
+                item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                self.table.setItem(row, column, item)
+        for column, key in enumerate(SMOOTHING_HEADERS):
+            self.table.setColumnHidden(column, key not in columns)
+        self.table.blockSignals(False)
+        self.table.setFixedHeight(self.table.horizontalHeader().sizeHint().height() + TRACE_ROW_HEIGHT * len(self.lines) + 2 * self.table.frameWidth() + 2)
         self._update_cells()
 
     def set_traces(self, traces: tuple[str, ...] | list[str]) -> None:
-        """Show only the traces measured by the algorithm (S11 for 1 port)."""
-        for column, name in enumerate(TRACE_COLUMNS[1:], start=1):
-            self.table.setColumnHidden(column, name not in traces)
+        """Before 0.18 the table had a column per trace: the algorithm that measures them."""
+        algorithm = {("S21",): "vna_transmision", ("S11",): "vna_1_puerto"}.get(tuple(traces), "vna_2_puertos")
+        self.set_algorithm(algorithm)
+
+    def _cells(self) -> dict[tuple[str, str], str]:
+        found = {}
+        for row, line in enumerate(self.lines):
+            for column, key in enumerate(SMOOTHING_HEADERS):
+                item = self.table.item(row, column)
+                found[(line, key)] = item.text() if item is not None else ""
+        return found
 
     def load(self, sweep: SweepSettings) -> None:
+        sweep = sweep.model_copy(deep=True)
+        sweep.adopt_legacy(self.algorithm)  # the smoothing per trace of before 0.18
         self._loading = True
         self.table.blockSignals(True)
         self.ifbw.setText(_frequency_text(sweep.if_bandwidth))
         self.averages.setValue(sweep.averages)
-        self.table.item(0, 0).setText(f"{sweep.smoothing_pct:g}")
-        for column, name in enumerate(TRACE_COLUMNS[1:], start=1):
-            own = sweep.traces.get(name)
-            self.table.item(0, column).setText("" if own is None or own.smoothing_pct is None else f"{own.smoothing_pct:g}")
+        for row, line in enumerate(self.lines):
+            own = sweep.lines.get(line)
+            for column, key in enumerate(SMOOTHING_HEADERS):
+                value = getattr(own, f"{key}_pct") if own is not None else 0.0
+                self.table.item(row, column).setText(f"{value:g}" if value else "")
         self.table.blockSignals(False)
-        self.per_trace.setChecked(sweep.per_trace)
+        self.enabled.setChecked(sweep.smoothing_enabled)
         self._loading = False
         self._update_cells()
 
-    def _smoothing(self, column: int, required: bool) -> float | None:
-        label = "todas las trazas" if column == 0 else TRACE_COLUMNS[column]
-        item = self.table.item(0, column)
+    def _smoothing(self, row: int, column: int) -> float:
+        item = self.table.item(row, column)
         text = item.text().strip() if item else ""
-        if not text and not required:
-            return None
+        label = f"{list(self.lines.values())[row]}, {list(SMOOTHING_HEADERS.values())[column]}"
         try:
             pct = float((text or "0").replace(",", "."))
         except ValueError:
@@ -331,21 +363,21 @@ class TraceEditor(QWidget):
             ifbw = parse_frequency(self.ifbw.text().strip() or "?")
         except UnitError as exc:
             raise ValueError(f"IFBW: {exc}") from exc
+        lines = {}
+        for row, line in enumerate(self.lines):
+            values = {}
+            for column, key in enumerate(SMOOTHING_HEADERS):
+                if not self.table.isColumnHidden(column):
+                    values[f"{key}_pct"] = self._smoothing(row, column)
+            if any(values.values()):
+                lines[line] = values
         data: dict[str, Any] = {
             "ifbw": _frequency_text(ifbw),
             "promedios": self.averages.value(),
-            "suavizado_pct": self._smoothing(0, required=True),
-            "por_traza": self.per_trace.isChecked(),
+            "suavizado_activo": self.enabled.isChecked(),
         }
-        traces = {}
-        for column, name in enumerate(TRACE_COLUMNS[1:], start=1):
-            if self.table.isColumnHidden(column):
-                continue
-            pct = self._smoothing(column, required=False)
-            if pct is not None:
-                traces[name] = {"suavizado_pct": pct}
-        if traces:
-            data["trazas"] = traces  # kept even when «por traza» is off, so they are not lost
+        if lines:
+            data["suavizado_lineas"] = lines
         return data
 
     def _edited(self, *_args) -> None:
@@ -354,18 +386,7 @@ class TraceEditor(QWidget):
             self.changed.emit()
 
     def _update_cells(self) -> None:
-        enabled = self.per_trace.isChecked()
-        self.table.blockSignals(True)
-        for column in range(1, len(TRACE_COLUMNS)):
-            item = self.table.item(0, column)
-            flags = Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemIsEnabled
-            if enabled:
-                flags |= Qt.ItemFlag.ItemIsEditable
-            else:
-                flags &= ~Qt.ItemFlag.ItemIsEnabled
-            item.setFlags(flags)
-            item.setToolTip("Vacío: valor de «Todas»" if enabled else "Active «Suavizado por traza»")
-        self.table.blockSignals(False)
+        self.table.setEnabled(self.enabled.isChecked())
 
 
 SPEC_COLUMNS = ["Nombre", "Fichero", "Parámetros", "Criterio", "Magnitud", "Tolerancia"]

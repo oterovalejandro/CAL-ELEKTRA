@@ -49,8 +49,8 @@ formato: calelektra/grupo@0.3
 id: sucoflex_118
 nombre: SUCOFLEX 118
 categoria: cable_coaxial          # «cable» hasta 0.14 (docs/19)
-criterio: familia          # familia (cables), norma (LISN), rango y acoplamiento (acopladores)
-conectores: [N, SMA, 3.5 mm]   # familias de conector de sus modelos: dicen qué setups le sirven
+criterio: familia          # rango de frecuencia, conector, familia o norma (0.18; antes «rango y acoplamiento» en los acopladores)
+conectores: [N, SMA, 3.5 mm]   # familias de conector de sus modelos: establecen los hardware setups compatibles
 campos:
   rango_frecuencia: [DC, 18 GHz]
   k1_atenuacion: 0.15
@@ -75,7 +75,7 @@ Los grupos de la biblioteca de ejemplo:
 | `sucoflex_118` | cable_coaxial | familia | N, SMA, 3,5 mm |
 | `sucoflex_526s` | cable_coaxial | familia | 3,5 mm, SMA, N |
 | `lisn_cispr16_50uh` | lisn | norma | N, terminales |
-| `acoplador_2_18ghz_20db` | acoplador | rango y acoplamiento | N |
+| `acopladores_n_2_18ghz`, `acopladores_n_0_9_9ghz` (0.18; antes `acoplador_2_18ghz_20db`) | acoplador | rango de frecuencia | N |
 | `sainty_8536`, `cable_medida_generico` (0.15) | cable_coaxial | familia | NMD 2,92 mm, 2,92 mm, N |
 
 En **Catálogo**, cada categoría muestra sus grupos y, dentro, sus modelos; **Nuevo grupo** y **Editar grupo**

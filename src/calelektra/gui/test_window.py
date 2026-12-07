@@ -67,6 +67,7 @@ from calelektra.gui.test_common import (
     setup_rows,
     setup_state,
     show_display_settings,
+    template_smoothing,
     show_plan_specifications,
     show_specifications,
     uncertainty_rows,
@@ -1051,7 +1052,7 @@ class TestWindow(QWidget):
         self.result = None
         self.plots.clear()
         self.plot = self.plots.for_algorithm(self.procedure.algorithm)
-        self.plot.set_smoothing(self.procedure.sweep.smoothing(self.procedure.traces))
+        self.plot.set_smoothing(*template_smoothing(self.procedure))
         if self.plan is not None:
             show_plan_specifications(self.plot, self.plan)  # the specifications while measuring
         self.results.setRowCount(0)

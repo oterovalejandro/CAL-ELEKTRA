@@ -22,7 +22,7 @@ barrido:
   potencia_dbm: -10
   ifbw: 300 Hz
   promedios: 2
-  suavizado_pct: 0
+  suavizado_activo: true
 calibracion:
   metodo: automatico
 verificacion:
