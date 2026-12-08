@@ -1,4 +1,4 @@
-# Algoritmos y fórmulas del cálculo de incertidumbres — versiones 0.8.4, 0.10, 0.11, 0.12 y 0.16
+# Algoritmos y fórmulas del cálculo de incertidumbres — versiones 0.8.4, 0.10, 0.11, 0.12, 0.16 y 0.20
 
 Este documento reúne todo lo que CAL-ELEKTRA calcula sobre incertidumbre y cómo lo calcula:
 
@@ -8,6 +8,7 @@ Este documento reúne todo lo que CAL-ELEKTRA calcula sobre incertidumbre y cóm
 - la incertidumbre de la impedancia, nueva en 0.8.4;
 - los resultados de un cable por sentido (VSWR, pérdida de inserción y retardo de grupo) y su incertidumbre, nuevos en 0.10;
 - los de un acoplador direccional (VSWR de cada puerto, pérdida de inserción, acoplamiento, aislamiento, directividad), nuevos en 0.16;
+- los de un atenuador (atenuación y VSWR, nuevos en 0.19) y la componente de su coeficiente de temperatura, nueva en 0.20;
 - la incertidumbre con dependencias de los ficheros de METAS VNA Tools (`.sdatb`, `.sdatcv`), nueva en 0.11;
 - los patrones de los kits de calibración: el modelo de Keysight y la incertidumbre de sus especificaciones eléctricas, nuevos en 0.12, las desviaciones de sus valores reales en la calibración del kit, nuevas en 0.12.3, y la contribución del kit a una medida calibrada, nueva en 0.12.4.
 
@@ -21,7 +22,7 @@ Cada sección indica el código que la implementa y los tests que la comprueban.
 | U de \|Z\| y ∠Z | Propagación a partir de la U de S11 | `uncertainty/impedance.py` |
 | U del VSWR, de la pérdida de inserción y del retardo de grupo de un cable (Fwd y Rev) | A partir de la U de S11, S21, S12 y S22 (§5) | `procedures/cable_results.py` |
 | U de las magnitudes de un acoplador direccional; directividad = aislamiento − acoplamiento Rev | A partir de la U de los parámetros S de cada par (§5.6) | `procedures/coupler.py` |
-| U de la atenuación, del VSWR y de la planitud de un atenuador | A partir de la U de S11, S21, S12 y S22 (§5.7) | `procedures/attenuator.py` |
+| U de la atenuación y del VSWR de un atenuador; componente de su coeficiente de temperatura | A partir de la U de S11, S21, S12 y S22 y de las condiciones ambientales (§5.7) | `procedures/attenuator.py` |
 | u y covarianzas de los datos de un `.sdatb` o un `.sdatcv` | Propagación lineal del presupuesto de METAS (§6) | `sdata/unclib.py`, `sdata/model.py` |
 | Covarianza y correlación entre frecuencias o en una frecuencia | Propagación lineal; ρ = V_ab/(u_a·u_b) (§6.5) | `sdata/correlation.py` |
 | Γ de un patrón de un kit y su u | Modelo de Keysight y especificaciones eléctricas, k = 2 (§7) | `kits/agilent.py`, `kits/specs.py` |
@@ -471,20 +472,32 @@ Desfase de grupo:      el de S21 de la línea principal y su U, como §5.3
 - **Directividad en la tabla 5 y en su figura** (0.17): D y U_D de cada fila, en el punto medido más cercano; en lugar del aislamiento.
 - **Puntos sin incertidumbre:** un nivel fuera de los rangos del fichero del VNA, p. ej. un aislamiento por debajo de −60 dB, deja la U en NaN. La directividad de ese punto tampoco la tiene. El certificado escribe «N/A» y lo explica en un comentario.
 
-### 5.7 Atenuador (nuevo en 0.19)
+### 5.7 Atenuador (nuevo en 0.19; temperatura y planitud, 0.20)
 
-`procedures/attenuator.py` (`attenuator_traces`, `flatness_rows`). El atenuador se mide como un cable (§5.1 a §5.3): las U de partida son las de sus trazas, expandidas. Ver [`21_atenuadores.md`](21_atenuadores.md).
+`procedures/attenuator.py` (`attenuator_traces`, `AttenuatorSpecification.temperature_uncertainty`, `attenuator_summary`). El atenuador se mide como un cable (§5.1 a §5.3): las U de partida son las de sus trazas, expandidas. Ver [`21_atenuadores.md`](21_atenuadores.md).
 
 ```
 VSWR de cada puerto:   el de §5.1, de S11 (puerto 1, Fwd) y de S22 (puerto 2, Rev)
-Atenuación:            A_fwd = −20·log10|S21|,  A_rev = −20·log10|S12|  (dB, positiva)      U_A = U_dB del parámetro
-Planitud de una banda: F = (máx A − mín A)/2 en los puntos de la banda (desde el final de la anterior hasta su «Hasta»)
-                       U_F = √(U_A(f_máx)² + U_A(f_mín)²)/2   (sin correlación entre los dos puntos)
-Desfase de grupo:      el de S21 y su U, como §5.3: caracterización, sin límite
+Atenuación:            A_fwd = −20·log10|S21|,  A_rev = −20·log10|S12|  (dB, positiva)
+                       U_A = √(U_dB² + U_T²)   (U_dB, la del parámetro; U_T, la de la temperatura, abajo)
+Desfase de grupo:      el de S21 y su U, como §5.3: caracterización opcional, sin límite
 ```
 
-- **Límites:** los de la especificación del fabricante por bandas (o las tolerancias propias del equipo), con las tolerancias adicionales de la plantilla sobre los valores extremos: [A_min − t_A, A_max + t_A] (con nominal y tolerancias, A_min y A_max son nominal ∓ tolerancias), F_max + t_F y VSWR_max · (1 + t_V/100).
-- **El pasa / falla no usa la incertidumbre.** Un punto (o una banda de planitud) que pasa con su valor y no con valor ± U da el comentario de la incertidumbre no tenida en cuenta (docs/20 §6.2).
+**Componente del coeficiente de temperatura (0.20).** La hoja de datos da el coeficiente de temperatura de la atenuación c (dB/dB/°C) a la temperatura de sus especificaciones T_ref (`temperatura_referencia_c`, 25 °C por defecto). La atenuación medida a la temperatura del laboratorio puede diferir de la de T_ref en c · A_nom · |T − T_ref|; no se corrige: se toma como una componente de incertidumbre con distribución rectangular, con las condiciones ambientales del ensayo (§2.8):
+
+```
+ΔT  = máx(|T_min − T_ref|, |T_max − T_ref|)    (T_min y T_max, las de la sonda TPH durante el ensayo)
+u_T = c · A_nom · ΔT / √3                        (rectangular de semianchura c · A_nom · ΔT)
+U_T = k · u_T                                    (el k de la incertidumbre del ensayo, 2)
+```
+
+- Se aplica siempre que hay condiciones ambientales, no solo cuando la temperatura sale del rango de funcionamiento (`temperatura_funcionamiento_c`): con el laboratorio a 23 °C ± 1 °C y T_ref = 25 °C, ΔT = 3 °C. Fuera del rango de funcionamiento el atenuador no tiene especificación: el certificado lo avisa.
+- Sin condiciones ambientales (incertidumbre `pendiente`) o sin coeficiente, U_T = 0 (con un aviso). Al cargar el .xlsx de la sonda (`load_ambient_conditions`) se recalcula con ellas.
+- Ejemplos: VAT-20A+ (c = 0,0002 dB/dB/°C, 20 dB) con ΔT = 1,5 °C, U_T = 2 · 0,0002 · 20 · 1,5/√3 = 0,0069 dB; BW-S20W2+ (0,0004 dB/dB/°C), 0,0139 dB.
+- El certificado lo dice en un comentario y el registro lo guarda en `resultados.atenuador.temperatura` (T_ref, ΔT, c, U_T, k).
+
+- **Límites:** los de la especificación del fabricante por bandas (o las tolerancias propias del equipo), con la planitud y las tolerancias adicionales de la plantilla: [A_nom − t₋ − F − t_A, A_nom + t₊ + F + t_A], donde t₋ y t₊ son las tolerancias de la atenuación, F la planitud de su banda (± dB; 0.20: una tolerancia adicional sobre la de la atenuación, ya no la variación medida en la banda) y t_A la tolerancia adicional de la plantilla; VSWR_max · (1 + t_V/100).
+- **El pasa / falla no usa la incertidumbre.** Un punto que pasa con su valor y no con valor ± U da el comentario de la incertidumbre no tenida en cuenta (docs/20 §6.2).
 - **Tablas y figuras:** el VSWR y el desfase de grupo suavizados al 1 % (§5.1); la atenuación, la del punto.
 
 ## 6. Incertidumbre con dependencias: los ficheros de METAS VNA Tools (nuevo en 0.11)

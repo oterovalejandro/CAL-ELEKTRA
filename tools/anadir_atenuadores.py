@@ -1,4 +1,4 @@
-"""Añade los atenuadores a una biblioteca anterior a la versión 0.19 (docs/21_atenuadores.md).
+"""Añade los atenuadores a una biblioteca anterior a la versión 0.19, o la pasa a 0.20 (docs/21_atenuadores.md).
 
     python tools/anadir_atenuadores.py <biblioteca>
 
@@ -7,6 +7,11 @@ Copia de la biblioteca de ejemplo la categoría «atenuador» y la plantilla del
 2 puertos y al DUT de la de reflexión y transmisión: el hardware setup de un atenuador es el de un cable.
 Los grupos (uno por conector), los modelos y las plantillas de ensayo se crean luego en el programa.
 Copia antes cada fichero que cambia en ``<biblioteca>/copia_antes_de_0.19/``.
+
+Una biblioteca de 0.19 pasa a 0.20 (copias en ``<biblioteca>/copia_antes_de_0.20/``): la categoría y la
+plantilla del certificado del ejemplo (tablas en vertical, retardo de grupo opcional); en los modelos y los
+EUT, la atenuación mínima y máxima pasan a ser las tolerancias de la nominal y se quita la variación con la
+temperatura (la da el coeficiente); las plantillas de ensayo pierden la tolerancia adicional de la planitud.
 """
 
 from __future__ import annotations

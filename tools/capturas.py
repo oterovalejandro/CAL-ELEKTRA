@@ -403,6 +403,26 @@ def attenuator_captures(window: MainWindow, library: Library, out: Path) -> None
     grab(window, out / "84_atenuador_tablas.png")
 
 
+def attenuator_captures_20(window: MainWindow, library: Library, out: Path) -> None:
+    """0.20 (docs/21): the specification of the model (nominal ± tolerances at its frequency, the flatness as a
+    tolerance) and the card of the template with the optional characterization of the group delay."""
+    model = ModelDialog(library, library.models["vat_20a"], parent=window)
+    model.resize(1100, 860)
+    model.show()
+    _scroll_to(model.coupler_card, model.fields_holder.parentWidget().parentWidget())
+    grab(model, out / "87_modelo_atenuador_nominal.png")
+    model.close()
+    window.show_section("procedimientos")
+    view = window.procedures_view
+    view.reload(select="atenuador_bw_s20w2")
+    editor = view.editor
+    editor.refresh_check()
+    scroll = editor.parentWidget().parentWidget()
+    _scroll_to(editor.attenuator_card, scroll)
+    grab(window, out / "88_plantilla_atenuador_retardo.png")
+    scroll.verticalScrollBar().setValue(0)
+
+
 def main() -> None:
     out = Path(sys.argv[1] if len(sys.argv) > 1 else "capturas")
     out.mkdir(parents=True, exist_ok=True)
@@ -702,6 +722,7 @@ def main() -> None:
     grab(s_dialog, out / "32_parametros_s.png")
     kit_captures(library, window, out)
     attenuator_captures(window, library, out)
+    attenuator_captures_20(window, library, out)
     coupler_captures(window, library, out)  # the last: it makes the coupler of the example fail
     window.close()
     shutil.rmtree(work.parent, ignore_errors=True)

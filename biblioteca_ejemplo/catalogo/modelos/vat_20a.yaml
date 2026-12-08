@@ -1,7 +1,9 @@
 # Atenuador fijo Mini-Circuits VAT-20A+ (hoja de datos REV. OR, ECO-009334), DC – 6000 MHz.
-# La atenuación nominal, 20 ± 0,3 dB, la da a 10 MHz: la tolerancia vale hasta 10 MHz. La planitud
-# solo es típica (0,4 dB DC-3000 MHz, 0,4 dB 3000-5000 MHz, 0,35 dB 5000-6000 MHz): no es un
-# criterio. VSWR máximo 1,5 hasta 3 GHz y 1,6 hasta 5 GHz; de 5 a 6 GHz solo da el típico (1,2).
+# Atenuación nominal 20 ± 0,3 dB (la hoja la da a 10 MHz). La planitud de cada banda (0,4 dB DC-3000 MHz,
+# 0,4 dB 3000-5000 MHz, 0,35 dB 5000-6000 MHz, la variación en la banda dividida por 2) se suma a la
+# tolerancia en su banda. VSWR máximo 1,5 hasta 3 GHz y 1,6 hasta 5 GHz; de 5 a 6 GHz solo da el típico.
+# «Attenuation varies by 0.3 dB max over temperature» (−45 a 100 °C): como coeficiente, 0,3 dB /
+# (20 dB · 75 °C, la mayor separación de 25 °C) = 0,0002 dB/dB/°C.
 formato: calelektra/modelo@0.3
 id: vat_20a
 categoria: atenuador
@@ -10,19 +12,19 @@ fabricante: Mini-Circuits
 modelo: VAT-20A+
 denominacion: Atenuador fijo coaxial
 campos:
-  rango_frecuencia: [DC, 6 GHz]
+  rango_frecuencia: [DC, 6 GHz]        # reduce el del grupo (DC – 18 GHz)
   impedancia_nominal_ohm: 50
   potencia_max_w: 0.3
   temperatura_funcionamiento_c: [-45, 100]
-  variacion_temperatura_db: 0.3
+  temperatura_referencia_c: 25
+  coeficiente_temperatura_db_db_c: 0.0002
   atenuacion_nominal_db: 20
   frecuencia_atenuacion_nominal: 10 MHz
-  tolerancia_atenuacion_inferior_db:
-    - { hasta: 10 MHz, valor: 0.3 }
-    - { hasta: 6 GHz, valor: null }
-  tolerancia_atenuacion_superior_db:
-    - { hasta: 10 MHz, valor: 0.3 }
-    - { hasta: 6 GHz, valor: null }
+  tolerancia_atenuacion_inferior_db: 0.3
+  tolerancia_atenuacion_superior_db: 0.3
+  planitud_max_db:
+    - { hasta: 5 GHz, valor: 0.4 }
+    - { hasta: 6 GHz, valor: 0.35 }
   vswr_max:
     - { hasta: 3 GHz, valor: 1.5 }
     - { hasta: 5 GHz, valor: 1.6 }

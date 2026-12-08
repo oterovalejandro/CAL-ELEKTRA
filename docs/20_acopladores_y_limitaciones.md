@@ -33,7 +33,7 @@ El EUT del ejemplo es un Mini-Circuits ZGBDC35-93HP+ (referencia ficticia LE9302
 
 - **El acoplamiento** se especifica de una de dos formas, que no se mezclan: el nominal y su tolerancia, o los valores mínimo y máximo. La tabla del modelo tiene un selector para elegirla (§2).
 - **El VSWR** es el de la línea principal y el de las líneas acopladas.
-- **Fichero de especificaciones:** la parte RF sigue el formato de los ficheros del laboratorio (`f_mhz`, `min`, `max`). El modelo también lo importa (§2.1).
+- **Fichero de especificaciones:** la parte RF sigue el formato de los ficheros del laboratorio (`f_mhz`, `min`, `max`). El modelo también lo importa (§2.1). Desde 0.20 todos los equipos exportan sus especificaciones en este formato (docs/21 §2).
 - **Grupos de acopladores:**
   - un acoplador puede no pertenecer a ningún grupo;
   - el acoplamiento nominal es del modelo, no del grupo;

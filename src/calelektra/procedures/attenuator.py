@@ -1,7 +1,8 @@
 """Fixed attenuator: its specification by bands, its quantities and its pass / fail (``docs/21``).
 
 An attenuator is measured as a cable (``vna_2_puertos``, the same hardware
-setup): port 1 on P1, port 2 on P2. Its quantities, at each frequency:
+setup): its end A on P1 (port 1 of the test), its end B on P2. Its quantities,
+at each frequency:
 
 ==================  ======================================================  ========================
 key                 quantity                                                 from
@@ -10,29 +11,34 @@ vswr_fwd            VSWR of port 1 (Fwd)                                     S11
 vswr_rev            VSWR of port 2 (Rev)                                     S22
 atenuacion_fwd      attenuation Fwd, A = −20·log10|S21| (dB, positive)      S21
 atenuacion_rev      attenuation Rev                                          S12
-retardo             group delay of S21 (ns): a characterization, no limit    S21
+retardo             group delay of S21 (ns): an optional characterization    S21
 ==================  ======================================================  ========================
 
 with their expanded uncertainties as those of a cable (``cable_results.py``):
 U_VSWR = 2·U_ρ/(1 − ρ)², U_A = U_dB of the transmission, U_τ = U_φ/(360°·f).
+With the ambient conditions of the test, the attenuation adds the effect of
+the temperature with the coefficient of the datasheet (0.20): the ambient
+temperature can differ from that of the specifications (25 °C by default) by
+up to ΔT = max |T − T_ref| over the test; the attenuation changes by up to
+c · A_nom · ΔT, a rectangular distribution: u_T = c · A_nom · ΔT / √3 and
+U_A = √(U_A,VNA² + (k · u_T)²).
 
 The specification (``AttenuatorSpecification``) is that of the manufacturer,
 in positive dB and VSWR, by bands (``core/bands.py``: each value up to the upper
-frequency of its band). The attenuation is given as the nominal with its
-tolerances below and above (``20 dB −0.5 / +0.8 dB``; one of them alone is ±
-that value) or as its minimum and maximum, not both; the flatness, as the
-manufacturer defines it, is half the variation of the attenuation inside a
-band; the VSWR is the maximum of both ports. The test template only adds
-tolerances on the extreme values: t_A and t_F in dB, t_VSWR in %:
+frequency of its band): the nominal attenuation with its tolerances below and
+above (``20 dB −0.5 / +0.8 dB``; one of them alone is ± that value; 0.20: no
+minimum and maximum), the flatness of each band (± around the nominal, added to
+the tolerance: that of the datasheets, half the variation of the attenuation in
+the band) and the VSWR of both ports. The test template only adds tolerances on
+the extreme values: t_A in dB, t_VSWR in %:
 
-    A_min − t_A ≤ A_fwd, A_rev ≤ A_max + t_A          (A_min, A_max = nominal ∓ tolerances)
-    (max A − min A)/2 in each band ≤ F_max + t_F       U_F = √(U_A(max)² + U_A(min)²)/2
+    A_nom − t_−(f) − F(f) − t_A ≤ A_fwd, A_rev ≤ A_nom + t_+(f) + F(f) + t_A
     VSWR_1, VSWR_2 ≤ VSWR_max · (1 + t_VSWR/100)
 
 Each point of the range of use (the nominal range of the attenuator, inside
 the frequencies of the test) is compared with its limit, as a coupler
-(``coupler.evaluate_points``); the flatness, band by band. Points, ports or
-traces under a limitation of use are not evaluated.
+(``coupler.evaluate_points``). Points, ports or traces under a limitation of
+use are not evaluated.
 """
 
 from __future__ import annotations
@@ -56,7 +62,6 @@ from calelektra.procedures.coupler import (
     Criterion,
     _bands,
     _spans,
-    _state,
     evaluate_points,
     failing_points,
 )
@@ -68,16 +73,20 @@ NOMINAL_FREQUENCY = "frecuencia_atenuacion_nominal"
 SPEC_FIELDS = {  # field of the category → attribute of the specification
     "tolerancia_atenuacion_inferior_db": "tolerance_low",
     "tolerancia_atenuacion_superior_db": "tolerance_high",
-    "atenuacion_min_db": "attenuation_min",
-    "atenuacion_max_db": "attenuation_max",
-    "planitud_max_db": "flatness_max",
+    "planitud_max_db": "flatness",
     "vswr_max": "vswr_max",
 }
-ATTENUATOR_FIELDS = (NOMINAL, NOMINAL_FREQUENCY, *SPEC_FIELDS)
+COEFFICIENT = "coeficiente_temperatura_db_db_c"
+REFERENCE_TEMPERATURE = "temperatura_referencia_c"
+OPERATING_TEMPERATURE = "temperatura_funcionamiento_c"
+TEMPERATURE_FIELDS = (COEFFICIENT, REFERENCE_TEMPERATURE, OPERATING_TEMPERATURE)
+DEFAULT_REFERENCE_TEMPERATURE = 25.0  # «ELECTRICAL SPECIFICATIONS AT 25 °C»
+ATTENUATOR_FIELDS = (NOMINAL, NOMINAL_FREQUENCY, *SPEC_FIELDS, *TEMPERATURE_FIELDS)
+OBSOLETE_FIELDS = ("atenuacion_min_db", "atenuacion_max_db")  # 0.19: the attenuation is only the nominal ± its tolerances
 CRITERIA_KEY = "criterios_atenuador"  # of the test template
+DELAY_KEY = "caracterizacion_retardo"  # of ``criterios_atenuador``: the optional characterization of the group delay
 TOLERANCES = {  # the additional tolerances of a template: key → (the quantity, with its article; unit)
     "atenuacion_db": ("la atenuación", "dB"),
-    "planitud_db": ("la planitud", "dB"),
     "vswr_pct": ("el VSWR", "%"),
 }
 TRACE_NAMES = {
@@ -91,18 +100,23 @@ CRITERIA = (
     Criterion("atenuacion", "Atenuación", "dB", (("Fwd", "atenuacion_fwd"), ("Rev", "atenuacion_rev")), ("att_low", "att_high"), "ventana"),
     Criterion("vswr", "VSWR", "", (("Puerto 1", "vswr_fwd"), ("Puerto 2", "vswr_rev")), ("vswr",), "maximo"),
 )
-FLATNESS = "planitud"
 LN10_20 = math.log(10) / 20
 INDEX = {"S11": (0, 0), "S21": (1, 0), "S12": (0, 1), "S22": (1, 1)}
 
 
 def attenuator_tolerances(criteria: Mapping[str, Any] | None) -> dict[str, float]:
-    """The additional tolerances of a template (``criterios_atenuador``) or of a record."""
+    """The additional tolerances of a template (``criterios_atenuador``) or of a record (that of the flatness of
+    0.19 is no longer one: the flatness is of the model, added to its tolerance)."""
     found = {key: 0.0 for key in TOLERANCES}
     for key, value in ((criteria or {}).get(TOLERANCES_KEY) or {}).items():
         if key in found and value is not None:
             found[key] = float(value)
     return found
+
+
+def delay_characterized(criteria: Mapping[str, Any] | None) -> bool:
+    """Whether the template asks for the characterization of the group delay (optional; not by default)."""
+    return bool((criteria or {}).get(DELAY_KEY, False))
 
 
 def _frequency(value: Any) -> float | None:
@@ -112,6 +126,27 @@ def _frequency(value: Any) -> float | None:
         return float(value) if isinstance(value, (int, float)) else parse_frequency(str(value))
     except (UnitError, ValueError):
         return None
+
+
+def _number(value: Any) -> float | None:
+    try:
+        return float(value) if value not in (None, "") else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _span(value: Any) -> tuple[float, float] | None:
+    """A range of numbers of a field (``rango_numero``): [−45, 100], «−45 – 100» or a ``NumberRange``."""
+    if value is None:
+        return None
+    if hasattr(value, "low") and hasattr(value, "high"):
+        return float(value.low), float(value.high)
+    if isinstance(value, (list, tuple)) and len(value) == 2:
+        try:
+            return float(value[0]), float(value[1])
+        except (TypeError, ValueError):
+            return None
+    return None
 
 
 def _freq(value: float) -> str:
@@ -135,10 +170,11 @@ class AttenuatorSpecification:
     nominal_frequency: float | None = None
     tolerance_low: BandValues | None = None
     tolerance_high: BandValues | None = None
-    attenuation_min: BandValues | None = None
-    attenuation_max: BandValues | None = None
-    flatness_max: BandValues | None = None
+    flatness: BandValues | None = None  # ± around the nominal in each band, added to the tolerance
     vswr_max: BandValues | None = None
+    temperature_coefficient: float | None = None  # dB/dB/°C
+    reference_temperature: float = DEFAULT_REFERENCE_TEMPERATURE  # °C, that of the specifications
+    operating_temperature: tuple[float, float] | None = None  # °C
     tolerances: dict[str, float] = field(default_factory=lambda: {key: 0.0 for key in TOLERANCES})  # of the template
     nominal_range: FrequencyRange | None = None  # where it is evaluated
     problems: list[str] = field(default_factory=list)
@@ -151,37 +187,41 @@ class AttenuatorSpecification:
     ) -> AttenuatorSpecification:
         spec = cls(tolerances={**{key: 0.0 for key in TOLERANCES}, **{k: float(v or 0.0) for k, v in (tolerances or {}).items() if k in TOLERANCES}})
         spec.nominal_range = nominal_range
-        nominal = fields.get(NOMINAL)
-        spec.nominal = float(nominal) if nominal not in (None, "") else None
+        spec.nominal = _number(fields.get(NOMINAL))
         spec.nominal_frequency = _frequency(fields.get(NOMINAL_FREQUENCY))
         for key, attribute in SPEC_FIELDS.items():
             try:
                 setattr(spec, attribute, _bands(fields.get(key)))
             except ValueError as exc:
                 spec.problems.append(f"«{key}»: {exc}")
+        spec.temperature_coefficient = _number(fields.get(COEFFICIENT))
+        reference = _number(fields.get(REFERENCE_TEMPERATURE))
+        spec.reference_temperature = reference if reference is not None else DEFAULT_REFERENCE_TEMPERATURE
+        spec.operating_temperature = _span(fields.get(OPERATING_TEMPERATURE))
         if (spec.tolerance_low is not None or spec.tolerance_high is not None) and spec.nominal is None:
             spec.problems.append("hay tolerancia de la atenuación pero no atenuación nominal: no se evalúa la atenuación")
-        if (spec.tolerance_low is not None or spec.tolerance_high is not None) and (spec.attenuation_min is not None or spec.attenuation_max is not None):
-            spec.problems.append("la atenuación se da con mínimo y máximo y con tolerancias: se evalúan el mínimo y el máximo")
+        if any(fields.get(key) not in (None, "") for key in OBSOLETE_FIELDS):
+            spec.problems.append("la atenuación mínima y máxima ya no se usan (0.20): solo la nominal con sus tolerancias")
         return spec
 
     # ── limits ─────────────────────────────────────────────────────────────
     @property
     def by_tolerance(self) -> bool:
-        """The attenuation is the nominal with its tolerances (not a minimum and a maximum)."""
-        return (
-            self.attenuation_min is None and self.attenuation_max is None and self.nominal is not None
-            and (self.tolerance_low is not None or self.tolerance_high is not None)
-        )
+        """The attenuation has its window: the nominal with its tolerances."""
+        return self.nominal is not None and (self.tolerance_low is not None or self.tolerance_high is not None)
 
-    def attenuation_window(self) -> tuple[BandValues | None, BandValues | None]:
-        """Minimum and maximum attenuation (dB): those given or, without them, the nominal − / + its tolerances."""
-        if self.by_tolerance:
-            nominal = float(self.nominal)  # type: ignore[arg-type]
-            below = self.tolerance_low or self.tolerance_high
-            above = self.tolerance_high or self.tolerance_low
-            return below.map(lambda t: nominal - t), above.map(lambda t: nominal + t)  # type: ignore[union-attr]
-        return self.attenuation_min, self.attenuation_max
+    def attenuation_window(self, frequencies: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Minimum and maximum attenuation of the manufacturer at each frequency (dB): the nominal ∓ its tolerances ∓
+        the flatness of the band (NaN where the tolerance is not declared; a band without flatness adds nothing)."""
+        f = np.asarray(frequencies, dtype=float)
+        nan = np.full(len(f), np.nan)
+        if not self.by_tolerance:
+            return nan, nan.copy()
+        below = self.tolerance_low or self.tolerance_high
+        above = self.tolerance_high or self.tolerance_low
+        flatness = np.nan_to_num(self.flatness.at(f), nan=0.0) if self.flatness is not None else np.zeros(len(f))
+        nominal = float(self.nominal)  # type: ignore[arg-type]
+        return nominal - below.at(f) - flatness, nominal + above.at(f) + flatness  # type: ignore[union-attr]
 
     def inside(self, frequencies: np.ndarray) -> np.ndarray:
         f = np.asarray(frequencies, dtype=float)
@@ -192,35 +232,48 @@ class AttenuatorSpecification:
     def limits(self, frequencies: np.ndarray) -> dict[str, np.ndarray]:
         """Limit of each criterion at each frequency, with the tolerances of the template (NaN: not declared there)."""
         f = np.asarray(frequencies, dtype=float)
-
-        def at(bands: BandValues | None) -> np.ndarray:
-            return bands.at(f) if bands is not None else np.full(len(f), np.nan)
-
-        low, high = self.attenuation_window()
+        low, high = self.attenuation_window(f)
         t_a = self.tolerances.get("atenuacion_db", 0.0)
         factor = 1 + self.tolerances.get("vswr_pct", 0.0) / 100
-        out = {"att_low": at(low) - t_a, "att_high": at(high) + t_a, "vswr": at(self.vswr_max) * factor}
+        vswr = self.vswr_max.at(f) if self.vswr_max is not None else np.full(len(f), np.nan)
+        out = {"att_low": low - t_a, "att_high": high + t_a, "vswr": vswr * factor}
         outside = ~self.inside(f)
         for values in out.values():
             values[outside] = np.nan
         return out
 
-    def flatness_bands(self, span: FrequencyRange | None = None) -> list[tuple[float, float, float]]:
-        """(from, to, limit with the tolerance of the template) of each band of the flatness, inside the range of use."""
-        if self.flatness_max is None:
-            return []
-        span = span or self.nominal_range
-        t_f = self.tolerances.get("planitud_db", 0.0)
-        return [(low, top, value + t_f) for low, top, value in _spans(self.flatness_max, span)]
-
     @property
     def empty(self) -> bool:
-        low, high = self.attenuation_window()
-        return all(item is None for item in (low, high, self.flatness_max, self.vswr_max))
+        return not self.by_tolerance and self.vswr_max is None
 
     @property
     def has_tolerances(self) -> bool:
         return any(value for value in self.tolerances.values())
+
+    # ── the temperature ────────────────────────────────────────────────────
+    def temperature_deviation(self, conditions: Mapping[str, Any] | None) -> float | None:
+        """ΔT = max |T − T_ref| over the ambient temperatures of the test (°C); None without them."""
+        values = ((conditions or {}).get("temperatura_c") or {}) if (conditions or {}).get("estado") == "cargadas" else {}
+        temperatures = [float(values[bound]) for bound in ("min", "max") if isinstance(values.get(bound), (int, float))]
+        if not temperatures:
+            return None
+        return max(abs(t - self.reference_temperature) for t in temperatures)
+
+    def temperature_uncertainty(self, conditions: Mapping[str, Any] | None, k: float = 2.0) -> float | None:
+        """The expanded uncertainty of the attenuation (dB) for the temperature: k · c · A_nom · ΔT / √3 (rectangular);
+        None without the coefficient, the nominal attenuation or the ambient conditions."""
+        deviation = self.temperature_deviation(conditions)
+        if deviation is None or self.temperature_coefficient is None or self.nominal is None:
+            return None
+        return k * abs(self.temperature_coefficient) * self.nominal * deviation / math.sqrt(3)
+
+    def outside_operating(self, conditions: Mapping[str, Any] | None) -> list[float]:
+        """Ambient temperatures of the test outside the operating range of the attenuator (°C)."""
+        values = (conditions or {}).get("temperatura_c") or {}
+        if self.operating_temperature is None:
+            return []
+        low, high = self.operating_temperature
+        return [float(values[b]) for b in ("min", "max") if isinstance(values.get(b), (int, float)) and not low <= float(values[b]) <= high]
 
     # ── texts ──────────────────────────────────────────────────────────────
     def _where(self, low: float, top: float, span: FrequencyRange | None) -> str:
@@ -242,33 +295,31 @@ class AttenuatorSpecification:
         if self.by_tolerance:
             below = self.tolerance_low or self.tolerance_high
             above = self.tolerance_high or self.tolerance_low
-            edges = sorted(set(below.limits) | set(above.limits))  # type: ignore[union-attr]
+            assert below is not None and above is not None
+            nominal = _n(float(self.nominal))  # type: ignore[arg-type]
+            at = f" (nominal a {_freq(self.nominal_frequency)})" if self.nominal_frequency is not None else ""
             lines = []
-            uppers = [edge for edge in edges] or [span.stop if span else math.inf]
-            if below.is_single and above.is_single:  # type: ignore[union-attr]
-                uppers = [span.stop if span else math.inf]
-            previous = span.start if span else -math.inf
-            for upper in uppers:
-                top = min(upper, span.stop) if span else upper
-                minus = float(below.at([upper])[0]) if not below.is_single else below.values[0]  # type: ignore[union-attr]
-                plus = float(above.at([upper])[0]) if not above.is_single else above.values[0]  # type: ignore[union-attr]
-                if top >= previous and math.isfinite(minus) and math.isfinite(plus):
-                    tolerance = f"± {_n(minus)} dB" if math.isclose(minus, plus) else f"−{_n(minus)} dB / +{_n(plus)} dB"
-                    lines.append(f"{_n(float(self.nominal))} dB {tolerance} {self._where(previous, top, span)}")  # type: ignore[arg-type]
-                previous = max(previous, top)
-            nominal_at = f"a {_freq(self.nominal_frequency)}" if self.nominal_frequency is not None else None
-            if nominal_at and lines and not lines[0].endswith(nominal_at):
-                lines[0] += f" (nominal {nominal_at})"
+            if below.is_single and above.is_single:
+                minus, plus = below.values[0], above.values[0]
+                tolerance = f"± {_n(minus)} dB" if math.isclose(minus, plus) else f"−{_n(minus)} dB / +{_n(plus)} dB"
+                where = f" {self._where(span.start, span.stop, span)}" if span is not None else ""
+                lines.append(f"{nominal} dB {tolerance}{where}{at}")
+            else:
+                edges = sorted(set(below.limits) | set(above.limits))
+                previous = span.start if span else -math.inf
+                for upper in edges + ([span.stop] if span and (not edges or edges[-1] < span.stop) else []):
+                    top = min(upper, span.stop) if span else upper
+                    minus, plus = float(below.at([upper])[0]), float(above.at([upper])[0])
+                    if top >= previous and math.isfinite(minus) and math.isfinite(plus):
+                        tolerance = f"± {_n(minus)} dB" if math.isclose(minus, plus) else f"−{_n(minus)} dB / +{_n(plus)} dB"
+                        lines.append(f"{nominal} dB {tolerance} {self._where(previous, top, span)}")
+                    previous = max(previous, top)
+                if lines and at:
+                    lines[0] += at
             if lines:
                 found.append(("Atenuación", lines))
-        else:
-            low, high = self.attenuation_window()
-            lines = [f"{_n(v)} dB mínimo {where}" for where, v in self._pieces(low, span)] if low is not None else []
-            lines += [f"{_n(v)} dB máximo {where}" for where, v in self._pieces(high, span)] if high is not None else []
-            if lines:
-                found.append(("Atenuación", lines))
-        if self.flatness_max is not None:
-            found.append(("Planitud", [f"{_n(v)} dB máximo {where}" for where, v in self._pieces(self.flatness_max, span)]))
+            if self.flatness is not None:
+                found.append(("Planitud", [f"± {_n(v)} dB {where}" for where, v in self._pieces(self.flatness, span)]))
         if self.vswr_max is not None:
             found.append(("VSWR máximo", [self.vswr_text(span)]))
         extra = self.tolerance_texts()
@@ -290,9 +341,14 @@ class AttenuatorSpecification:
         return [f"{_n(self.tolerances[key])} {unit} sobre {name}" for key, (name, unit) in TOLERANCES.items() if self.tolerances.get(key)]
 
     def criterion_text(self, key: str) -> str:
-        """The criterion of an entry of the record, as the certificate writes it."""
-        names = {"atenuacion": "Atenuación", FLATNESS: "Planitud", "vswr": "VSWR máximo"}
-        return "; ".join(", ".join(lines) for name, lines in self.criteria_lines() if name == names.get(key))
+        """The criterion of an entry of the record, as the certificate writes it (the attenuation with its flatness)."""
+        names = {"atenuacion": ("Atenuación", "Planitud"), "vswr": ("VSWR máximo",)}.get(key, ())
+        parts = []
+        for name, lines in self.criteria_lines():
+            if name in names:
+                text = ", ".join(lines)
+                parts.append(f"planitud {text}" if name == "Planitud" else text)
+        return "; ".join(parts)
 
     def describe(self) -> str:
         return "; ".join(f"{name}: {', '.join(lines)}" for name, lines in self.criteria_lines())
@@ -306,6 +362,11 @@ class AttenuatorSpecification:
         for key, attribute in SPEC_FIELDS.items():
             value = getattr(self, attribute)
             data[key] = value.to_yaml() if value is not None else None
+        if self.temperature_coefficient is not None:
+            data[COEFFICIENT] = self.temperature_coefficient
+            data[REFERENCE_TEMPERATURE] = self.reference_temperature
+        if self.operating_temperature is not None:
+            data[OPERATING_TEMPERATURE] = list(self.operating_temperature)
         if self.has_tolerances:
             data[TOLERANCES_KEY] = {key: value for key, value in self.tolerances.items() if value}
         if self.nominal_range is not None:
@@ -395,8 +456,18 @@ def _uncertainty(uncertainty: Mapping[str, Any] | None, parameter: str, points: 
     return u_db, u_deg
 
 
-def attenuator_traces(frequencies: np.ndarray, s: np.ndarray, uncertainty: Mapping[str, Any] | None = None) -> dict[str, CouplerTrace]:
-    """The quantities of the attenuator from its S-parameters (points, 2, 2) and their uncertainty per trace."""
+def with_temperature(u_db: np.ndarray, temperature_u: float | None) -> np.ndarray:
+    """The expanded uncertainty of the attenuation with that of the temperature (both with the same k), in quadrature."""
+    if not temperature_u:
+        return u_db
+    return np.sqrt(np.asarray(u_db, dtype=float) ** 2 + float(temperature_u) ** 2)
+
+
+def attenuator_traces(
+    frequencies: np.ndarray, s: np.ndarray, uncertainty: Mapping[str, Any] | None = None, temperature_u: float | None = None
+) -> dict[str, CouplerTrace]:
+    """The quantities of the attenuator from its S-parameters (points, 2, 2) and their uncertainty per trace;
+    ``temperature_u``: the expanded uncertainty of the attenuation for the temperature (``temperature_uncertainty``)."""
     f = np.asarray(frequencies, dtype=float)
     s = np.asarray(s)
     points = len(f)
@@ -412,7 +483,7 @@ def attenuator_traces(frequencies: np.ndarray, s: np.ndarray, uncertainty: Mappi
             values = s[:, INDEX[parameter][0], INDEX[parameter][1]]
             u_db, u_deg = _uncertainty(uncertainty, parameter, points)
             name, unit = TRACE_NAMES[key]
-            traces[key] = CouplerTrace(key, name, unit, -db(values), u_db, parameter, np.degrees(np.angle(values)), u_deg)
+            traces[key] = CouplerTrace(key, name, unit, -db(values), with_temperature(u_db, temperature_u), parameter, np.degrees(np.angle(values)), u_deg)
         values = s[:, 1, 0]
         _, u_deg = _uncertainty(uncertainty, "S21", points)
         name, unit = TRACE_NAMES["retardo"]
@@ -420,135 +491,27 @@ def attenuator_traces(frequencies: np.ndarray, s: np.ndarray, uncertainty: Mappi
     return traces
 
 
-# ── flatness ───────────────────────────────────────────────────────────────
-def flatness_rows(
-    frequencies: np.ndarray, trace: CouplerTrace, spec: AttenuatorSpecification, limited: np.ndarray | None = None
-) -> list[dict[str, Any]]:
-    """The flatness of the attenuation of one direction in each band of the specification: half its variation."""
-    f = np.asarray(frequencies, dtype=float)
-    inside = spec.inside(f) & np.isfinite(trace.values)
-    if limited is not None:
-        inside &= ~np.asarray(limited, dtype=bool)
-    rows = []
-    previous_top = None
-    for low, top, limit in spec.flatness_bands():
-        lower_ok = f >= low * (1 - 1e-12) if previous_top is None or not math.isclose(low, previous_top) else f > low * (1 + 1e-12)
-        mask = inside & lower_ok & (f <= top * (1 + 1e-12))
-        previous_top = top
-        row: dict[str, Any] = {"desde": low, "hasta": top, "limite": limit, "puntos": int(mask.sum())}
-        if mask.sum() < 2:
-            row.update(planitud=math.nan, u=math.nan, resultado="NO_EVALUADO")
-            rows.append(row)
-            continue
-        values = trace.values[mask]
-        u = trace.uncertainty[mask]
-        high, small = int(np.argmax(values)), int(np.argmin(values))
-        flatness = (float(values[high]) - float(values[small])) / 2
-        u_flat = math.sqrt(float(u[high]) ** 2 + float(u[small]) ** 2) / 2 if np.isfinite(u[[high, small]]).all() else math.nan
-        row.update(planitud=flatness, u=u_flat, resultado=_state(flatness <= limit + 1e-12), margen=limit - flatness)
-        rows.append(row)
-    return rows
-
-
-def _band_text(low: float, top: float) -> str:
-    return f"{_freq(low)} – {_freq(top)}"
-
-
-def evaluate_flatness(
-    frequencies: np.ndarray, traces: Mapping[str, CouplerTrace], spec: AttenuatorSpecification, excluded: Mapping[str, np.ndarray] | None = None
-) -> dict | None:
-    """The entry of the record of the flatness, band by band, Fwd and Rev (None without a declared flatness)."""
-    if not spec.flatness_bands():
-        return None
-    parameters, details = [], []
-    for label, key in (("Fwd", "atenuacion_fwd"), ("Rev", "atenuacion_rev")):
-        trace = traces.get(key)
-        if trace is None:
-            continue
-        limited = (excluded or {}).get(key)
-        rows = flatness_rows(frequencies, trace, spec, limited)
-        evaluated = [row for row in rows if row["resultado"] != "NO_EVALUADO"]
-        failed = [row for row in evaluated if row["resultado"] == "FALLA"]
-        if not evaluated:
-            state = "LIMITADO" if limited is not None and np.asarray(limited).any() else "NO_EVALUADO"
-        else:
-            state = "FALLA" if failed else "PASA"
-        parameter: dict[str, Any] = {
-            "parametro": label,
-            "traza": key,
-            "resultado": state,
-            "evaluados": len(evaluated),
-            "fallos": len(failed),
-            "bandas": [
-                {
-                    "banda": _band_text(row["desde"], row["hasta"]),
-                    "planitud_db": None if not math.isfinite(row["planitud"]) else round(row["planitud"], 4),
-                    "U_db": None if not math.isfinite(row["u"]) else round(row["u"], 4),
-                    "limite_db": round(row["limite"], 4),
-                    "resultado": row["resultado"],
-                }
-                for row in rows
-            ],
-        }
-        if evaluated:
-            worst = min(evaluated, key=lambda row: row["margen"])
-            parameter.update(
-                margen_minimo=round(worst["margen"], 4), valor=round(worst["planitud"], 4), limite=f"{worst['limite']:.4g} dB",
-                frecuencia=_band_text(worst["desde"], worst["hasta"]),
-            )
-            details.append(
-                f"Planitud {label}: {'pasa' if not failed else f'FALLA en {len(failed)} de {len(evaluated)} bandas'}; peor "
-                f"{worst['planitud']:.4f} dB en {_band_text(worst['desde'], worst['hasta'])} (límite {worst['limite']:.4g} dB)"
-            )
-        parameters.append(parameter)
-    states = [p["resultado"] for p in parameters]
-    result = "FALLA" if "FALLA" in states else "PASA" if "PASA" in states else ("LIMITADO" if "LIMITADO" in states else "NO_EVALUADO")
-    margins = [p["margen_minimo"] for p in parameters if p.get("margen_minimo") is not None]
-    return {
-        "nombre": "Planitud",
-        "clave": FLATNESS,
-        "criterio": spec.criterion_text(FLATNESS) or "Planitud",
-        "unidad": "dB",
-        "resultado": result,
-        "margen_minimo": min(margins) if margins else None,
-        "parametros": parameters,
-        "detalle": details,
-    }
-
-
 # ── pass / fail ────────────────────────────────────────────────────────────
 def evaluate_attenuator(
     frequencies: np.ndarray, traces: Mapping[str, CouplerTrace], spec: AttenuatorSpecification, excluded: Mapping[str, np.ndarray] | None = None
 ) -> list[dict]:
-    """Pass / fail of the attenuation, the flatness and the VSWR, as entries of the test record (``evaluacion``).
-
-    The group delay is not evaluated: the attenuators do not specify it (a characterization).
-    """
+    """Pass / fail of the attenuation (with the flatness of each band in its window) and of the VSWR, as entries of
+    the test record (``evaluacion``). The group delay is not evaluated: the attenuators do not specify it."""
     f = np.asarray(frequencies, dtype=float)
-    entries = evaluate_points(f, traces, spec.limits(f), spec.inside(f), CRITERIA, spec.criterion_text, excluded, "no se ha medido")
-    flatness = evaluate_flatness(f, traces, spec, excluded)
-    if flatness is not None:
-        entries.insert(1, flatness)
-    return entries
+    return evaluate_points(f, traces, spec.limits(f), spec.inside(f), CRITERIA, spec.criterion_text, excluded, "no se ha medido")
 
 
 def attenuator_failures(frequencies: np.ndarray, traces: Mapping[str, CouplerTrace], spec: AttenuatorSpecification) -> dict[str, np.ndarray]:
-    """Trace → points that fail a criterion (the flatness: the points of its failing bands): the proposals of limitations."""
+    """Trace → points that fail a criterion: the proposals of limitations."""
     f = np.asarray(frequencies, dtype=float)
-    found = failing_points(f, traces, spec.limits(f), spec.inside(f), CRITERIA)
-    for key in ("atenuacion_fwd", "atenuacion_rev"):
-        trace = traces.get(key)
-        if trace is None:
-            continue
-        for row in flatness_rows(f, trace, spec):
-            if row["resultado"] == "FALLA":
-                band = (f >= row["desde"]) & (f <= row["hasta"])
-                found[key] = found.get(key, np.zeros(len(f), dtype=bool)) | band
-    return found
+    return failing_points(f, traces, spec.limits(f), spec.inside(f), CRITERIA)
 
 
-def attenuator_summary(frequencies: np.ndarray, traces: Mapping[str, CouplerTrace], spec: AttenuatorSpecification | None) -> dict[str, Any]:
-    """``resultados.atenuador`` of the record: range of each quantity inside the range of use and the flatness of each band."""
+def attenuator_summary(
+    frequencies: np.ndarray, traces: Mapping[str, CouplerTrace], spec: AttenuatorSpecification | None, conditions: Mapping[str, Any] | None = None, k: float = 2.0
+) -> dict[str, Any]:
+    """``resultados.atenuador`` of the record: range of each quantity inside the range of use and, with the ambient
+    conditions, the effect of the temperature on the uncertainty of the attenuation."""
     f = np.asarray(frequencies, dtype=float)
     inside = spec.inside(f) if spec is not None else np.ones(len(f), dtype=bool)
     data: dict[str, Any] = {}
@@ -556,13 +519,15 @@ def attenuator_summary(frequencies: np.ndarray, traces: Mapping[str, CouplerTrac
         values = trace.values[inside & np.isfinite(trace.values)]
         if len(values):
             data[key] = {"min": round(float(values.min()), 4), "max": round(float(values.max()), 4)}
-    if spec is not None and spec.flatness_bands():
-        data["planitud"] = {
-            direction: [
-                {"banda": _band_text(row["desde"], row["hasta"]), "planitud_db": None if not math.isfinite(row["planitud"]) else round(row["planitud"], 4)}
-                for row in flatness_rows(f, traces[key], spec)
-            ]
-            for direction, key in (("Fwd", "atenuacion_fwd"), ("Rev", "atenuacion_rev"))
-            if key in traces
-        }
+    if spec is not None:
+        deviation = spec.temperature_deviation(conditions)
+        temperature_u = spec.temperature_uncertainty(conditions, k)
+        if deviation is not None and temperature_u is not None:
+            data["temperatura"] = {
+                "referencia_c": spec.reference_temperature,
+                "delta_t_c": round(deviation, 2),
+                "coeficiente_db_db_c": spec.temperature_coefficient,
+                "U_atenuacion_db": round(temperature_u, 5),
+                "k": k,
+            }
     return data

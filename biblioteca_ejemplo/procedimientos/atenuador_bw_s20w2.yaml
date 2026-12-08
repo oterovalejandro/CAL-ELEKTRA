@@ -1,6 +1,7 @@
 # Plantilla de ensayo: atenuadores SMA de precisión hasta 18 GHz (p. ej. el Mini-Circuits
 # BW-S20W2+ LE9402.001) con el setup de los cables de medida (TOSM). Como la del VAT-20A+, en todo
-# el rango del setup. La plantilla añade 0,1 dB sobre los extremos de la atenuación (ejemplo).
+# el rango del setup. La plantilla añade 0,1 dB sobre los extremos de la atenuación (ejemplo) y pide
+# la caracterización del desfase de grupo (opcional: su tabla y su figura en el certificado).
 formato: calelektra/procedimiento@0.3
 id: atenuador_bw_s20w2
 nombre: Atenuador SMA de precisión hasta 18 GHz → certificado
@@ -17,6 +18,7 @@ eut: LE9402.001
 criterios_atenuador:
   tolerancias_adicionales:
     atenuacion_db: 0.1
+  caracterizacion_retardo: true
 barrido:
   potencia_dbm: -10
   ifbw: 1 kHz

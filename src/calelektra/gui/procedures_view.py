@@ -59,7 +59,14 @@ from calelektra.procedures.cable_specs import (
     cable_delay,
     cable_specification,
 )
-from calelektra.procedures.attenuator import ATTENUATOR_CATEGORY, TOLERANCES as ATTENUATOR_TOLERANCES, AttenuatorSpecification, attenuator_tolerances
+from calelektra.procedures.attenuator import (
+    ATTENUATOR_CATEGORY,
+    DELAY_KEY,
+    TOLERANCES as ATTENUATOR_TOLERANCES,
+    AttenuatorSpecification,
+    attenuator_tolerances,
+    delay_characterized,
+)
 from calelektra.procedures.coupler import COUPLER_FIELDS, TOLERANCES as COUPLER_TOLERANCES, TOLERANCES_KEY, CouplerSpecification, coupler_tolerances
 from calelektra.procedures.engine import (
     attenuator_values,
@@ -93,7 +100,6 @@ COUPLER_TOLERANCE_ROWS = {  # the additional tolerances of a template of coupler
 }
 ATTENUATOR_TOLERANCE_ROWS = {  # the additional tolerances of a template of attenuators (0.19): label, unit, maximum
     "atenuacion_db": ("Atenuación", "dB", 10.0),
-    "planitud_db": ("Planitud", "dB", 10.0),
     "vswr_pct": ("VSWR", "%", 100.0),
 }
 
@@ -267,9 +273,8 @@ class ProcedureEditor(QWidget):
         self.attenuator_card = style.Card("Criterios de aceptación del atenuador", icon_name="veredicto")
         attenuator_note = QLabel(
             "La especificación es la del fabricante (modelo del EUT), por bandas de frecuencia, o las tolerancias propias "
-            "del equipo. La plantilla solo añade tolerancias sobre sus valores extremos, en todas las frecuencias: la "
-            "atenuación mínima y máxima (o nominal y tolerancias), la planitud máxima y el VSWR máximo. El retardo de "
-            "grupo no tiene criterio: es una caracterización."
+            "del equipo: la atenuación nominal con sus tolerancias, más la planitud de cada banda, y el VSWR máximo. La "
+            "plantilla solo añade tolerancias sobre sus valores extremos, en todas las frecuencias."
         )
         attenuator_note.setObjectName("pageSubtitle")
         attenuator_note.setWordWrap(True)
@@ -285,6 +290,12 @@ class ProcedureEditor(QWidget):
             box.valueChanged.connect(self._edited)
             attenuator_form.addRow(label, box)
             self.attenuator_tolerances[key] = box
+        self.attenuator_delay = QCheckBox("Caracterización del desfase de grupo (opcional, sin criterio de aceptación)")
+        self.attenuator_delay.setToolTip(
+            "El certificado añade la tabla y la figura del desfase de grupo; los requisitos de calibración no lo nombran"
+        )
+        self.attenuator_delay.toggled.connect(lambda _on: self._edited())
+        attenuator_form.addRow(self.attenuator_delay)
         self.attenuator_info = QLabel()
         self.attenuator_info.setWordWrap(True)
         self.attenuator_info.setObjectName("pageSubtitle")
@@ -678,7 +689,10 @@ class ProcedureEditor(QWidget):
     def attenuator_values(self) -> dict[str, Any]:
         """``criterios_atenuador`` of the template: its additional tolerances (``tolerancias_adicionales``)."""
         tolerances = {key: round(box.value(), 4) for key, box in self.attenuator_tolerances.items() if box.value() > 0}
-        return {TOLERANCES_KEY: tolerances} if tolerances else {}
+        data: dict[str, Any] = {TOLERANCES_KEY: tolerances} if tolerances else {}
+        if self.attenuator_delay.isChecked():
+            data[DELAY_KEY] = True
+        return data
 
     def _show_attenuator_criteria(self, equipment) -> None:
         """The criteria that result with the EUT: its specification by bands and the tolerances of the template."""
@@ -839,6 +853,9 @@ class ProcedureEditor(QWidget):
             box.blockSignals(True)
             box.setValue(tolerances.get(key, 0.0))
             box.blockSignals(False)
+        self.attenuator_delay.blockSignals(True)
+        self.attenuator_delay.setChecked(delay_characterized(procedure.attenuator_criteria))
+        self.attenuator_delay.blockSignals(False)
         # the wanted group, setup and EUT are kept as current data while the lists are filled
         for combo, value in ((self.group, procedure.group_id), (self.setup, procedure.setup_id), (self.eut, procedure.eut_id)):
             combo.blockSignals(True)

@@ -104,7 +104,9 @@ def test_the_dialog_of_a_coupler_model(qapp, library, tmp_path):
     assert cable.identity_form.isRowVisible(cable.variant)
     # the specifications of a cable of the inventory: its own, those of its model and its group
     document = specifications_document(library, library.equipment["CAB-PT-N-01"], date(2026, 12, 7))
-    assert document["equipo"] == "CAB-PT-N-01" and document["exportado"] == "2026-12-07" and document["especificaciones"]
+    assert document["equipo"] == "CAB-PT-N-01" and document["exportado"] == "2026-12-07" and "especificaciones" not in document
+    # in the format of the files of the laboratory, as every category since 0.20
+    assert document["dispositivo"] and document["tolerancia_db"] == 0.0 and document["origen"]
 
 
 def test_own_tolerances_of_a_coupler_and_their_comment(qapp, library, tmp_path):

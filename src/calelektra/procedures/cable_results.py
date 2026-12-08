@@ -173,9 +173,11 @@ class CableResults:
         spec: CableSpecification | None = None,
         coverage_factor: float = 2.0,
         attenuator: Any = None,
+        temperature_u: float | None = None,
     ) -> CableResults:
         """From the S-parameters (points, 2, 2), their uncertainty per trace and the specification of the cable (or
-        ``attenuator``, the ``AttenuatorSpecification`` of an attenuator)."""
+        ``attenuator``, the ``AttenuatorSpecification`` of an attenuator, with ``temperature_u``: the expanded
+        uncertainty of its attenuation for the temperature, added in quadrature)."""
         f = np.asarray(frequencies, dtype=float)
         s = np.asarray(s)
         points = len(f)
@@ -213,7 +215,7 @@ class CableResults:
                     vswr_u=2 * u_rho / (1 - rho) ** 2,
                     vswr_limit=vswr_limit,
                     insertion_loss_db=db(values),
-                    insertion_loss_u=u_transmission_db,
+                    insertion_loss_u=np.sqrt(u_transmission_db**2 + float(temperature_u) ** 2) if temperature_u else u_transmission_db,
                     insertion_loss_limit=loss_limit,
                     group_delay_ns=group_delay(f, values) * 1e9,
                     group_delay_u_ns=np.where(f > 0, u_transmission_deg / (360.0 * f) * 1e9, np.nan),

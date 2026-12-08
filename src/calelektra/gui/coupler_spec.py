@@ -16,8 +16,11 @@ bands with the same value are joined.
   then the certificate says so in a comment (``procedures/conformity.py``).
 
 An attenuator (0.19, ``docs/21``) has the same table with its own columns
-(``ATTENUATOR``: tolerances − and + of the attenuation or its minimum and
-maximum, maximum flatness, maximum VSWR): a ``SpecProfile`` per category.
+(``ATTENUATOR``: tolerances − and + of the attenuation, the flatness added to
+them, the maximum VSWR): a ``SpecProfile`` per category. Since 0.20 its
+attenuation is only the nominal with its tolerances (no minimum and maximum: one
+way, without the selector) and the frequency of the nominal attenuation goes in
+the card, beside the nominal.
 """
 
 from __future__ import annotations
@@ -49,7 +52,7 @@ from calelektra.catalog.fields import FieldError, FieldSpec, coerce
 from calelektra.core.bands import BandValues, merge_limits
 from calelektra.core.units import UnitError, format_frequency, parse_frequency
 from calelektra.gui import style
-from calelektra.gui.frequency_input import FrequencyDelegate
+from calelektra.gui.frequency_input import FrequencyDelegate, install_frequency_completion
 from calelektra.gui.icons import icon
 from calelektra.procedures.coupler import SPEC_FIELDS
 
@@ -94,6 +97,7 @@ class SpecProfile:
     mode_keys: Mapping[str, tuple[str, ...]]
     default_mode: str = "minmax"
     nominal_tip: str = ""
+    nominal_frequency: str | None = None  # the key of the frequency of the nominal value (an attenuator)
 
     @property
     def spec_keys(self) -> tuple[str, ...]:
@@ -102,10 +106,16 @@ class SpecProfile:
     @property
     def table_keys(self) -> tuple[str, ...]:
         """What the table edits (the forms of the fields leave them out)."""
-        return (self.nominal, *self.spec_keys)
+        return (self.nominal, *((self.nominal_frequency,) if self.nominal_frequency else ()), *self.spec_keys)
+
+    @property
+    def single_mode(self) -> bool:
+        return len(self.modes) == 1
 
     def mode_of(self, values: Mapping[str, Any]) -> str:
         """«nominal» when the quantity is the nominal with its tolerances (without minimum nor maximum)."""
+        if self.single_mode:
+            return next(iter(self.modes))
         given = {key for key, value in values.items() if value not in (None, "")}
         if given & set(self.mode_keys["minmax"]):
             return "minmax"
@@ -126,23 +136,20 @@ ATTENUATOR = SpecProfile(
     {
         "tolerancia_atenuacion_inferior_db": "Tol. −\n(dB)",
         "tolerancia_atenuacion_superior_db": "Tol. +\n(dB)",
-        "atenuacion_min_db": "Atenuación\nmín. (dB)",
-        "atenuacion_max_db": "Atenuación\nmáx. (dB)",
-        "planitud_max_db": "Planitud\nmáx. (dB)",
+        "planitud_max_db": "Planitud ±\n(dB)",
         "vswr_max": "VSWR máx.\n(puertos 1 y 2)",
     },
     {
         "tolerancia_atenuacion_inferior_db": "Tolerancia de la atenuación por debajo de la nominal, − (dB)",
         "tolerancia_atenuacion_superior_db": "Tolerancia de la atenuación por encima de la nominal, + (dB); vacía: la −",
-        "atenuacion_min_db": "Atenuación mínima (dB)",
-        "atenuacion_max_db": "Atenuación máxima (dB)",
-        "planitud_max_db": "Planitud máxima: variación de la atenuación en la banda dividida por 2 (dB)",
+        "planitud_max_db": "Planitud de la banda (la variación de la atenuación dividida por 2, dB): se suma a la tolerancia en su banda",
         "vswr_max": "VSWR máximo de los puertos 1 y 2",
     },
-    {"nominal": "Nominal y tolerancias (−, +)", "minmax": "Mínimo y máximo"},
-    {"minmax": ("atenuacion_min_db", "atenuacion_max_db"), "nominal": ("tolerancia_atenuacion_inferior_db", "tolerancia_atenuacion_superior_db")},
+    {"nominal": "Nominal y tolerancias (−, +)"},
+    {"minmax": (), "nominal": ("tolerancia_atenuacion_inferior_db", "tolerancia_atenuacion_superior_db")},
     default_mode="nominal",
-    nominal_tip="Atenuación nominal del modelo (dB): con sus tolerancias, la ventana de la atenuación",
+    nominal_tip="Atenuación nominal del modelo (dB): con sus tolerancias y la planitud, la ventana de la atenuación",
+    nominal_frequency="frecuencia_atenuacion_nominal",
 )
 PROFILES = {profile.category: profile for profile in (COUPLER, ATTENUATOR)}
 
@@ -219,7 +226,8 @@ class CouplerSpecTable(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         coupling = QHBoxLayout()
-        coupling.addWidget(QLabel(f"{profile.quantity}:"))
+        mode_label = QLabel(f"{profile.quantity}:")
+        coupling.addWidget(mode_label)
         self.coupling_mode = QComboBox()
         for key, text in profile.modes.items():
             self.coupling_mode.addItem(text, key)
@@ -234,8 +242,23 @@ class CouplerSpecTable(QWidget):
         self.nominal.textEdited.connect(lambda _t: self.changed.emit())
         coupling.addWidget(self.coupling_mode)
         coupling.addSpacing(16)
-        coupling.addWidget(QLabel("Nominal (dB):"))
+        coupling.addWidget(QLabel(f"{profile.nominal_name} (dB):" if profile.single_mode else "Nominal (dB):"))
         coupling.addWidget(self.nominal)
+        self.nominal_frequency: QLineEdit | None = None
+        if profile.nominal_frequency:  # an attenuator: the frequency of its nominal attenuation, beside it
+            self.nominal_frequency = QLineEdit()
+            self.nominal_frequency.setPlaceholderText("p. ej. 10 MHz")
+            self.nominal_frequency.setMaximumWidth(120)
+            self.nominal_frequency.setReadOnly(not editable)
+            self.nominal_frequency.setToolTip("Si la hoja da la atenuación nominal en una frecuencia («nominal a 10 MHz»): informativa")
+            install_frequency_completion(self.nominal_frequency)
+            self.nominal_frequency.textEdited.connect(lambda _t: self.changed.emit())
+            coupling.addSpacing(16)
+            coupling.addWidget(QLabel("a la frecuencia:"))
+            coupling.addWidget(self.nominal_frequency)
+        if profile.single_mode:  # one way: no selector
+            mode_label.setVisible(False)
+            self.coupling_mode.setVisible(False)
         coupling.addStretch(1)
         layout.addLayout(coupling)
         self.table = QTableWidget(0, FIRST_VALUE + len(self.keys))
@@ -290,6 +313,11 @@ class CouplerSpecTable(QWidget):
         self.table.setRowCount(0)
         nominal = values.get(self.profile.nominal)
         self.nominal.setText(_text(float(nominal)) if isinstance(nominal, (int, float)) else ("" if nominal is None else str(nominal)))
+        if self.nominal_frequency is not None:
+            frequency = values.get(self.profile.nominal_frequency)
+            if isinstance(frequency, (int, float)):
+                frequency = format_frequency(float(frequency))
+            self.nominal_frequency.setText("" if frequency is None else str(frequency))
         self.coupling_mode.blockSignals(True)
         self.set_mode(self.profile.mode_of(values))
         self.coupling_mode.blockSignals(False)
@@ -398,6 +426,15 @@ class CouplerSpecTable(QWidget):
         uppers = self.uppers()
         profile = self.profile
         found: dict[str, Any] = {profile.nominal: self.nominal_value()}
+        if self.nominal_frequency is not None:
+            text = self.nominal_frequency.text().strip()
+            if text:
+                try:
+                    found[profile.nominal_frequency] = format_frequency(parse_frequency(text), decimal=".")
+                except UnitError as exc:
+                    raise FieldError(f"Frecuencia de la atenuación nominal: {exc}") from exc
+            else:
+                found[profile.nominal_frequency] = None
         hidden = profile.mode_keys["nominal" if self.mode == "minmax" else "minmax"]
         for key in self.keys:
             if key in hidden:

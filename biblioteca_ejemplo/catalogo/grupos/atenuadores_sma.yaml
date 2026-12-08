@@ -1,4 +1,5 @@
-# Atenuadores con conectores SMA: los atenuadores se agrupan únicamente por conector (docs/21).
+# Atenuadores con conectores SMA: los atenuadores se agrupan por conector, con el rango de la familia;
+# cada modelo puede reducirlo, no ampliarlo (docs/21).
 formato: calelektra/grupo@0.3
 id: atenuadores_sma
 nombre: Atenuadores SMA
@@ -6,4 +7,5 @@ categoria: atenuador
 criterio: conector
 descripcion: Atenuadores fijos coaxiales con conectores SMA (macho / hembra).
 conectores: [SMA]
-campos: {}
+campos:
+  rango_frecuencia: [DC, 18 GHz]

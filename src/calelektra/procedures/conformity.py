@@ -101,9 +101,8 @@ COUPLER_NAMES = {"aislamiento": "aislamiento"}  # «Aislamiento (acoplamiento + 
 
 
 def attenuator_uncertainty_parameters(frequencies, traces, spec, excluded: Mapping[str, np.ndarray] | None = None) -> list[str]:
-    """The criteria of an attenuator (atenuación, planitud, VSWR) with points (or bands) that pass only without the
-    uncertainty."""
-    from calelektra.procedures.attenuator import CRITERIA, flatness_rows
+    """The criteria of an attenuator (atenuación, VSWR) with points that pass only without the uncertainty."""
+    from calelektra.procedures.attenuator import CRITERIA
     from calelektra.procedures.coupler import _margin
 
     f = np.asarray(frequencies, dtype=float)
@@ -126,16 +125,6 @@ def attenuator_uncertainty_parameters(frequencies, traces, spec, excluded: Mappi
             if depends_on_uncertainty(margins, trace.uncertainty, inside & given & ~limited).any():
                 found.append(names[criterion.key])
                 break
-        if criterion.key == "atenuacion":  # the flatness, band by band, after the attenuation
-            for key in ("atenuacion_fwd", "atenuacion_rev"):
-                trace = traces.get(key)
-                if trace is None or "planitud" in found:
-                    continue
-                for row in flatness_rows(f, trace, spec, (excluded or {}).get(key)):
-                    margin, u = row.get("margen", np.nan), row.get("u", np.nan)
-                    if np.isfinite(margin) and np.isfinite(u) and margin >= 0 and margin - u < 0:
-                        found.append("planitud")
-                        break
     return found
 
 
@@ -208,9 +197,7 @@ TOLERANCE_TEXTS = {
     # an attenuator (0.19)
     "tolerancia_atenuacion_inferior_db": ("atenuación", "−{} dB"),
     "tolerancia_atenuacion_superior_db": ("atenuación", "+{} dB"),
-    "atenuacion_min_db": ("atenuación", "{} dB mínimo"),
-    "atenuacion_max_db": ("atenuación", "{} dB máximo"),
-    "planitud_max_db": ("planitud", "{} dB máximo"),
+    "planitud_max_db": ("planitud", "± {} dB"),
     "vswr_max": ("VSWR", "{}:1 máximo"),
 }
 TOLERANCE_SENTENCE = (

@@ -103,7 +103,7 @@ ATTENUATOR_COLUMNS = (  # 0.19: the attenuation in positive dB and its window; t
 ATTENUATOR_TABLES = {
     key: (
         name,
-        f"<b>{name}</b> · VSWR del puerto {port}, atenuación de {'S21' if port == 1 else 'S12'} y desfase de grupo (caracterización, sin límite)",
+        f"<b>{name}</b> · VSWR del puerto {port}, atenuación de {'S21' if port == 1 else 'S12'} y, si la plantilla lo pide, desfase de grupo (caracterización, sin límite)",
         tuple((column, header.format(port=port, direction=name)) for column, header in ATTENUATOR_COLUMNS),
     )
     for key, (name, port, _text) in DIRECTIONS.items()
@@ -226,10 +226,10 @@ class ReportTablesView(QWidget):
             f"({format_frequency(tables.span.start)} a {format_frequency(tables.span.stop)}), con los valores del punto medido más cercano.",
             f"VSWR y desfase de grupo suavizados al 1 %; la atenuación y las incertidumbres (k = {tables.k:g}) son las del punto.",
         ]
-        if tables.flatness:
-            notes.append(
-                "Planitud: " + "; ".join(f"{row['banda']}: Fwd {row['fwd']}, Rev {row['rev']} (límite {row['limite']}, {row['resultado']})" for row in tables.flatness) + "."
-            )
+        if tables.results.temperature_u is not None:
+            notes.append(f"La incertidumbre de la atenuación incluye la de la temperatura (± {tables.results.temperature_u:.3f} dB).")
+        if not tables.delay:
+            notes.append("El desfase de grupo no se caracteriza (la plantilla de ensayo no lo pide).")
         if not tables.results.has_uncertainty:
             notes.append("El ensayo no tiene incertidumbre calculada.")
         if tables.results.spec is None:
@@ -237,6 +237,8 @@ class ReportTablesView(QWidget):
         self.note.setText(" ".join(notes))
         for key in self.tables:
             self._fill(key, tables.rows.get(key, []))
+            for column, (name, _header) in enumerate(self.columns[key]):  # the group delay, only characterized
+                self.tables[key].setColumnHidden(column, name in ("retardo", "u_retardo") and not tables.delay)
         self.copy_button.setEnabled(True)
         return True
 

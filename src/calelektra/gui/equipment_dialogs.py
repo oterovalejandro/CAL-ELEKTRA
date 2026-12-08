@@ -32,7 +32,7 @@ from PySide6.QtWidgets import (
 
 from calelektra.catalog.fields import FieldError, resolve
 from calelektra.catalog.library import CABLE_CATEGORY, Library, LibraryError
-from calelektra.catalog.specifications import coupler_values_from_rf, export_specifications
+from calelektra.catalog.specifications import attenuator_values_from_rf, coupler_values_from_rf, export_specifications
 from calelektra.catalog.model import (
     STATUS_NAMES,
     Calibration,
@@ -48,7 +48,7 @@ from calelektra.core.units import UnitError
 from calelektra.core.touchstone import TouchstoneError, read_touchstone
 from calelektra.gui import style
 from calelektra.gui.cable_widgets import CableNominalCard
-from calelektra.gui.coupler_spec import TABLE_KEYS, CouplerSpecCard, CouplerSpecTable, SpecProfile, profile_of
+from calelektra.gui.coupler_spec import ATTENUATOR, TABLE_KEYS, CouplerSpecCard, CouplerSpecTable, SpecProfile, profile_of
 from calelektra.procedures.cable_specs import cable_specification
 from calelektra.gui.field_form import FieldForm
 from calelektra.gui.group_dialog import (
@@ -632,7 +632,7 @@ class ModelDialog(QDialog):
         layout.addWidget(
             style.PageHeader(
                 self.windowTitle(),
-                "Valores comunes a todas las unidades del modelo y sus especificaciones S (pasa / falla al calibrarlas).",
+                "Valores comunes a todas las unidades del modelo y su especificación (pasa / falla al calibrarlas).",
             )
         )
         identity = style.Card("Identificación", icon_name="catalogo")
@@ -720,8 +720,8 @@ class ModelDialog(QDialog):
         import_row = QHBoxLayout()
         self.import_button = QPushButton(icon("importar", style.PRIMARY.name()), "Importar especificaciones…")
         self.import_button.setToolTip(
-            "Un fichero .yaml de especificaciones de acoplador (el formato de los ficheros del laboratorio: bandas "
-            "f_mhz con min / max) o uno exportado por CAL-ELEKTRA: llena la tabla"
+            "Un fichero .yaml de especificaciones (el formato de los ficheros del laboratorio: bandas f_mhz con "
+            "min / max), también los exportados por CAL-ELEKTRA: llena la tabla"
         )
         self.import_button.clicked.connect(lambda: self.import_specifications())
         import_row.addStretch(1)
@@ -804,16 +804,15 @@ class ModelDialog(QDialog):
         ports = len(category.ports) if category is not None and isinstance(category.ports, list) else 2
         self.specs.set_traces(("S11", "S21", "S12", "S22") if ports >= 2 else ("S11",))
         is_kit = bool(category and category.id == KIT_CATEGORY)
-        is_coupler = bool(category and category.id == COUPLER_CATEGORY)
         profile = profile_of(category.id if category else None)
         if profile is not None:
             self._profile_table(profile)
         self.kit_card.setVisible(is_kit)
         self.specs_card.setVisible(not is_kit and profile is None)  # a kit is not the EUT of a test; a coupler or an attenuator, by bands
         self.coupler_card.setVisible(profile is not None)
-        self.import_button.setVisible(is_coupler)  # the files of specifications of the laboratory: of couplers
-        for widget in (self.variant, self.status):  # a coupler: its model, without variants nor states
-            self.identity_form.setRowVisible(widget, not is_coupler)
+        self.import_button.setVisible(profile is not None)  # the files of the laboratory: couplers and attenuators
+        for widget in (self.variant, self.status):  # a coupler or an attenuator: its model, without variants nor states
+            self.identity_form.setRowVisible(widget, profile is None)
         selected = self.group.currentData() or self._initial_group
         self.group.blockSignals(True)
         self.group.clear()
@@ -881,7 +880,9 @@ class ModelDialog(QDialog):
             if others:
                 rows.append(("Más datos de la hoja", ", ".join(others)))
         else:
-            rows += [(field.spec.label, field.text) for field in given.values()]
+            for key, field in given.items():  # a range of the model level: the model can reduce it (0.20)
+                reducible = key == "rango_frecuencia" and field.spec.level in ("modelo", "ambos")
+                rows.append((field.spec.label, field.text + (" (el modelo puede reducirlo, no ampliarlo)" if reducible else "")))
         self.inherited_text.setText(
             "".join(f"<span style='color:#5b6b80'>{html.escape(k)}:</span> {html.escape(v)}<br>" for k, v in rows) or "El grupo no da valores."
         )
@@ -978,6 +979,15 @@ class ModelDialog(QDialog):
         base = self.original.values if self.original else {}
         values = {k: v for k, v in base.items() if k not in self.form.editors}  # what the form does not show is kept
         values.update(self.form.values())
+        group = self.current_group()
+        own_range, group_range = values.get("rango_frecuencia"), (group.values.get("rango_frecuencia") if group is not None else None)
+        if own_range is not None and group_range is not None:  # a model only reduces the range of its group
+            try:
+                own, family = FrequencyRange.parse(own_range), FrequencyRange.parse(group_range)
+            except (UnitError, ValueError):
+                own = family = None
+            if own is not None and family is not None and not family.contains(own):
+                raise FieldError(f"El rango del modelo ({own}) no puede ser más amplio que el de su grupo «{group.name}» ({family}): solo puede reducirlo")
         profile = profile_of(category_id)
         if profile is not None:
             try:
@@ -1005,8 +1015,8 @@ class ModelDialog(QDialog):
             group_id=self.group.currentData(),
             manufacturer=self.manufacturer.text().strip(),
             designation=self.designation.text().strip(),
-            variant=(self.variant.text().strip() or None) if category_id != COUPLER_CATEGORY else None,
-            status=(self.status.text().strip() or None) if category_id != COUPLER_CATEGORY else None,
+            variant=(self.variant.text().strip() or None) if profile is None else None,
+            status=(self.status.text().strip() or None) if profile is None else None,
             description=self.description.text().strip() or None,
             values=values,
             communication=communication or None,
@@ -1033,7 +1043,8 @@ class ModelDialog(QDialog):
         layout.insertWidget(index, self.coupler_table)
 
     def import_specifications(self, path: str | Path | None = None) -> bool:
-        """The specification of a coupler from a .yaml file (that of the laboratory or one exported) into its table."""
+        """The specification of a coupler or an attenuator from a .yaml file (in the format of the laboratory, as
+        CAL-ELEKTRA exports it, or the ``especificaciones`` of an export before 0.20) into its table and its form."""
         if path is None:
             filename, _ = QFileDialog.getOpenFileName(self, "Importar especificaciones", str(self.library.root), "YAML (*.yaml *.yml)")
             if not filename:
@@ -1043,15 +1054,20 @@ class ModelDialog(QDialog):
             data = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
             if not isinstance(data, dict):
                 raise ValueError("el fichero no es un documento YAML")
-            values = data["especificaciones"] if isinstance(data.get("especificaciones"), dict) else coupler_values_from_rf(data)
+            attenuator = self.coupler_table.profile is ATTENUATOR
+            if isinstance(data.get("especificaciones"), dict):
+                values = data["especificaciones"]
+            else:
+                values = attenuator_values_from_rf(data) if attenuator else coupler_values_from_rf(data)
         except (OSError, ValueError, yaml.YAMLError) as exc:
             QMessageBox.warning(self, "Importar especificaciones", f"No se puede leer «{Path(path).name}»: {exc}")
             return False
-        self.coupler_table.load({key: values.get(key) for key in TABLE_KEYS})
-        span = values.get("rango_frecuencia")
-        editor = self.form.editors.get("rango_frecuencia") if self.form is not None else None
-        if span is not None and editor is not None:
-            editor.set_value(span)  # a model without group gives its range
+        keys = self.coupler_table.profile.table_keys
+        self.coupler_table.load({key: values.get(key) for key in keys})
+        for key, value in values.items():  # the range (a model without group) and the data of the datasheet
+            editor = self.form.editors.get(key) if self.form is not None and key not in keys else None
+            if value is not None and editor is not None:
+                editor.set_value(value)
         return True
 
     def export_specifications(self, path: str | Path | None = None) -> Path | None:

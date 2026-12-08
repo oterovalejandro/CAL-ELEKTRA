@@ -14,7 +14,8 @@ campos:
   potencia_max_w: 2
   potencia_pico_w: 125
   temperatura_funcionamiento_c: [-55, 100]
-  coeficiente_temperatura_db_db_c: 0.0004
+  temperatura_referencia_c: 25
+  coeficiente_temperatura_db_db_c: 0.0004    # «Temperature coefficient for attenuation: .0004 dB/dB/°C typ.»
   atenuacion_nominal_db: 20
   tolerancia_atenuacion_inferior_db: 0.5
   tolerancia_atenuacion_superior_db: 0.8

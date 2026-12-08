@@ -22,6 +22,7 @@ from __future__ import annotations
 import re
 import shutil
 import unicodedata
+import zipfile
 from pathlib import Path
 from typing import Any
 
@@ -387,12 +388,20 @@ ATTENUATOR_CATEGORY = "atenuador"
 ATTENUATOR_BACKUP_FOLDER = "copia_antes_de_0.19"
 TWO_PORT_TEMPLATES = ("camino_rf_2p_s", "camino_rf_2p_s21")  # the hardware setups of a cable: also those of an attenuator
 ATTENUATOR_REPORT = "informes/certificado_atenuador.docx"
+ATTENUATOR_UPDATE_BACKUP = "copia_antes_de_0.20"
+# 0.19 → 0.20: the attenuation is only the nominal with its tolerances; the variation with the temperature is the coefficient
+ATTENUATOR_OBSOLETE = ("atenuacion_min_db", "atenuacion_max_db", "variacion_temperatura_db")
 
 
 def migrate_attenuators(root: str | Path, example: str | Path | None = None) -> list[str]:
     """Add the attenuators to a library of before 0.19 (``docs/21``): the category «atenuador» and the Word template of
     its certificate of the example library, and «atenuador» in the paths and the DUT of the setup templates of 2 ports
-    (its EUT in ``camino_rf_2p_s``). What it changes is copied before to ``copia_antes_de_0.19/``; nothing twice."""
+    (its EUT in ``camino_rf_2p_s``). What it changes is copied before to ``copia_antes_de_0.19/``; nothing twice.
+
+    A library of 0.19 goes to 0.20 (copies in ``copia_antes_de_0.20/``): the category and the template of the
+    certificate of the example; in the models and the EUT, a minimum and a maximum of the attenuation become the
+    tolerances of the nominal and the variation with the temperature goes; the templates of test lose the additional
+    tolerance of the flatness (it is a tolerance of the manufacturer)."""
     root = Path(root)
     if example is None:
         from calelektra.gui.app import EXAMPLE_LIBRARY
@@ -407,16 +416,47 @@ def migrate_attenuators(root: str | Path, example: str | Path | None = None) -> 
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(path, target)
 
+    def update(path: Path) -> None:  # a file of 0.19, before replacing it
+        target = root / ATTENUATOR_UPDATE_BACKUP / path.relative_to(root)
+        if not target.exists():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(path, target)
+
     category = root / "catalogo" / "categorias" / f"{ATTENUATOR_CATEGORY}.yaml"
     if not category.is_file():
         category.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(example / "catalogo" / "categorias" / f"{ATTENUATOR_CATEGORY}.yaml", category)
         done.append(f"{category.relative_to(root)}: categoría «Atenuador»")
+    elif "temperatura_referencia_c" not in ((_load(category).get("campos") or {})):  # the category of 0.19
+        update(category)
+        shutil.copy2(example / "catalogo" / "categorias" / f"{ATTENUATOR_CATEGORY}.yaml", category)
+        done.append(f"{category.relative_to(root)}: categoría «Atenuador» de 0.20 (rango del grupo, solo nominal ± tolerancia)")
     report = root / ATTENUATOR_REPORT
     if not report.is_file() and (example / ATTENUATOR_REPORT).is_file():
         report.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(example / ATTENUATOR_REPORT, report)
         done.append(f"{report.relative_to(root)}: plantilla del certificado del atenuador")
+    elif report.is_file() and (example / ATTENUATOR_REPORT).is_file() and _attenuator_report_0_19(report):
+        update(report)
+        shutil.copy2(example / ATTENUATOR_REPORT, report)
+        done.append(f"{report.relative_to(root)}: plantilla del certificado del atenuador de 0.20 (tablas en vertical, retardo opcional)")
+    for path in sorted((root / "catalogo" / "modelos").glob("*.yaml")) + sorted((root / "servicios").glob("*/eut.yaml")):
+        data = _load(path)
+        if data.get("categoria") != ATTENUATOR_CATEGORY or not isinstance(data.get("campos"), dict):
+            continue
+        changes = _attenuator_fields_0_20(data["campos"])
+        if changes:
+            update(path)
+            dump_yaml(data, path, header="Migrado a 0.20: la atenuación, solo nominal ± tolerancias")
+            done.append(f"{path.relative_to(root)}: {', '.join(changes)}")
+    for path in sorted((root / "procedimientos").glob("*.yaml")):
+        data = _load(path)
+        tolerances = ((data.get("criterios_atenuador") or {}).get("tolerancias_adicionales") or {})
+        if "planitud_db" in tolerances:
+            update(path)
+            tolerances.pop("planitud_db")
+            dump_yaml(data, path, header="Migrado a 0.20: la planitud es una tolerancia del fabricante, no de la plantilla")
+            done.append(f"{path.relative_to(root)}: sin la tolerancia adicional de la planitud")
     for name in TWO_PORT_TEMPLATES:
         path = root / "hardware_setups" / "plantillas" / f"{name}.yaml"
         if not path.is_file():
@@ -440,3 +480,42 @@ def migrate_attenuators(root: str | Path, example: str | Path | None = None) -> 
             dump_yaml(data, path, header="Migrado a 0.19: los atenuadores, con el hardware setup de un cable")
             done.append(f"{path.relative_to(root)}: atenuador en {', '.join(changed)}")
     return done
+
+
+def _attenuator_report_0_19(path: Path) -> bool:
+    """The template of the certificate of an attenuator of 0.19: its tables in landscape, with the flatness."""
+    try:
+        with zipfile.ZipFile(path) as archive:
+            text = archive.read("word/document.xml").decode("utf-8", errors="replace")
+    except (OSError, KeyError, zipfile.BadZipFile):
+        return False
+    return "caracterizacion_retardo" not in text and ('w:orient="landscape"' in text or "planitud" in text)
+
+
+def _attenuator_fields_0_20(fields: dict[str, Any]) -> list[str]:
+    """The fields of a model or an EUT of attenuator of 0.19 as those of 0.20: a minimum and a maximum become the
+    tolerances around the nominal (if there is one and no tolerance); the variation with the temperature goes."""
+    from calelektra.core.bands import BandValues
+
+    changes: list[str] = []
+    low, high = fields.get("atenuacion_min_db"), fields.get("atenuacion_max_db")
+    nominal = fields.get("atenuacion_nominal_db")
+    has_tolerance = any(fields.get(key) not in (None, "") for key in ("tolerancia_atenuacion_inferior_db", "tolerancia_atenuacion_superior_db"))
+    if (low not in (None, "") or high not in (None, "")) and isinstance(nominal, (int, float)) and not has_tolerance:
+        for key, value, sign in (("tolerancia_atenuacion_inferior_db", low, -1.0), ("tolerancia_atenuacion_superior_db", high, 1.0)):
+            if value in (None, ""):
+                continue
+            try:
+                bands = BandValues.parse(value).map(lambda v, s=sign: round(s * (v - float(nominal)), 6))
+            except ValueError:
+                continue
+            fields[key] = bands.to_yaml()
+        changes.append("mínimo y máximo de la atenuación como tolerancias de la nominal")
+    for key in ATTENUATOR_OBSOLETE:
+        if key in fields:
+            fields.pop(key)
+            if key == "variacion_temperatura_db":
+                changes.append("sin la variación con la temperatura (la da el coeficiente)")
+    if (low not in (None, "") or high not in (None, "")) and not changes:
+        changes.append("sin la atenuación mínima y máxima (sin nominal: hay que dar la nominal y sus tolerancias)")
+    return changes
