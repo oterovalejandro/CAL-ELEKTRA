@@ -1,0 +1,42 @@
+# Plantilla de ensayo: sonda de corriente Bergoz FCT-055-0.5 (LE9603.001, salida SMA) en el JIG ATN NN-FF 1 GHz,
+# de 200 Hz a 1 GHz, Fwd y Rev. Criterio del laboratorio: la relación V/I nominal de la hoja (0,5 V/A sobre 50 Ω,
+# k = 1) ± 2,5 dB. Factor V/I en V/A y en dB(V/A).
+formato: calelektra/procedimiento@0.3
+id: sonda_bergoz_fct
+nombre: Sonda de corriente Bergoz FCT en el JIG NN-FF → certificado
+version: "1.0"
+estado: borrador
+descripcion: >
+  Calibración de los planos sin el JIG, comprobación del JIG, thru con el JIG y medida de la sonda dentro del
+  JIG: pérdida de inserción y factor V/I (lineal y en dB), Fwd y Rev, frente a la relación V/I nominal del
+  fabricante ± 2,5 dB, y certificado de calibración.
+algoritmo: vna_sonda_corriente
+grupo: sondas_jig_nnff_sma
+hardware_setup: sonda_jig_nnff_sma
+eut: LE9603.001
+rango_ensayo: [200 Hz, 1 GHz]
+criterios_sonda:
+  tolerancia_db: 2.5
+  factor: V/I
+  sentido_rev: true
+barrido:
+  potencia_dbm: 0
+  ifbw: 100 Hz
+  promedios: 1
+  suavizado_activo: true
+calibracion:
+  metodo: automatico
+verificacion:
+  activa: true
+  tolerancia_s21_db: 0.1
+  s11_max_db: -30
+informe:
+  procedimiento: ATN-Q-IO-22-167
+  intervalo: Trienal
+  frecuencias: 21
+  sonda_ambiental: TPH-01
+exportacion:
+  formato: RI
+  unidad_frecuencia: HZ
+  nombre_fichero: "{dut}_{fecha}"
+  csv: true

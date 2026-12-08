@@ -1,0 +1,12 @@
+# Sondas de corriente con salida BNC que se calibran en el JIG ATN NN-FF 1 GHz (desde 0.21). Las sondas se
+# agrupan por su JIG de referencia y su conector de salida, que establecen el hardware setup: el JIG entre los
+# planos y la salida de la sonda en PR2 con un adaptador N – BNC.
+formato: calelektra/grupo@0.3
+id: sondas_jig_nnff_bnc
+nombre: Sondas de corriente BNC en el JIG ATN NN-FF 1 GHz
+categoria: sonda_corriente
+criterio: JIG de referencia y conector
+descripcion: Transformadores de corriente de banda ancha con salida BNC (Pearson…).
+conectores: [BNC]
+campos:
+  jig_referencia: atn_jig_nnff_1ghz

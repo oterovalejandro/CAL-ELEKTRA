@@ -1,0 +1,11 @@
+# Sondas de corriente con salida SMA que se calibran en el JIG ATN NN-FF 1 GHz (desde 0.21): el mismo JIG y
+# otro conector de salida, otro hardware setup (adaptador N – SMA en PR2).
+formato: calelektra/grupo@0.3
+id: sondas_jig_nnff_sma
+nombre: Sondas de corriente SMA en el JIG ATN NN-FF 1 GHz
+categoria: sonda_corriente
+criterio: JIG de referencia y conector
+descripcion: Transformadores de corriente rápidos con salida SMA (Bergoz FCT…).
+conectores: [SMA]
+campos:
+  jig_referencia: atn_jig_nnff_1ghz

@@ -1,0 +1,76 @@
+# Sonda de corriente dentro de su JIG con un VNA de 2 puertos (desde 0.21, docs/22). Los planos PR1 y PR2 se
+# calibran SIN el JIG; después el JIG, sin sonda, entre PR1 y PR2: se guardan su VSWR y su thru, que deben
+# cumplir sus límites, y se repite el thru con el JIG (reciprocidad y repetibilidad: la verificación). Por
+# último la sonda se coloca alrededor del conductor del JIG: la entrada del JIG (A) sigue en PR1, su salida (B)
+# va a la carga de 50 Ω del kit y la salida de la sonda a PR2 (con las transiciones del setup: el adaptador
+# N – BNC de una sonda con salida BNC). La pérdida de inserción S21 da el factor V/I de la sonda.
+formato: calelektra/plantilla_setup@0.4
+id: sonda_corriente_jig
+nombre: Sonda de corriente en su JIG — 2 puertos — Pérdida de inserción y factor V/I (parámetros S → .s2p)
+version: "1.0"
+estado: borrador
+descripcion: >
+  Calibración de los dos planos de referencia sin el JIG, comprobación del JIG (VSWR y thru frente a sus
+  límites), thru con el JIG (reciprocidad y repetibilidad) y medida de la sonda dentro del JIG: pérdida de
+  inserción y factor V/I en lineal y en dB, exportación a Touchstone (.s2p) y CSV.
+algoritmos: [vna_sonda_corriente]
+caminos:
+  P1:
+    etiqueta: Camino P1
+    categorias: [cable_coaxial, adaptador, path]
+  P2:
+    etiqueta: Camino P2
+    categorias: [cable_coaxial, adaptador, path]
+roles:
+  vna:
+    categoria: vna
+    etiqueta: VNA
+  kit_cal:
+    categoria: kit_calibracion
+    etiqueta: Kit de calibración
+    cardinalidad: "0..1"
+    descripcion: Sus cargas de 50 Ω terminan la salida del JIG durante la medida de la sonda.
+  jig:
+    categoria: jig
+    etiqueta: JIG de calibración
+    descripcion: El JIG de referencia de las sondas (equipo del inventario, con su calibración).
+  dut:
+    categoria: sonda_corriente
+    etiqueta: Sonda de corriente (DUT)
+    es_dut: true
+    requiere_datos_s: false
+# la salida del JIG durante la medida de la sonda: en la carga de 50 Ω del kit (con sus transiciones)
+terminaciones:
+  puertos: [jig.B]
+  kit: kit_cal
+  transiciones: [adaptador]
+  descripcion: Carga de 50 Ω del kit en la salida del JIG mientras se mide la sonda
+calibracion_vna:
+  metodos: [TOSM, UOSM]
+  kit: kit_cal
+requisitos:
+  - id: vna_puertos
+    campo: vna.num_puertos
+    operador: ">="
+    valor: 2
+    mensaje: El VNA debe tener al menos 2 puertos de medida
+  - id: vna_metodos
+    campo: vna.metodos_calibracion
+    operador: contiene_alguno
+    valor: [TOSM, UOSM]
+    mensaje: El VNA debe poder calibrar 2 puertos (TOSM o UOSM)
+estados_conexion:
+  calibracion:
+    descripcion: Estándares del kit en los planos PR1 y PR2 (final de los caminos), sin el JIG
+    conexiones: []
+  jig:
+    descripcion: El JIG sin sonda entre PR1 (A) y PR2 (B) — comprobación del JIG y thru con el JIG
+    conexiones:
+      - [P1, jig.A]
+      - [jig.B, P2]
+  medida:
+    descripcion: La sonda alrededor del conductor del JIG; la entrada del JIG en PR1, su salida en la carga del kit y la salida de la sonda en PR2
+    conexiones:
+      - [P1, jig.A]
+      - [dut.#1, P2]
+      - { entre: [dut, jig], tipo: sonda }

@@ -213,8 +213,8 @@ def _measurement(record: TestRecord) -> tuple[np.ndarray, np.ndarray, dict[str, 
     folder = record.folder
     if folder is None:
         raise ReportError("El ensayo no tiene carpeta")
-    names = [str(m.get("fichero")) for m in record.measurements if str(m.get("fichero", "")).lower().endswith(".s2p")]
-    names += [name for name in record.files if "/" not in name and name.lower().endswith(".s2p")]
+    names = [str(m.get("fichero")) for m in record.measurements if str(m.get("fichero", "")).lower().endswith(".s2p") and m.get("nombre") != "JIG"]
+    names += [name for name in record.files if "/" not in name and name.lower().endswith(".s2p") and not name.lower().endswith("_jig.s2p")]
     if not names:
         raise ReportError("El ensayo no tiene el fichero .s2p de la medida")
     try:
@@ -374,7 +374,10 @@ def report_tables(library: Library, record: TestRecord) -> ReportTables:
 def certificate_problem(record: TestRecord) -> str | None:
     """Why a test cannot give a certificate (None if it can): those of cables and of directional couplers."""
     if record.algorithm not in REPORT_TEMPLATES:
-        return "El certificado es para los ensayos de cables y atenuadores (2 puertos, parámetros S → .s2p) y de acopladores direccionales"
+        return (
+            "El certificado es para los ensayos de cables, atenuadores y JIG (2 puertos, parámetros S → .s2p), de acopladores "
+            "direccionales y de sondas de corriente"
+        )
     if record.folder is None:
         return "El ensayo no tiene carpeta"
     if record.status not in ("completado", "verificacion_fallida"):
@@ -498,6 +501,14 @@ def prepare_certificate(
         from calelektra.procedures.attenuator_report import prepare_attenuator_certificate
 
         return prepare_attenuator_certificate(library, record, reference, report_date)
+    if record.is_probe:  # 0.21: a current probe in its JIG
+        from calelektra.procedures.probe_report import prepare_probe_certificate
+
+        return prepare_probe_certificate(library, record, reference, report_date)
+    if record.is_jig:  # 0.21: a JIG of calibration of current probes
+        from calelektra.procedures.jig_report import prepare_jig_certificate
+
+        return prepare_jig_certificate(library, record, reference, report_date)
     tables = _tables(library, record)
     settings, spec, k, results, span = tables.settings, tables.spec, tables.k, tables.results, tables.span
     criteria = span

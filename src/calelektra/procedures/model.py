@@ -29,6 +29,7 @@ ALGORITHMS = {
     "vna_transmision": "Camino RF — 2 puertos — Transmisión (parámetro S21 → .csv)",
     "vna_1_puerto": "Medida de impedancia — Reflexión en 1 puerto (parámetro S11 → .s1p)",
     "vna_acoplador": "Acoplador direccional — 4 puertos — Reflexión y transmisión (parámetros S → .s2p por par)",
+    "vna_sonda_corriente": "Sonda de corriente en su JIG — 2 puertos — Pérdida de inserción y factor V/I (parámetros S → .s2p)",
 }
 CALIBRATION_METHODS = {
     "automatico": "Automático según el setup (TOSM si los planos se pueden unir; si no, UOSM; OSM en 1 puerto; normalización si el setup es de transmisión)",
@@ -43,8 +44,9 @@ TRACES = {
     "vna_transmision": ("S21",),
     "vna_1_puerto": ("S11",),
     "vna_acoplador": ("S11", "S21", "S12", "S22"),
+    "vna_sonda_corriente": ("S11", "S21", "S12", "S22"),
 }
-PLANES_NEEDED = {"vna_2_puertos": 2, "vna_transmision": 2, "vna_1_puerto": 1, "vna_acoplador": 2}
+PLANES_NEEDED = {"vna_2_puertos": 2, "vna_transmision": 2, "vna_1_puerto": 1, "vna_acoplador": 2, "vna_sonda_corriente": 2}
 COUPLER_PORTS = ("In", "Out", "Coupl. Fwd", "Coupl. Rev")  # directional coupler: input, output, coupled forward and reverse
 # as the laboratory: main line, coupling Fwd, coupling Rev and isolation (coupling + directivity, at Coupl. Rev)
 DEFAULT_COUPLER_PAIRS = (("In", "Out"), ("In", "Coupl. Fwd"), ("Out", "Coupl. Rev"), ("In", "Coupl. Rev"))
@@ -83,6 +85,7 @@ SMOOTHING_LINES: dict[str, dict[str, str]] = {
 DEFAULT_SMOOTHING_LINES = {"dut": "Medida del DUT"}
 SMOOTHING_COLUMNS: dict[str, tuple[str, ...]] = {
     "vna_2_puertos": ("rl", "tl"), "vna_transmision": ("tl",), "vna_1_puerto": ("rl",), "vna_acoplador": ("rl", "tl"),
+    "vna_sonda_corriente": ("rl", "tl"),
 }  # fmt: skip
 
 
@@ -237,8 +240,10 @@ DEFAULT_REPORT_TEMPLATE = "informes/certificado_cable.docx"
 REPORT_TEMPLATES = {  # the Word template of the library for each algorithm with a certificate
     "vna_2_puertos": DEFAULT_REPORT_TEMPLATE,
     "vna_acoplador": "informes/certificado_acoplador.docx",
+    "vna_sonda_corriente": "informes/certificado_sonda_corriente.docx",
 }
 ATTENUATOR_REPORT_TEMPLATE = "informes/certificado_atenuador.docx"  # a 2-port test of an attenuator (0.19)
+JIG_REPORT_TEMPLATE = "informes/certificado_jig.docx"  # a 2-port test of a JIG of calibration (0.21)
 
 
 class ReportSettings(_Section):
@@ -285,7 +290,7 @@ class ProcedureTemplate(BaseModel):
     version: str = "1.0"
     status: str | None = Field(default=None, alias="estado")
     description: str | None = Field(default=None, alias="descripcion")
-    algorithm: Literal["vna_2_puertos", "vna_transmision", "vna_1_puerto", "vna_acoplador"] = Field(alias="algoritmo")
+    algorithm: Literal["vna_2_puertos", "vna_transmision", "vna_1_puerto", "vna_acoplador", "vna_sonda_corriente"] = Field(alias="algoritmo")
     group_id: str | None = Field(default=None, alias="grupo")  # the group of its EUT (catalogo/grupos/)
     # frequencies of the test: those of the hardware setup, reduced to this range (never widened)
     test_range: FrequencyRangeField | None = Field(default=None, alias="rango_ensayo")
@@ -294,6 +299,10 @@ class ProcedureTemplate(BaseModel):
     coupler_criteria: dict[str, Any] = Field(default_factory=dict, alias="criterios_acoplador")
     # the additional tolerances on the extreme values of the specification of an attenuator (0.19): «tolerancias_adicionales»
     attenuator_criteria: dict[str, Any] = Field(default_factory=dict, alias="criterios_atenuador")
+    # a current probe (0.21): «tolerancia_db» (± dB around the nominal curve), «factor» (V/I or I/V), «sentido_rev»
+    probe_criteria: dict[str, Any] = Field(default_factory=dict, alias="criterios_sonda")
+    # the calibration of a JIG (0.21): the additional tolerances on its specification («tolerancias_adicionales»)
+    jig_criteria: dict[str, Any] = Field(default_factory=dict, alias="criterios_jig")
     # preferred hardware setup (the one chosen by default among those compatible) and EUT by default
     setup_id: str | None = Field(default=None, alias="hardware_setup")
     eut_id: str | None = Field(default=None, alias="eut")

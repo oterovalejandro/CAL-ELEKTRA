@@ -402,13 +402,36 @@ class Library:
             items[item_id] = item
         return items
 
+    def _check_model_references(self, category: Category, values: dict[str, Any], owner: str, source: Path | None) -> None:
+        """The fields that name a model of another category (``modelos_de``: the reference JIG of a group of probes)."""
+        for key, spec in category.fields.items():
+            value = values.get(key)
+            if not spec.model_category or value in (None, ""):
+                continue
+            model = self.models.get(str(value))
+            if model is None or model.category != spec.model_category:
+                wanted = self.categories.get(spec.model_category)
+                self._issue(
+                    Severity.ERROR,
+                    "campo.modelo",
+                    f"{owner}: «{spec.label}» es «{value}» y no es un modelo de {wanted.name if wanted else spec.model_category} del catálogo",
+                    source,
+                )
+
     def _cross_check(self) -> None:
+        for category in self.categories.values():  # the fields that name a model: their choices are the models of the library
+            for spec in category.fields.values():
+                if spec.model_category:
+                    spec._model_source = lambda wanted=spec.model_category: sorted(
+                        ((model.id, model.display_name) for model in self.models.values() if model.category == wanted), key=lambda item: item[1]
+                    )
         for group in self.groups.values():
             category = self.categories.get(group.category)
             if category is None:
                 self._issue(Severity.ERROR, "grupo.categoria", f"Grupo «{group.id}»: la categoría «{group.category}» no existe", group.source_path)
                 continue
             self.load_issues.extend(validate_values(category.fields, group.values, "grupo", f"Grupo «{group.id}»", str(group.source_path)))
+            self._check_model_references(category, group.values, f"Grupo «{group.id}»", group.source_path)
         for model in self.models.values():
             group = self.groups.get(model.group_id) if model.group_id else None
             if model.group_id and group is None:
@@ -438,6 +461,7 @@ class Library:
             )
             resolved = resolved_fields(category, model, group=group)
             self.load_issues.extend(missing_required(category.fields, resolved, owner, ("grupo", "modelo")))
+            self._check_model_references(category, model.values, owner, model.source_path)
             own_range, group_range = model.values.get("rango_frecuencia"), (group.values.get("rango_frecuencia") if group else None)
             if own_range is not None and group_range is not None:
                 try:

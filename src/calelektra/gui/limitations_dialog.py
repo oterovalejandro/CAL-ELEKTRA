@@ -53,7 +53,7 @@ from calelektra.procedures.specs import VERDICTS
 def limitations_problem(record: TestRecord) -> str | None:
     """Why a test cannot have limitations of use (None if it can)."""
     if record.algorithm not in PARAMETERS:
-        return "Las limitaciones de uso son de los ensayos de cables y atenuadores (2 puertos) y de acopladores direccionales"
+        return "Las limitaciones de uso son de los ensayos de cables, atenuadores y JIG (2 puertos), de acopladores direccionales y de sondas de corriente"
     if record.folder is None or record.status in ("en_curso",):
         return "El ensayo no ha terminado"
     return None

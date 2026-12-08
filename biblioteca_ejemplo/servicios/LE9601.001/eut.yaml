@@ -1,0 +1,9 @@
+# Sonda de corriente (ejemplo, referencia ficticia): Pearson 110.
+formato: calelektra/eut@0.3
+referencia: LE9601.001
+denominacion: Sonda de corriente 20 MHz
+fabricante: Pearson
+modelo: "110"
+numero_serie: EJEMPLO-9601
+grupo: sondas_jig_nnff_bnc
+modelo_catalogo: pearson_110

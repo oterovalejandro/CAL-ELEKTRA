@@ -249,6 +249,14 @@ def recalculate_uncertainty(record: TestRecord) -> str:
                 record.results["atenuador"] = attenuator_summary(
                     f, attenuator_traces(f, s, traces, temperature_u), attenuator, record.conditions, k
                 )
+        probe_csv = path.with_name(f"{path.stem}_sonda.csv")
+        if record.is_probe and probe_csv.is_file():  # a current probe (0.21): its insertion loss and its factor
+            from calelektra.procedures.probe import ProbeSpecification, probe_csv_columns, probe_traces
+            from calelektra.procedures.results import write_csv
+
+            probe = ProbeSpecification.from_record(record.probe_specification)
+            header, columns = probe_csv_columns(f, probe_traces(f, s, probe, traces), probe)
+            write_csv(probe_csv, header, columns)
         results_csv = path.with_suffix(".csv")
         if path.suffix.lower() == ".csv":
             write_results_csv_s21(path, f, s[:, 1, 0], traces, k)

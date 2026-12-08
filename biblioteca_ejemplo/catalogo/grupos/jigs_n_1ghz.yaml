@@ -1,0 +1,12 @@
+# JIG de calibración de sondas de corriente con conectores N, hasta 1 GHz (desde 0.21). El grupo agrupa
+# por conector; da el rango de frecuencia (sus modelos solo pueden reducirlo). La especificación (VSWR y
+# pérdida de inserción por bandas) es de cada modelo.
+formato: calelektra/grupo@0.3
+id: jigs_n_1ghz
+nombre: JIG de calibración N, hasta 1 GHz
+categoria: jig
+criterio: conector
+descripcion: Accesorios de calibración coaxiales con conectores N para sondas de corriente, hasta 1 GHz.
+conectores: [N]
+campos:
+  rango_frecuencia: [DC, 1 GHz]

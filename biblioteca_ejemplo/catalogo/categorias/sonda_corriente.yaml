@@ -1,0 +1,139 @@
+# Sonda de corriente (transformador de corriente de banda ancha: Pearson, Bergoz FCT…), desde 0.21
+# (docs/22_sondas_de_corriente_y_jig.md). Se calibra dentro de su JIG de referencia: con la salida del JIG
+# cargada con 50 Ω, la pérdida de inserción entre la entrada del JIG (puerto 1) y la salida de la sonda
+# (puerto 2) da el factor V/I, en lineal (V/A) y en dB (dB(V/A)):
+#     IL (dB) = 20·log10( (V/I) / (k·50) ),   k = 2 si el fabricante da la relación V/I sobre alta
+#     impedancia (Pearson: la salida se divide entre 2 al cargarla con 50 Ω), k = 1 si la da sobre 50 Ω (Bergoz).
+#
+# Cada dato en su sitio:
+#   - grupo: el JIG de referencia y el conector de salida, porque son lo que establece el hardware setup;
+#   - modelo: los datos de su hoja (rango, relación V/I nominal y su carga, su tolerancia, las frecuencias de
+#     corte, corrientes máximas, producto I·t, caída, tiempo de subida, ventana…) y su conector de salida;
+#   - cada sonda (unidad del inventario o EUT) puede tener su tolerancia de aceptación propia.
+# Los criterios de aceptación son la curva nominal de la hoja (la relación V/I con sus frecuencias de corte) ±
+# la tolerancia de la plantilla de ensayo (p. ej. ± 2,5 dB); la tolerancia del fabricante es informativa.
+formato: calelektra/categoria@0.3
+id: sonda_corriente
+nombre: Sonda de corriente
+clase: pasivo
+rf: true
+requiere_grupo: true            # toda sonda va en un grupo: el de su JIG de referencia y su conector
+criterios_grupo: [JIG de referencia y conector]
+campos_grupo: [jig_referencia]  # el grupo da su JIG de referencia y, con «conectores», el conector de salida
+puertos:
+  - { nombre: Salida, conector: conector_salida }   # la sonda abraza el conductor del JIG; su salida va a PR2
+campos:
+  rango_frecuencia:
+    etiqueta: Rango de frecuencia
+    tipo: rango_frecuencia
+    nivel: modelo
+    obligatorio: true
+    grupo: Identificación
+    descripcion: El de uso de la hoja («1 Hz – 20 MHz»).
+  jig_referencia:
+    etiqueta: JIG de referencia
+    tipo: texto
+    modelos_de: jig
+    nivel: grupo
+    obligatorio: true
+    grupo: Identificación
+    descripcion: >-
+      El modelo de JIG en el que se calibran las sondas del grupo: con el conector de salida, establece los
+      hardware setups compatibles.
+  # ── especificación del fabricante ──
+  relacion_v_i_nominal:
+    etiqueta: Relación V/I nominal (sensibilidad)
+    tipo: numero
+    unidad: V/A
+    minimo: 0
+    nivel: modelo
+    obligatorio: true
+    grupo: Especificación
+    descripcion: La de la hoja («0,1 V/A»). Con su carga y las frecuencias de corte da la curva nominal.
+  carga_relacion_v_i:
+    etiqueta: Carga de la relación V/I
+    tipo: opcion
+    opciones: [alta impedancia, 50 Ω]
+    por_defecto: alta impedancia
+    nivel: modelo
+    grupo: Especificación
+    descripcion: >-
+      Sobre qué carga la da el fabricante: alta impedancia (1 MΩ, p. ej. Pearson: en 50 Ω la salida es la
+      mitad, k = 2) o 50 Ω (p. ej. Bergoz FCT, k = 1).
+  tolerancia_v_i_inferior_pct:
+    etiqueta: Tolerancia de la relación V/I (−)
+    tipo: numero
+    unidad: "%"
+    minimo: 0
+    nivel: modelo
+    grupo: Especificación
+    descripcion: "La del fabricante, por debajo (+1/−0 %: 0). Informativa en el certificado."
+  tolerancia_v_i_superior_pct:
+    etiqueta: Tolerancia de la relación V/I (+)
+    tipo: numero
+    unidad: "%"
+    minimo: 0
+    nivel: modelo
+    grupo: Especificación
+    descripcion: "La del fabricante, por encima (+1/−0 %: 1). Informativa en el certificado."
+  frecuencia_corte_inferior:
+    etiqueta: Frecuencia de corte inferior (−3 dB)
+    tipo: frecuencia
+    nivel: modelo
+    grupo: Especificación
+    descripcion: La curva nominal cae 3 dB en ella (paso alto de primer orden). Sin ella, plana por abajo.
+  frecuencia_corte_superior:
+    etiqueta: Frecuencia de corte superior (−3 dB)
+    tipo: frecuencia
+    nivel: modelo
+    grupo: Especificación
+    descripcion: La curva nominal cae 3 dB en ella (paso bajo de primer orden). Sin ella, plana por arriba.
+  tolerancia_factor_db:
+    etiqueta: Tolerancia de aceptación propia (±)
+    tipo: numero
+    unidad: dB
+    minimo: 0
+    nivel: equipo
+    grupo: Especificación
+    descripcion: La de esta sonda alrededor de la curva nominal, en lugar de la de la plantilla de ensayo.
+  # ── hoja de datos del modelo (informativos) ─────────────────────────────────────
+  resistencia_salida_ohm: { etiqueta: Resistencia de salida, tipo: numero, unidad: Ω, minimo: 0, por_defecto: 50, nivel: modelo, grupo: Hoja de datos }
+  corriente_pico_max_a: { etiqueta: Corriente de pico máxima, tipo: numero, unidad: A, minimo: 0, nivel: modelo, grupo: Hoja de datos }
+  corriente_rms_max_a: { etiqueta: Corriente eficaz máxima, tipo: numero, unidad: A, minimo: 0, nivel: modelo, grupo: Hoja de datos }
+  producto_it_max_as:
+    etiqueta: Producto I·t máximo
+    tipo: numero
+    unidad: A·s
+    minimo: 0
+    nivel: modelo
+    grupo: Hoja de datos
+    descripcion: Carga máxima de un impulso antes de saturar el núcleo.
+  caida_pct_ms:
+    etiqueta: Caída (droop)
+    tipo: numero
+    unidad: "%/ms"
+    minimo: 0
+    nivel: modelo
+    grupo: Hoja de datos
+    descripcion: La de la hoja («0,8 %/ms»; una en %/µs, por 1000).
+  tiempo_subida_ns: { etiqueta: Tiempo de subida útil, tipo: numero, unidad: ns, minimo: 0, nivel: modelo, grupo: Hoja de datos }
+  diametro_ventana_mm:
+    etiqueta: Diámetro de la ventana
+    tipo: numero
+    unidad: mm
+    minimo: 0
+    nivel: modelo
+    grupo: Hoja de datos
+    descripcion: El mayor conductor que admite (el del JIG debe caber).
+  diametro_exterior_mm:
+    etiqueta: Diámetro exterior
+    tipo: numero
+    unidad: mm
+    minimo: 0
+    nivel: modelo
+    grupo: Hoja de datos
+    descripcion: Debe caber en el JIG (su sonda máxima).
+  temperatura_funcionamiento_c: { etiqueta: Temperatura de funcionamiento, tipo: rango_numero, unidad: °C, nivel: modelo, grupo: Hoja de datos }
+  peso_g: { etiqueta: Peso, tipo: numero, unidad: g, minimo: 0, nivel: modelo, grupo: Hoja de datos }
+  # ── modelo: el conector de salida ──
+  conector_salida: { etiqueta: Conector de salida, tipo: conector, nivel: modelo, obligatorio: true, grupo: Conectores }

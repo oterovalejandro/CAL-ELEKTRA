@@ -1,0 +1,5 @@
+# Adaptador N(h)–BNC(m): la salida BNC de una sonda de corriente en el plano N macho de PR2
+formato: calelektra/equipo@0.3
+id: ADP-NBNC-01
+modelo: adaptador_n_bnc
+estado: en_servicio

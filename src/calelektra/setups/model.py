@@ -80,7 +80,8 @@ class Connection(BaseModel):
 
     a: str
     b: str
-    kind: Literal["coaxial", "radiado"] = "coaxial"
+    # «sonda»: a current probe around the conductor of its JIG (magnetic coupling, no connectors: 0.21)
+    kind: Literal["coaxial", "radiado", "sonda"] = "coaxial"
 
     @staticmethod
     def endpoint(text: str) -> tuple[str, str | None]:
@@ -190,7 +191,8 @@ class Terminations(BaseModel):
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
 
-    ports: StrList = Field(default_factory=list, alias="puertos")  # endpoints of the DUT: dut.#3, dut.#4
+    # endpoints of the DUT (dut.#3, dut.#4) or of another role (jig.B: the output of the JIG of a current probe, 0.21)
+    ports: StrList = Field(default_factory=list, alias="puertos")
     kit: str | None = None  # role of the kit whose loads take them
     categories: StrList = Field(default_factory=lambda: ["adaptador"], alias="transiciones")  # of the transitions
     state: str = Field(default="medida", alias="estado")  # connection state where they are terminated

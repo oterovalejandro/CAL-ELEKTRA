@@ -1,0 +1,17 @@
+# Calibración de los JIG de sondas de corriente (y de otros equipos N de 2 puertos de baja frecuencia) con el
+# VNA de baja frecuencia: cables de puerto N con adaptadores N macho – N macho (planos en N macho), barrido
+# logarítmico de 200 Hz a 1 GHz.
+formato: calelektra/setup@0.4
+id: jig_N_VNA-BF
+nombre: JIG y equipos N de 2 puertos (VNA de baja frecuencia)
+plantilla: camino_rf_2p_s
+rango_requerido: [200 Hz, 1 GHz]
+frecuencias:
+  modo: logaritmico
+  puntos: 401
+caminos:
+  P1: [CAB-PT-BF-01, ADP-NN-01]
+  P2: [CAB-PT-BF-02, ADP-NN-02]
+asignaciones:
+  vna: VNA-BF-01
+  kit_cal: KIT-N-01

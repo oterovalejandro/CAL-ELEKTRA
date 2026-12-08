@@ -108,6 +108,50 @@ ATTENUATOR_TABLES = {
     )
     for key, (name, port, _text) in DIRECTIONS.items()
 }
+PROBE_COLUMNS = (  # a current probe (0.21): the insertion loss and the factor, linear and in dB
+    ("frecuencia", "Frecuencia"),
+    ("perdida", "Pérdida de\ninserción\n{direction} (dB)"),
+    ("u_perdida", "Incertidumbre\npérdida de\ninserción (dB)"),
+    ("limite_perdida", "Límites\npérdida de\ninserción (dB)"),
+    ("factor", "{factor}\n({unit})"),
+    ("u_factor", "Incertidumbre\n({unit})"),
+    ("limite_factor", "Límites\n({unit})"),
+    ("factor_db", "{factor}\n({unit_db})"),
+    ("u_factor_db", "Incertidumbre\n({unit_db})"),
+    ("limite_factor_db", "Límites\n({unit_db})"),
+)
+JIG_COLUMNS = (  # a JIG (0.21): the VSWR of the port and the insertion loss of its thru
+    ("frecuencia", "Frecuencia"),
+    ("vswr", "VSWR\npuerto {port}"),
+    ("u_vswr", "Incertidumbre\nVSWR"),
+    ("limite_vswr", "Límite\nVSWR"),
+    ("perdida", "Pérdida de\ninserción\n{direction} (dB)"),
+    ("u_perdida", "Incertidumbre\npérdida de\ninserción (dB)"),
+    ("limite_perdida", "Límite\npérdida de\ninserción (dB)"),
+)
+JIG_TABLES = {
+    key: (name, f"<b>{name}</b> · VSWR del puerto {port} y pérdida de inserción de {'S21' if port == 1 else 'S12'}", tuple((column, header.format(port=port, direction=name)) for column, header in JIG_COLUMNS))
+    for key, (name, port, _text) in DIRECTIONS.items()
+}
+
+
+def _lower_first(text: str) -> str:
+    """«factor V/I» in a sentence: only its first letter in lower case."""
+    return text[:1].lower() + text[1:]
+
+
+def probe_tables_layout(factor: str, unit: str, unit_db: str) -> dict:
+    """The tables of a current probe with the factor of its template (V/I or I/V) and its units."""
+    return {
+        key: (
+            name,
+            f"<b>{name}</b> · pérdida de inserción de {'S21' if port == 1 else 'S12'} y {_lower_first(factor)}, en lineal y en dB",
+            tuple((column, header.format(direction=name, factor=factor, unit=unit, unit_db=unit_db)) for column, header in PROBE_COLUMNS),
+        )
+        for key, (name, port, _text) in DIRECTIONS.items()
+    }
+
+
 ROW_HEIGHT = 24
 
 
@@ -163,7 +207,11 @@ class ReportTablesView(QWidget):
             header = table.horizontalHeader()
             header.setDefaultAlignment(Qt.AlignmentFlag.AlignCenter)
             header.setMinimumSectionSize(90)
-            header.setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+            if kind.startswith("sonda"):  # ten columns with windows and «+U / −U»: each one as wide as its contents
+                header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+                header.setStretchLastSection(True)
+            else:
+                header.setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
             self.content_layout.insertWidget(2 * index, title)
             self.content_layout.insertWidget(2 * index + 1, table)
             self.titles[key], self.tables[key], self.columns[key], self.names[key] = title, table, columns, name
@@ -183,6 +231,10 @@ class ReportTablesView(QWidget):
             return self._show_coupler(library, record)
         if record.is_attenuator:
             return self._show_attenuator(library, record)
+        if record.is_probe:
+            return self._show_probe(library, record)
+        if record.is_jig:
+            return self._show_jig(library, record)
         self._build(CABLE_TABLES, "cable")
         try:
             tables = report_tables(library, record)
@@ -239,6 +291,67 @@ class ReportTablesView(QWidget):
             self._fill(key, tables.rows.get(key, []))
             for column, (name, _header) in enumerate(self.columns[key]):  # the group delay, only characterized
                 self.tables[key].setColumnHidden(column, name in ("retardo", "u_retardo") and not tables.delay)
+        self.copy_button.setEnabled(True)
+        return True
+
+    def _show_probe(self, library: Library, record: TestRecord) -> bool:
+        """A current probe (0.21): the insertion loss and the factor of each direction (Rev, if the template asks for it)."""
+        from calelektra.procedures.probe_report import probe_tables
+
+        try:
+            tables = probe_tables(library, record)
+        except ReportError as exc:
+            self._build(probe_tables_layout("Factor V/I", "V/A", "dB(V/A)"), "sonda")
+            self.clear(str(exc))
+            return False
+        spec = tables.results.spec
+        factor, unit, unit_db = (spec.factor_name, spec.factor_unit, spec.factor_db_unit) if spec is not None else ("Factor V/I", "V/A", "dB(V/A)")
+        self._build(probe_tables_layout(factor, unit, unit_db), f"sonda {factor}")
+        spacing = "logarítmicamente" if tables.logarithmic else "igualmente"
+        notes = [
+            f"Las tablas del certificado: {len(tables.nominal)} frecuencias {spacing} espaciadas en el rango de uso "
+            f"({format_frequency(tables.span.start)} a {format_frequency(tables.span.stop)}), con los valores del punto medido más cercano.",
+            f"El {_lower_first(factor)} sale de la pérdida de inserción con k = {spec.k:g}; su incertidumbre en lineal es asimétrica "
+            f"(+U / −U) y en dB es la de la pérdida de inserción (k = {tables.k:g})." if spec is not None else "",
+        ]
+        if spec is not None and not spec.rev:
+            notes.append("Solo Fwd: la plantilla de ensayo no pide el sentido Rev.")
+        if not tables.results.has_uncertainty:
+            notes.append("El ensayo no tiene incertidumbre calculada.")
+        if spec is None or not spec.evaluable:
+            notes.append("Sin límites: la sonda no tiene relación V/I nominal o tolerancia de aceptación.")
+        self.note.setText(" ".join(note for note in notes if note))
+        for key in self.tables:
+            self._fill(key, tables.rows.get(key, []))
+            shown = key == "fwd" or bool(tables.rows.get(key))  # Rev, only when the template asks for it
+            self.titles[key].setVisible(shown)
+            self.tables[key].setVisible(shown)
+        self.copy_button.setEnabled(True)
+        return True
+
+    def _show_jig(self, library: Library, record: TestRecord) -> bool:
+        """A JIG (0.21): the VSWR of each port and the insertion loss of its thru."""
+        from calelektra.procedures.jig_report import jig_tables
+
+        self._build(JIG_TABLES, "jig")
+        try:
+            tables = jig_tables(library, record)
+        except ReportError as exc:
+            self.clear(str(exc))
+            return False
+        spacing = "logarítmicamente" if tables.logarithmic else "igualmente"
+        notes = [
+            f"Las tablas del certificado: {len(tables.nominal)} frecuencias {spacing} espaciadas en el rango de uso "
+            f"({format_frequency(tables.span.start)} a {format_frequency(tables.span.stop)}), con los valores del punto medido más cercano.",
+            f"VSWR suavizado al 1 %; la pérdida de inserción y las incertidumbres (k = {tables.k:g}) son las del punto.",
+        ]
+        if not tables.results.has_uncertainty:
+            notes.append("El ensayo no tiene incertidumbre calculada.")
+        if tables.results.spec is None:
+            notes.append("Sin límites: el JIG no tiene especificación.")
+        self.note.setText(" ".join(notes))
+        for key in self.tables:
+            self._fill(key, tables.rows.get(key, []))
         self.copy_button.setEnabled(True)
         return True
 

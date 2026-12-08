@@ -1,4 +1,4 @@
-# Algoritmos y fórmulas del cálculo de incertidumbres — versiones 0.8.4, 0.10, 0.11, 0.12, 0.16 y 0.20
+# Algoritmos y fórmulas del cálculo de incertidumbres — versiones 0.8.4, 0.10, 0.11, 0.12, 0.16, 0.20 y 0.21
 
 Este documento reúne todo lo que CAL-ELEKTRA calcula sobre incertidumbre y cómo lo calcula:
 
@@ -9,6 +9,7 @@ Este documento reúne todo lo que CAL-ELEKTRA calcula sobre incertidumbre y cóm
 - los resultados de un cable por sentido (VSWR, pérdida de inserción y retardo de grupo) y su incertidumbre, nuevos en 0.10;
 - los de un acoplador direccional (VSWR de cada puerto, pérdida de inserción, acoplamiento, aislamiento, directividad), nuevos en 0.16;
 - los de un atenuador (atenuación y VSWR, nuevos en 0.19) y la componente de su coeficiente de temperatura, nueva en 0.20;
+- los de una sonda de corriente (pérdida de inserción y factor V/I o I/V, en lineal y en dB) y los de su JIG, nuevos en 0.21;
 - la incertidumbre con dependencias de los ficheros de METAS VNA Tools (`.sdatb`, `.sdatcv`), nueva en 0.11;
 - los patrones de los kits de calibración: el modelo de Keysight y la incertidumbre de sus especificaciones eléctricas, nuevos en 0.12, las desviaciones de sus valores reales en la calibración del kit, nuevas en 0.12.3, y la contribución del kit a una medida calibrada, nueva en 0.12.4.
 
@@ -23,6 +24,7 @@ Cada sección indica el código que la implementa y los tests que la comprueban.
 | U del VSWR, de la pérdida de inserción y del retardo de grupo de un cable (Fwd y Rev) | A partir de la U de S11, S21, S12 y S22 (§5) | `procedures/cable_results.py` |
 | U de las magnitudes de un acoplador direccional; directividad = aislamiento − acoplamiento Rev | A partir de la U de los parámetros S de cada par (§5.6) | `procedures/coupler.py` |
 | U de la atenuación y del VSWR de un atenuador; componente de su coeficiente de temperatura | A partir de la U de S11, S21, S12 y S22 y de las condiciones ambientales (§5.7) | `procedures/attenuator.py` |
+| U de la pérdida de inserción y del factor de una sonda de corriente (lineal, asimétrica, y en dB); VSWR y thru de su JIG | A partir de la U de S21 y S12 (§5.8) | `procedures/probe.py`, `procedures/jig.py` |
 | u y covarianzas de los datos de un `.sdatb` o un `.sdatcv` | Propagación lineal del presupuesto de METAS (§6) | `sdata/unclib.py`, `sdata/model.py` |
 | Covarianza y correlación entre frecuencias o en una frecuencia | Propagación lineal; ρ = V_ab/(u_a·u_b) (§6.5) | `sdata/correlation.py` |
 | Γ de un patrón de un kit y su u | Modelo de Keysight y especificaciones eléctricas, k = 2 (§7) | `kits/agilent.py`, `kits/specs.py` |
@@ -164,7 +166,7 @@ Las gráficas no calculan incertidumbre nueva: transforman la U de los parámetr
 
 | Unidad | Traza | Zona |
 |---|---|---|
-| Magnitud (dB) | M | M ± U_dB |
+| Magnitud (dB) | M | M ± U_dB; en las reflexiones, cortada donde M + U_dB ≥ 0 dB (\|Γ\| ≥ 1, como en VSWR; 0.21): una reflexión muy pequeña, como la del JIG simulado a baja frecuencia (−110 dB), tiene una U_dB de miles de dB |
 | Fase (°) | ∠S | ∠S ± U_φ |
 | VSWR (reflexiones) | VSWR(ρ) = (1+ρ)/(1−ρ), con media móvil del 1 % de los puntos (§5.1) | Alrededor de la traza suavizada, la anchura de cada punto: [VSWR(ρ·10^(−U_dB/20)), VSWR(ρ·10^(+U_dB/20))] − VSWR(ρ), exacta y no simétrica; NaN si el límite superior llega a ρ ≥ 1 |
 | Pérdidas RL, TL (acoplador) | L = −20·log10\|S\| | L ± U_dB (la misma anchura que la magnitud) |
@@ -500,6 +502,32 @@ U_T = k · u_T                                    (el k de la incertidumbre del 
 - **El pasa / falla no usa la incertidumbre.** Un punto que pasa con su valor y no con valor ± U da el comentario de la incertidumbre no tenida en cuenta (docs/20 §6.2).
 - **Tablas y figuras:** el VSWR y el desfase de grupo suavizados al 1 % (§5.1); la atenuación, la del punto.
 
+### 5.8 Sonda de corriente y JIG (nuevo en 0.21)
+
+`procedures/probe.py` (`probe_traces`, `factor_of_il`, `factor_uncertainty`) y `procedures/jig.py` (`jig_traces`). La sonda se mide dentro de su JIG: la entrada del JIG en el puerto 1, su salida en la carga de 50 Ω del kit y la salida de la sonda en el puerto 2; las U de partida son las de sus trazas (§2.7), expandidas. Ver [`22_sondas_de_corriente_y_jig.md`](22_sondas_de_corriente_y_jig.md).
+
+```
+Pérdida de inserción:  IL_fwd = 20·log10|S21|,  IL_rev = 20·log10|S12|   (dB, negativa: −60 dB con 0,1 V/A)
+                       U_IL = U_dB del parámetro (la del fichero del VNA en su nivel)
+Factor (ATN VNA Tools): IL = 20·log10( (V/I) / (k·50 Ω) )
+                       k = 2: relación V/I declarada sobre alta impedancia (Pearson); k = 1: sobre 50 Ω (Bergoz FCT)
+                       V/I = k·50·10^(IL/20)  (V/A)          I/V = 1/(V/I)  (A/V)
+Factor en dB:          20·log10(V/I) = IL + 20·log10(k·50)     20·log10(I/V) = −IL − 20·log10(k·50)
+                       U = U_IL                               (una constante no añade incertidumbre)
+Factor lineal:         el intervalo [IL − U_IL, IL + U_IL] da F·10^(∓U_IL/20) en los dos sentidos del factor:
+                       U+ = F·(10^(U_IL/20) − 1)
+                       U− = F·(1 − 10^(−U_IL/20))            (exacta, asimétrica: U+ > U−)
+VSWR de los puertos:   el de §5.1, de S11 y de S22 (informativo en la sonda; con límite en el JIG)
+```
+
+- **Comprobación** con el informe LE1737.000 del laboratorio (Pearson 110, k = 2, factor I/V): IL = −59,9679 dB, U_IL = 0,3002 dB → I/V = 9,9631 A/V, U+ = 0,3503 A/V, U− = 0,3384 A/V (`tests/test_current_probe.py`).
+- **Límites:** la curva nominal de la hoja, IL_nom(f) = 20·log10((V/I)·|H(f)|/(k·50)) con |H(f)| = (f/f_L)/√(1 + (f/f_L)²) · 1/√(1 + (f/f_H)²) (f_L y f_H, los cortes a −3 dB; sin uno, plana por ese lado), ± la tolerancia t de la plantilla (`criterios_sonda.tolerancia_db`) o la propia de la sonda (`tolerancia_factor_db`). Los del factor, lineal y en dB, son los de IL_nom ± t por las mismas fórmulas.
+- **El pasa / falla no usa la incertidumbre** y se decide sobre la pérdida de inserción, punto a punto (el factor es la misma curva). Un punto que pasa con su valor y no con valor ± U da el comentario de la incertidumbre no tenida en cuenta (docs/20 §6.2).
+- **JIG:** VSWR de sus dos puertos (§5.1) y pérdida de inserción de su thru, −20·log10|S21| y −20·log10|S12| con U = U_dB; límites, los de su especificación por bandas con las tolerancias adicionales de la plantilla: VSWR_max · (1 + t_V/100) e IL_max + t_IL. En el ensayo de una sonda, la comprobación del JIG solo usa los mismos límites (`jig_check`).
+- **Verificación con el JIG:** reciprocidad máx. ||S21| − |S12|| (dB) del thru con el JIG y repetibilidad máx. ||S21| − |S21|_comprobación| frente a la comprobación del JIG, con la tolerancia de la verificación de la plantilla; no entran en la incertidumbre.
+- **Recálculo:** al cargar las condiciones ambientales (§2.8) se reescribe `<resultado>_sonda.csv` con la nueva U (`resultados.sonda` y `resultados.jig` guardan los valores, sin U: no cambian).
+- **Tablas y figuras:** la pérdida de inserción y el factor del punto medido más cercano a cada frecuencia de la tabla; la U del factor lineal se escribe «+U+ / −U−» y su figura la sombrea entre F − U− y F + U+.
+
 ## 6. Incertidumbre con dependencias: los ficheros de METAS VNA Tools (nuevo en 0.11)
 
 Un `.sdatb` no guarda incertidumbres, sino su presupuesto: la propagación lineal (LinProp) de METAS UncLib.
@@ -739,6 +767,7 @@ Como METAS VNA Tools: las definiciones de los patrones, con sus dependencias de 
 | `procedures/results.py` | Columnas de U en los CSV (`uncertainty_columns`, `impedance_columns`) |
 | `gui/plots.py` | Zonas sombreadas y conversiones (§3), retardo de grupo |
 | `procedures/cable_results.py` | Resultados de un cable por sentido y su U (§5) |
+| `procedures/probe.py`, `procedures/jig.py` | Pérdida de inserción y factor de una sonda de corriente, con U asimétrica en lineal; VSWR y thru de un JIG (§5.8) |
 | `core/networks.py` | `group_delay`, `step_delay`, `smoothed` y `transmission_delay` (§5.3) |
 | `sdata/unclib.py` | Números con dependencias, u de las distribuciones, covarianza y `cross_covariance` (§6.1 – 6.2), entradas a partir de una covarianza (§6.3) |
 | `sdata/model.py` | `standard_uncertainty` y `point_covariance` de los parámetros S |
@@ -752,6 +781,7 @@ Como METAS VNA Tools: las definiciones de los patrones, con sus dependencias de 
 | `tests/test_uncertainty_impedance.py` | Fórmulas de §4 frente a Monte Carlo y al muestreo del disco |
 | `tests/test_conditions.py` | Pendiente / completa y recálculo, también de Z |
 | `tests/test_cable_certificate.py` | Retardo de grupo, resultados por sentido con su U y sus límites frente al certificado del laboratorio |
+| `tests/test_current_probe.py` | §5.8: factor y su U frente al informe LE1737.000; límites del JIG; recálculo con las condiciones ambientales |
 | `tests/test_sdata.py` | §6 con los ficheros de VNA Tools del laboratorio y los ejemplos de METAS |
 | `tests/test_kits.py` | §7 con el `.ckt` del AA180-VNACKN, frente a los ficheros comprobados en VNA Tools |
 | `tests/test_kit_calibration.py` | §7.4 con los valores reales del AA180-VNACKN del laboratorio y la carga de VNA Tools |

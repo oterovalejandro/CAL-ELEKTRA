@@ -203,7 +203,7 @@ def test_the_dialog_of_the_limitations(qapp, library, tmp_path):
     assert library.load_test(record.folder).limitations[0]["tipo"] == "rango_frecuencia"
     # a test of another algorithm has none
     lisn = library.tests()[0].model_copy(update={"procedure": {"algoritmo": "vna_1_puerto"}})
-    assert "cables y atenuadores (2 puertos) y de acopladores" in limitations_problem(lisn)
+    assert "cables, atenuadores y JIG (2 puertos), de acopladores direccionales y de sondas de corriente" in limitations_problem(lisn)
 
 
 def test_tables_4_and_5_in_the_test_window(qapp, library, tmp_path):

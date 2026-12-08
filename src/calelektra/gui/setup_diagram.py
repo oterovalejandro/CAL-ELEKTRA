@@ -73,6 +73,20 @@ class CouplerLayout:
 
 
 @dataclass
+class FixtureLayout:
+    """A JIG of calibration of current probes drawn as a fixture (0.21): its conductor between its ports A (left, the
+    plane of P1) and B (right, the load), with the probe around the conductor when it is inside."""
+
+    probe: str | None = None  # the node of the probe inside it
+    ports: tuple[str, str] = ("A", "B")
+
+
+FIXTURE_W = 2 * NODE_W  # the JIG with the probe inside: the conductor, the probe and their names
+FIXTURE_BOX = (ANCHOR_Y - 26, ANCHOR_Y + 34)  # top and bottom of the box (the conductor at ANCHOR_Y)
+PROBE_OUT = ANCHOR_Y + 52  # where the cable of the output of the probe leaves the box
+
+
+@dataclass
 class NodeSpec:
     key: str
     role: str
@@ -87,6 +101,8 @@ class NodeSpec:
     height: float = NODE_H
     glyph: str = "generico"
     coupler: CouplerLayout | None = None
+    fixture: FixtureLayout | None = None  # a JIG drawn as a fixture (0.21)
+    inside: str | None = None  # a current probe inside the JIG of this node (0.21)
 
 
 @dataclass
@@ -287,8 +303,10 @@ def _path_diagram_model(expanded: ExpandedSetup, library: Library, analysis: Set
     names: dict[str, list[str]] = {}
 
     def port_of(endpoint: str) -> str | None:
-        """Name of the port of the EUT at an endpoint (``dut.#1`` → In); other equipment: no name."""
+        """Name of the port of the EUT at an endpoint (``dut.#1`` → In), or of a JIG (A, B); other equipment: no name."""
         role, _, port = endpoint.partition(".")
+        if role in model.nodes and model.nodes[role].glyph == "jig" and port:
+            return port
         if role not in template.roles or not template.roles[role].is_dut or not port:
             return None
         if role not in names:
@@ -354,10 +372,48 @@ def _path_diagram_model(expanded: ExpandedSetup, library: Library, analysis: Set
                 x, y = model.positions[key]
                 model.positions[role.mounted_on] = (x + DX, y)
                 placed.add(role.mounted_on)
+    _draw_jigs(model)
     bottom = max((y + model.nodes[key].height for key, (_x, y) in model.positions.items()), default=0.0) + DY - NODE_H
-    for index, key in enumerate(k for k in model.nodes if k not in placed):
+    for index, key in enumerate(k for k in model.nodes if k not in model.positions):
         model.positions[key] = (index * DX, bottom)
     return model
+
+
+def _draw_jigs(model: DiagramModel) -> None:
+    """A JIG connected by its ports A and B drawn as a fixture (0.21): A on the left (the plane of P1), B on the right,
+    what takes B after it on its row; a current probe around its conductor (a «sonda» connection) inside it, with the
+    cable of its output down to its plane."""
+    probes = {}
+    for edge in [edge for edge in model.edges if edge.kind == "sonda"]:
+        model.edges.remove(edge)
+        jig, probe = (edge.a, edge.b) if model.nodes[edge.a].glyph == "jig" else (edge.b, edge.a)
+        probes[jig] = probe
+    for jig, node in model.nodes.items():
+        if node.glyph != "jig" or jig not in model.positions:
+            continue
+        ports: dict[str, str] = {}  # port → the node it is connected to
+        for edge in model.edges:
+            for own, port, far in ((edge.a, edge.a_port, edge.b), (edge.b, edge.b_port, edge.a)):
+                if own == jig and port in ("A", "B"):
+                    ports[port] = far
+        if not ports and jig not in probes:
+            continue
+        node.fixture = FixtureLayout(probes.get(jig))
+        node.width = FIXTURE_W
+        x, y = model.positions[jig]
+        if "A" in ports and ports["A"] in model.positions:  # on the row of the plane of its port A
+            y = model.positions[ports["A"]][1]
+        model.positions[jig] = (x, y)
+        for key, (other_x, other_y) in list(model.positions.items()):  # what was on its right: after the fixture
+            if key != jig and key != probes.get(jig) and abs(other_y - y) < 1 and other_x > x:
+                model.positions[key] = (other_x + FIXTURE_W - NODE_W, other_y)
+        far = ports.get("B")
+        if far is not None and far in model.nodes and model.nodes[far].kind != "plano":  # the load of the kit, in front of B
+            model.positions[far] = (x + FIXTURE_W + DX - NODE_W, y)
+        probe = probes.get(jig)
+        if probe is not None:
+            model.nodes[probe].inside = jig
+            model.positions[probe] = (x + (FIXTURE_W - NODE_W) / 2, y)
 
 
 def _draw_as_coupler(model: DiagramModel, key: str, x: float, plane_rows: dict[str, float], ports: list[str]) -> None:
@@ -573,6 +629,12 @@ class NodeItem(QGraphicsItem):
         if self.spec.coupler is not None:
             self._paint_coupler(painter)
             return
+        if self.spec.fixture is not None:
+            self._paint_fixture(painter)
+            return
+        if self.spec.inside is not None:
+            self._paint_probe_inside(painter)
+            return
         self._paint_title(painter)
         border, dashed = self.state_border()
         tile = self.tile_rect()
@@ -685,12 +747,113 @@ class NodeItem(QGraphicsItem):
             painter.drawText(rect, align | Qt.AlignmentFlag.AlignVCenter, port)
         self._paint_lines(painter, box.bottom() + 4)
 
+    # — a JIG with a current probe inside (0.21) —
+
+    def _paint_fixture(self, painter: QPainter) -> None:
+        """The JIG as a fixture: a box with its two connectors (A on the left, B on the right) and the conductor between
+        them; its name and its equipment inside, at the bottom left (the probe goes in the middle)."""
+        width = self.spec.width
+        left, right = COUPLER_PORT_X + STUB, width - COUPLER_PORT_X - STUB
+        top, bottom = FIXTURE_BOX
+        self._paint_title(painter)
+        border, dashed = self.state_border()
+        ink = paint_tile(painter, QRectF(left, top, right - left, bottom - top), self.isSelected(), border, dashed, radius=6)
+        stub = QPen(QColor("#34495e"), 2.2)
+        stub.setCapStyle(Qt.PenCapStyle.FlatCap)
+        painter.setPen(stub)
+        painter.drawLine(QPointF(COUPLER_PORT_X, ANCHOR_Y), QPointF(left - 6, ANCHOR_Y))
+        painter.drawLine(QPointF(right + 6, ANCHOR_Y), QPointF(width - COUPLER_PORT_X, ANCHOR_Y))
+        painter.setPen(QPen(ink, 1.6))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        for x in (left - 6, right):  # the coaxial connectors, on the walls of the box
+            painter.drawRoundedRect(QRectF(x, ANCHOR_Y - 9, 6, 18), 1.2, 1.2)
+            painter.drawLine(QPointF(x, ANCHOR_Y - 3), QPointF(x + 6, ANCHOR_Y - 3))
+            painter.drawLine(QPointF(x, ANCHOR_Y + 3), QPointF(x + 6, ANCHOR_Y + 3))
+        conductor = QPen(ink, 3.2)
+        conductor.setCapStyle(Qt.PenCapStyle.FlatCap)
+        painter.setPen(conductor)
+        painter.drawLine(QPointF(left, ANCHOR_Y), QPointF(right, ANCHOR_Y))
+        painter.setFont(_font(7.5, bold=True))
+        painter.setPen(ink if self.isSelected() else PORT_LABEL)
+        names = self.spec.fixture.ports if self.spec.fixture else ("A", "B")
+        painter.drawText(QRectF(left + 4, ANCHOR_Y - 18, 40, 14), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, names[0])
+        painter.drawText(QRectF(right - 44, ANCHOR_Y - 18, 40, 14), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, names[1])
+        if self.spec.fixture is not None and self.spec.fixture.probe is None:  # without probe: where it goes, dashed
+            place = QPen(ink, 1.2, Qt.PenStyle.DashLine)
+            painter.setPen(place)
+            painter.drawRoundedRect(QRectF(width / 2 - 11, ANCHOR_Y - 23, 22, 46), 9, 9)
+            painter.setFont(_font(7))
+            painter.setPen(QColor(style.MUTED))
+            painter.drawText(QRectF(width / 2 + 15, ANCHOR_Y - 22, right - width / 2 - 20, 13), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, "sin sonda")
+        painter.setFont(_font(7.5))
+        painter.setPen(QColor(style.TEXT) if self.spec.assigned else QColor(style.MUTED))
+        lines = self.info_lines()[:2]
+        for index, line in enumerate(lines):
+            painter.drawText(
+                QRectF(left + 6, bottom - 6 - 13 * (len(lines) - index), (right - left) / 2 - 30, 13),
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                painter.fontMetrics().elidedText(line, Qt.TextElideMode.ElideRight, int((right - left) / 2 - 30)),
+            )
+
+    def _paint_probe_inside(self, painter: QPainter) -> None:
+        """The current probe around the conductor of its JIG: the toroid (seen from the side) with the conductor through
+        its window, its output cable down out of the box, and its name beside it."""
+        center = QPointF(self.spec.width / 2, ANCHOR_Y)
+        border, dashed = self.state_border()
+        selected = self.isSelected()
+        ink = QColor("#ffffff") if selected else (border if border is not None else style.DUT)
+        fill = style.ACCENT if selected else QColor("#fdf2e9")
+        ring = QPen(ink if not selected else QColor("#ffffff"), 2.0)
+        if dashed:
+            ring.setStyle(Qt.PenStyle.DashLine)
+        painter.setPen(ring)
+        painter.setBrush(fill)
+        painter.drawRoundedRect(QRectF(center.x() - 11, center.y() - 23, 22, 46), 9, 9)  # the toroid, from the side
+        painter.setBrush(QColor("#ffffff"))
+        painter.drawRoundedRect(QRectF(center.x() - 5, center.y() - 7, 10, 14), 4, 4)  # its window
+        painter.setPen(QPen(QColor(style.TEXT), 1.0))
+        for dy in (-17, -12, 12, 17):  # the winding
+            painter.drawLine(QPointF(center.x() - 9, center.y() + dy), QPointF(center.x() + 9, center.y() + dy))
+        conductor = QPen(QColor("#2c3e50"), 3.2)
+        conductor.setCapStyle(Qt.PenCapStyle.FlatCap)
+        painter.setPen(conductor)
+        painter.drawLine(QPointF(center.x() - 5, center.y()), QPointF(center.x() + 5, center.y()))  # through the window
+        cable = QPen(QColor("#34495e"), 2.2)
+        painter.setPen(cable)
+        painter.drawLine(QPointF(center.x(), center.y() + 23), QPointF(center.x(), PROBE_OUT))
+        painter.setPen(QPen(ink if not selected else QColor("#34495e"), 1.6))
+        painter.setBrush(QColor("#ffffff"))
+        painter.drawRoundedRect(QRectF(center.x() - 6, center.y() + 26, 12, 8), 1.5, 1.5)  # its output connector
+        room = FIXTURE_W / 2 - COUPLER_PORT_X - STUB - 30  # from the toroid to the connector B
+        painter.setFont(_font(7.5, bold=True))
+        painter.setPen(style.DUT)
+        title = self.spec.title + (" · DUT" if self.spec.is_dut and "DUT" not in self.spec.title else "")
+        painter.drawText(  # above the conductor, its name; below it, its equipment
+            QRectF(center.x() + 15, center.y() - 23, room, 14),
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+            painter.fontMetrics().elidedText(title, Qt.TextElideMode.ElideRight, int(room)),
+        )
+        painter.setFont(_font(7.5))
+        painter.setPen(QColor(style.TEXT) if self.spec.assigned else QColor(style.MUTED))
+        for index, line in enumerate(self.info_lines()[:2]):
+            painter.drawText(
+                QRectF(center.x() + 15, center.y() + 5 + 12 * index, room, 12),
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                painter.fontMetrics().elidedText(line, Qt.TextElideMode.ElideRight, int(room)),
+            )
+
     # — where the connections arrive —
 
     def anchor_for(self, edge: EdgeItem) -> tuple[QPointF, QPointF]:
         """Point (scene) where ``edge`` reaches this node and the direction it leaves in."""
         port = edge.a_port if edge.a is self else edge.b_port
         other = edge.b if edge.a is self else edge.a
+        if self.spec.fixture is not None and port in self.spec.fixture.ports:  # A on the left, B on the right
+            first = port == self.spec.fixture.ports[0]
+            x = COUPLER_PORT_X if first else self.spec.width - COUPLER_PORT_X
+            return self.mapToScene(QPointF(x, ANCHOR_Y)), QPointF(-1.0 if first else 1.0, 0.0)
+        if self.spec.inside is not None:  # the output of the probe, down out of the JIG
+            return self.mapToScene(QPointF(self.spec.width / 2, PROBE_OUT)), QPointF(0.0, 1.0)
         if self.spec.coupler is not None and port in self.spec.coupler.corners:
             corner = self.spec.coupler.corners[port]
             return self.mapToScene(self.coupler_points()[corner]), QPointF(-1.0 if corner[0] == "l" else 1.0, 0.0)
@@ -742,7 +905,7 @@ class EdgeItem(QGraphicsPathItem):
         self.label.setBrush(style.ACCENT)
         self.port_labels: list[tuple[QGraphicsSimpleTextItem, NodeItem]] = []
         for node, port in ((a, a_port), (b, b_port)):
-            if port and node.spec.coupler is None:  # a coupler names its ports itself
+            if port and node.spec.coupler is None and node.spec.fixture is None:  # a coupler or a JIG names its ports itself
                 text = QGraphicsSimpleTextItem(port, self)
                 text.setBrush(PORT_LABEL)
                 text.setFont(_font(7.5, bold=True))
@@ -802,6 +965,8 @@ def _populate(
     nodes: dict[str, NodeItem] = {}
     for key, spec in model.nodes.items():
         item = NodeItem(spec, on_moved)
+        if spec.inside is not None:
+            item.setZValue(1)  # a current probe over its JIG
         position = saved.get(key)
         x, y = (position[0], position[1]) if position and len(position) == 2 else positions[key]
         item.setPos(x, y)
@@ -817,14 +982,15 @@ def _populate(
     return nodes, edges
 
 
-def connection_picture(expanded: ExpandedSetup, library: Library, state_name: str = "medida") -> QPixmap | None:
+def connection_picture(expanded: ExpandedSetup, library: Library, state_name: str = "medida", focus: str | None = None) -> QPixmap | None:
     """How the EUT is connected in a state: the planes, the EUT and what takes its free ports (the loads).
 
     The same drawing as the diagram of the setup, cut to the end of the paths:
-    for the operator requests (each pair of ports of a coupler).
+    for the operator requests (each pair of ports of a coupler). ``focus``: another role instead of the EUT (the JIG
+    of a current probe alone between the planes, 0.21).
     """
     model = _path_diagram_model(expanded, library, None, state_name)
-    dut = dut_role_of(expanded.template)
+    dut = focus or dut_role_of(expanded.template)
     if dut is None or dut not in model.nodes:
         return None
     planes = {key for key in model.nodes if key.startswith("plano:")}
@@ -832,16 +998,26 @@ def connection_picture(expanded: ExpandedSetup, library: Library, state_name: st
     pending = [dut]
     while pending:  # what hangs from the EUT: its transitions and the loads of its free ports
         node = pending.pop()
+        spec = model.nodes[node]
+        holders = [spec.inside] if spec.inside else []  # a probe and its JIG go together (0.21)
+        holders += [spec.fixture.probe] if spec.fixture is not None and spec.fixture.probe else []
+        for other in holders:
+            if other not in keep:
+                keep.add(other)
+                pending.append(other)
         for edge in model.edges:
             for own, other in ((edge.a, edge.b), (edge.b, edge.a)):
                 if own == node and other not in keep and other not in planes:
                     keep.add(other)
                     pending.append(other)
     scene = QGraphicsScene()
-    nodes, _edges = _populate(scene, model, {}, lambda _key, _pos: None)
+    nodes, edges = _populate(scene, model, {}, lambda _key, _pos: None)
     area = QRectF()
     for key in keep:
         area = area.united(nodes[key].sceneBoundingRect())
+    for edge in edges:  # and the connections between them (the cable of P2 around a JIG)
+        if edge.a.spec.key in keep and edge.b.spec.key in keep:
+            area = area.united(edge.sceneBoundingRect())
     area.adjust(-8, -6, 8, 6)  # and the end of the paths that arrive at the planes
     ratio = 2
     image = QPixmap(int(area.width() * ratio), int(area.height() * ratio))

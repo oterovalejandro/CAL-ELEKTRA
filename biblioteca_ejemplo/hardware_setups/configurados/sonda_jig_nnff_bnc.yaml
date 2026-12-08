@@ -1,0 +1,21 @@
+# Sondas de corriente con salida BNC en el JIG ATN NN-FF 1 GHz con el VNA de baja frecuencia (E5061B, desde
+# 5 Hz). Los caminos son los cables de puerto N con un adaptador N macho – N macho: los planos quedan en N macho,
+# donde se conecta el JIG (N hembra). La salida BNC de la sonda llega a PR2 con el adaptador N (h) – BNC (m) y la
+# salida del JIG va a la carga de 50 Ω del kit. Barrido logarítmico de 5 Hz a 1 GHz (el rango del JIG).
+formato: calelektra/setup@0.4
+id: sonda_jig_nnff_bnc
+nombre: Sondas de corriente BNC en el JIG NN-FF 1 GHz (VNA de baja frecuencia)
+plantilla: sonda_corriente_jig
+rango_requerido: [5 Hz, 1 GHz]
+frecuencias:
+  modo: logaritmico
+  puntos: 401
+caminos:
+  P1: [CAB-PT-BF-01, ADP-NN-01]
+  P2: [CAB-PT-BF-02, ADP-NN-02]
+transiciones:
+  Salida: [ADP-NBNC-01]
+asignaciones:
+  vna: VNA-BF-01
+  kit_cal: KIT-N-01
+  jig: JIG-01

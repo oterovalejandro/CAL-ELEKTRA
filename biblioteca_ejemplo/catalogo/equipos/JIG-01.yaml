@@ -1,0 +1,10 @@
+# JIG de calibración de sondas de corriente ATN NN-FF 1 GHz del laboratorio (ejemplo, referencia ficticia).
+# Su calibración es la de su servicio LE9501.001 (el EUT gemelo: al cerrarlo se actualiza aquí).
+formato: calelektra/equipo@0.3
+id: JIG-01
+modelo: atn_jig_nnff_1ghz
+numero_serie: EJEMPLO-9501
+referencia: LE9501.001
+denominacion: Accesorio de calibración JIG
+estado: en_servicio
+calibracion: { certificado: LE9501.001_2026_10, fecha: 2026-10-26, proxima: 2028-10-26 }

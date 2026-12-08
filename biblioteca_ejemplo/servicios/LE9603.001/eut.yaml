@@ -1,0 +1,9 @@
+# Sonda de corriente (ejemplo, referencia ficticia): Bergoz FCT-055-0.5.
+formato: calelektra/eut@0.3
+referencia: LE9603.001
+denominacion: Sonda de corriente ESD
+fabricante: Bergoz
+modelo: FCT-055-0.5
+numero_serie: EJEMPLO-9603
+grupo: sondas_jig_nnff_sma
+modelo_catalogo: bergoz_fct_055_05

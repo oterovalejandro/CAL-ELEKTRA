@@ -1,0 +1,10 @@
+# JIG de calibración del laboratorio (ejemplo, referencia ficticia): ATN NN-FF 1 GHz. Su gemelo del
+# inventario es JIG-01 (referencia LE9501.001).
+formato: calelektra/eut@0.3
+referencia: LE9501.001
+denominacion: Accesorio de calibración JIG
+fabricante: ATN
+modelo: NN-FF 1GHz
+numero_serie: EJEMPLO-9501
+grupo: jigs_n_1ghz
+modelo_catalogo: atn_jig_nnff_1ghz

@@ -1,0 +1,10 @@
+formato: calelektra/modelo@0.3
+id: adaptador_n_bnc
+categoria: adaptador
+fabricante: Genérico
+modelo: Adaptador N (h) – BNC (m)
+campos:
+  rango_frecuencia: [DC, 4 GHz]
+  tipo: coaxial
+  conector_a: { familia: N, genero: hembra }
+  conector_b: { familia: BNC, genero: macho }

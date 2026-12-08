@@ -99,7 +99,29 @@ from calelektra.procedures.coupler import (
     evaluate_coupler,
     pair_name,
 )
+from calelektra.procedures.jig import (
+    JIG_CATEGORY,
+    SPEC_FIELDS as JIG_FIELDS,
+    JigSpecification,
+    evaluate_jig,
+    jig_check,
+    jig_specification,
+    jig_summary,
+    jig_tolerances,
+    jig_traces,
+)
 from calelektra.procedures.model import ALGORITHMS, COUPLER_PORTS, PLANES_NEEDED, CableTolerances, ProcedureTemplate, smoothing_lines
+from calelektra.procedures.probe import (
+    PROBE_CATEGORY,
+    SPEC_FIELDS as PROBE_FIELDS,
+    ProbeSpecification,
+    evaluate_probe,
+    probe_criteria,
+    probe_csv_columns,
+    probe_summary,
+    probe_traces,
+    write_elektra_probe_csv,
+)
 from calelektra.procedures.record import SETUP_SNAPSHOT, TEMPLATE_SNAPSHOT, StepRecord, TestRecord
 from calelektra.procedures.specs import VERDICTS, SpecResult, entries_verdict, evaluate_spec
 from calelektra.setups.analysis import SetupAnalysis, analyze_setup
@@ -111,6 +133,7 @@ from calelektra.setups.paths import ExpandedSetup, Termination, default_dut_port
 from calelektra.procedures.record_uncertainty import PENDING_NOTE, compute_uncertainty, is_pending
 from calelektra.procedures.results import (
     db as _db,
+    write_csv,
     uncertainty_csv_path,
     write_coupler_csv,
     write_elektra_coupler_csv,
@@ -128,6 +151,7 @@ STEPS: dict[str, str] = {
     "conexion": "Conexión con el VNA",
     "configuracion": "Configuración del barrido",
     "calibracion": "Calibración de los puertos",
+    "jig": "Comprobación del JIG",
     "verificacion": "Verificación de la calibración",
     "medida": "Medida del DUT",
     "importacion": "Importación de las medidas",
@@ -137,6 +161,14 @@ STEPS: dict[str, str] = {
     "cierre": "Cierre del ensayo",
 }
 RUN_STEPS = ("validacion", "conexion", "configuracion", "calibracion", "verificacion", "medida", "incertidumbre", "evaluacion", "exportacion", "cierre")
+# a current probe (0.21): the planes calibrated without the JIG, then the JIG alone (its VSWR and its thru against its limits)
+PROBE_STEPS = ("validacion", "conexion", "configuracion", "calibracion", "jig", "verificacion", "medida", "incertidumbre", "evaluacion", "exportacion", "cierre")
+JIG_ROLE = "jig"  # the role of the JIG in the setup template of a current probe
+
+
+def run_steps(algorithm: str | None) -> tuple[str, ...]:
+    """The steps of a measurement of the algorithm: a current probe checks its JIG after the calibration (0.21)."""
+    return PROBE_STEPS if algorithm == "vna_sonda_corriente" else RUN_STEPS
 IMPORT_STEPS = ("validacion", "importacion", "incertidumbre", "evaluacion", "exportacion", "cierre")  # measurement files (procedures/importing.py)
 STANDARD_IMAGES = {"OPEN": "open", "SHORT": "short", "MATCH": "match", "THROUGH": "through", "UNKNOWN_THROUGH": "through"}
 
@@ -263,10 +295,21 @@ class RunPlan:
     cable_delay: CableDelay | None = None  # nominal delay of a cable (informative)
     attenuator_spec: AttenuatorSpecification | None = None  # specification of an attenuator (0.19)
     dut_category: str | None = None
+    probe_spec: ProbeSpecification | None = None  # a current probe (0.21)
+    jig_spec: JigSpecification | None = None  # a JIG: the EUT of its calibration, or the JIG of the setup of a probe
+    jig: Equipment | None = None  # the JIG of the setup of a probe
 
     @property
     def is_attenuator(self) -> bool:
         return self.dut is not None and self.procedure.algorithm == "vna_2_puertos" and self.dut_category == ATTENUATOR_CATEGORY
+
+    @property
+    def is_probe(self) -> bool:
+        return self.procedure.algorithm == "vna_sonda_corriente"
+
+    @property
+    def is_jig(self) -> bool:
+        return self.dut is not None and self.procedure.algorithm == "vna_2_puertos" and self.dut_category == JIG_CATEGORY
 
     @property
     def ok(self) -> bool:
@@ -307,7 +350,7 @@ def _planned_measurements(
         if not planned:
             error("La plantilla de ensayo no tiene pares de puertos que medir", "ensayo.pares")
         return planned
-    needed = PLANES_NEEDED[procedure.algorithm]
+    needed = 1 if procedure.algorithm == "vna_sonda_corriente" else PLANES_NEEDED[procedure.algorithm]  # a probe: its output
     chosen = list(procedure.eut_ports) or ports[:needed]
     if dut is not None and ports:
         unknown = [port for port in chosen if port not in ports]
@@ -318,7 +361,7 @@ def _planned_measurements(
     return [PlannedMeasurement("DUT", chosen + [port for port in ports if port not in chosen])]
 
 
-COMPATIBILITY_CODES = ("ensayo.setup", "conexion.conectores", "ensayo.rango_ensayo")  # what makes a setup unusable for a test
+COMPATIBILITY_CODES = ("ensayo.setup", "conexion.conectores", "ensayo.rango_ensayo", "ensayo.jig")  # what makes a setup unusable for a test
 
 
 def smoothing_record(procedure: ProcedureTemplate) -> dict[str, dict[str, float]]:
@@ -352,6 +395,24 @@ def attenuator_values(library: Library, procedure: ProcedureTemplate, dut: Equip
     values[TOLERANCES_KEY] = attenuator_tolerances(procedure.attenuator_criteria)
     values[ORIGIN_KEY] = origin
     return values
+
+
+def jig_values(library: Library, jig: Equipment, criteria: dict[str, Any] | None = None) -> JigSpecification:
+    """Specification of a JIG (``docs/22``): the values of the equipment, its model or its group, with the additional
+    tolerances of ``criteria`` (``criterios_jig`` of the template of its calibration; none in the test of a probe)."""
+    values, origin = specification_values(library, jig, tuple(JIG_FIELDS))
+    manufacturer = manufacturer_values(library, jig, tuple(JIG_FIELDS))
+    return jig_specification(values, origin, manufacturer, jig_tolerances(criteria), library.frequency_range_of(jig).range)
+
+
+def probe_specification(library: Library, procedure: ProcedureTemplate, dut: Equipment) -> ProbeSpecification:
+    """Specification and acceptance criterion of a current probe (``docs/22``): the nominal curve of its datasheet and
+    the tolerance of the template (``criterios_sonda``) or its own one."""
+    values, origin = specification_values(library, dut, PROBE_FIELDS)
+    tolerance, factor, rev = probe_criteria(procedure.probe_criteria)
+    spec = ProbeSpecification.from_fields(values, tolerance, factor, rev, library.frequency_range_of(dut).range)
+    spec.origin = origin
+    return spec
 
 
 def coupler_values(library: Library, procedure: ProcedureTemplate, dut: Equipment) -> dict[str, Any]:
@@ -514,7 +575,7 @@ def prepare_run(
             )
         elif method != "existente" and design.method is None:
             error(f"La plantilla «{template.name}» no calibra los puertos del VNA: {design.reason}")
-        if algorithm in ("vna_2_puertos", "vna_acoplador") and method in ("OSM", "normalizacion"):
+        if algorithm in ("vna_2_puertos", "vna_acoplador", "vna_sonda_corriente") and method in ("OSM", "normalizacion"):
             error(f"«{method}» no corrige los 4 parámetros S de 2 puertos: use TOSM, UOSM o automático")
         if algorithm == "vna_1_puerto" and method in ("TOSM", "UOSM", "normalizacion"):
             error(f"{method} calibra 2 puertos: use OSM para la medida de 1 puerto")
@@ -634,7 +695,48 @@ def prepare_run(
         if attenuator_spec.empty:
             warning(f"«{dut.id}» no tiene especificación de atenuador (modelo ni grupo): el ensayo no dará veredicto", "ensayo.especificacion")
             attenuator_spec = None
-    if dut is not None and algorithm in ("vna_2_puertos", "vna_transmision") and dut_category != ATTENUATOR_CATEGORY:
+    probe_spec = None
+    jig_spec = None
+    jig = None
+    if dut is not None and algorithm == "vna_2_puertos" and dut_category == JIG_CATEGORY:
+        # a JIG (0.21): the VSWR of its ports and the insertion loss of its thru, by bands
+        jig_spec = jig_values(library, dut, procedure.jig_criteria)
+        for problem in jig_spec.problems:
+            warning(f"Especificación del JIG «{dut.id}»: {problem}", "ensayo.especificacion")
+        if jig_spec.empty:
+            warning(f"«{dut.id}» no tiene especificación de JIG (modelo ni grupo): el ensayo no dará veredicto", "ensayo.especificacion")
+            jig_spec = None
+    if algorithm == "vna_sonda_corriente":
+        jig_ids = effective.ids_for(JIG_ROLE)
+        jig = library.unit(jig_ids[0]) if jig_ids else None
+        if jig is None:
+            error(f"El hardware setup «{setup.name}» no tiene JIG asignado", "ensayo.jig")
+        else:
+            jig_spec = jig_values(library, jig)
+            if jig_spec.empty:
+                warning(f"El JIG «{jig.id}» no declara límites de VSWR ni de pérdida de inserción: su comprobación solo guarda las trazas", "ensayo.jig")
+        if dut is not None:
+            if dut_category != PROBE_CATEGORY:
+                error(f"«{dut.id}» no es una sonda de corriente: el ensayo de sonda en su JIG es de sondas", "ensayo.eut")
+            probe_spec = probe_specification(library, procedure, dut)
+            for problem in probe_spec.problems:
+                warning(f"Especificación de la sonda «{dut.id}»: {problem}", "ensayo.especificacion")
+            reference = library.field(dut, "jig_referencia")
+            if jig is not None and reference and jig.model_id != reference:
+                wanted = library.models.get(str(reference))
+                error(
+                    f"«{dut.id}» se calibra en el JIG «{wanted.display_name if wanted else reference}» y el setup «{setup.name}» "
+                    f"tiene «{jig.id}» ({library.identity_of(jig)[2]})",
+                    "ensayo.jig",
+                )
+            if jig is not None:
+                outer, room = library.field(dut, "diametro_exterior_mm"), library.field(jig, "ventana_max_sonda_mm")
+                if outer is not None and room is not None and float(outer) > float(room):
+                    warning(f"La sonda «{dut.id}» ({float(outer):g} mm) no cabe en el JIG «{jig.id}» (sonda máxima {float(room):g} mm)", "ensayo.jig")
+                window, conductor = library.field(dut, "diametro_ventana_mm"), library.field(jig, "diametro_conductor_mm")
+                if window is not None and conductor is not None and float(conductor) > float(window):
+                    warning(f"El conductor del JIG «{jig.id}» ({float(conductor):g} mm) no pasa por la ventana de «{dut.id}» ({float(window):g} mm)", "ensayo.jig")
+    if dut is not None and algorithm in ("vna_2_puertos", "vna_transmision") and dut_category not in (ATTENUATOR_CATEGORY, JIG_CATEGORY):
         delay = cable_delay({key: library.field(dut, key) for key in DELAY_FIELDS})
         for problem in delay.problems if delay is not None else []:
             warning(f"Retardo nominal de «{dut.id}»: {problem}", "ensayo.retardo")
@@ -675,7 +777,7 @@ def prepare_run(
                 )
     return RunPlan(
         procedure, effective, template, analysis, design, vna, dut, dut_role, frequency_plan, specs, measurements, issues, expanded,
-        coupler_spec, cable_spec, delay, attenuator_spec, dut_category,
+        coupler_spec, cable_spec, delay, attenuator_spec, dut_category, probe_spec, jig_spec, jig,
     )
 
 
@@ -705,6 +807,38 @@ def _families_fit(admitted: str, families: list[str]) -> bool:
     return False
 
 
+def _probe_setup_reasons(library: Library, group, expanded: ExpandedSetup) -> list[str]:
+    """Why a setup does not fit a group of current probes (0.21): its JIG is not the reference one of the group, or
+    the output of the probe (a connector of the group) does not reach the plane of P2: directly or through the first
+    transition of the setup on that output (the adapter that takes it)."""
+    reasons = []
+    reference = group.values.get("jig_referencia")
+    jig_ids = expanded.setup.ids_for(JIG_ROLE)
+    jig = library.unit(jig_ids[0]) if jig_ids else None
+    if reference and (jig is None or jig.model_id != reference):
+        wanted = library.models.get(str(reference))
+        have = f"«{jig.id}» ({library.identity_of(jig)[2]})" if jig is not None else "ningún JIG"
+        reasons.append(f"Tiene {have} y el grupo «{group.name}» se calibra en el JIG «{wanted.display_name if wanted else reference}»")
+    if not group.connectors or len(expanded.paths) < 2:
+        return reasons
+    families = list(group.connectors)
+    names = ", ".join(FAMILIES.get(f, f) for f in families)
+    dut_role = dut_role_of(expanded.template)
+    ports = default_dut_ports(library, None, expanded.template.roles.get(dut_role) if dut_role else None)
+    items = expanded.setup.transitions.get(ports[0], []) if ports else []
+    first = library.unit(items[0].equipment) if items else None
+    if first is not None:  # the probe reaches its plane through the adapters of the setup: the first one takes it
+        ends = [library.port_connector(first, port.name) for port in library.ports_of(first)]
+        if not any(end is not None and _families_fit(end.family, families) for end in ends):
+            reasons.append(f"La transición «{first.id}» de la salida de la sonda no tiene conector {names}")
+        return reasons
+    plane = expanded.paths[1]
+    admitted = plane.dut_connector
+    if admitted is not None and admitted.coaxial and not _families_fit(admitted.family, families):
+        reasons.append(f"{plane.plane} admite {admitted.label()} y el grupo «{group.name}» es de {names}: añada una transición en la salida de la sonda")
+    return reasons
+
+
 def compatible_setups(
     library: Library, procedure: ProcedureTemplate, eut: Equipment | str | None = None, today: date | None = None
 ) -> list[SetupMatch]:
@@ -730,7 +864,9 @@ def compatible_setups(
         reasons, problems = [], [i.message for i in analysis.issues if i.severity is Severity.ERROR]
         plan_range = analysis.frequency_plan.range if analysis.frequency_plan is not None else None
         expanded = analysis.expanded
-        if group is not None and group.connectors and expanded is not None:
+        if procedure.algorithm == "vna_sonda_corriente" and group is not None and expanded is not None:
+            reasons += _probe_setup_reasons(library, group, expanded)
+        elif group is not None and group.connectors and expanded is not None:
             for path in expanded.paths:
                 connector = path.dut_connector
                 if connector is not None and connector.coaxial and not _families_fit(connector.family, group.connectors):
@@ -814,6 +950,8 @@ class ProcedureRunner:
         self._stop = threading.Event()
         self._log_lines: list[str] = []
         self._verification_failed = False
+        self._jig_data: tuple[np.ndarray, np.ndarray] | None = None  # the JIG alone (a current probe, 0.21)
+        self._jig_entry: dict | None = None
 
     # ── control ────────────────────────────────────────────────────────────
     def stop(self) -> None:
@@ -853,7 +991,7 @@ class ProcedureRunner:
     completed_text = "Ensayo completado"
 
     def steps(self) -> list[str]:
-        return list(RUN_STEPS)
+        return list(run_steps(self.procedure.algorithm))
 
     def _end_time(self) -> datetime:
         """End of the test: now (an import gives the time of its measurement)."""
@@ -1249,11 +1387,116 @@ class ProcedureRunner:
             s[:, i, j] = self.vna.read_s_parameter(f"S{ports[i]}{ports[j]}")
         return frequencies, s
 
+    def _jig_planes(self) -> tuple[str, str, tuple[int, ...]]:
+        """The texts of the two planes and the ports of the VNA, for the requests of the JIG of a probe."""
+        assert self.plan is not None
+        ports = self.plan.ports
+        planes = {plane.vna_port: plane for plane in self.plan.design.planes} if self.plan.design else {}
+        texts = [self._plane_text(planes[port]) if port in planes else f"PR{port}" for port in ports]
+        return texts[0], (texts[1] if len(texts) > 1 else "PR2"), ports
+
+    def _jig_ports_text(self) -> str:
+        """«su extremo A (N 50 Ω hembra) en PR1 (…) y su extremo B (N 50 Ω hembra) en PR2 (…)»."""
+        assert self.plan is not None and self.plan.jig is not None
+        connectors = [self.library.port_connector(self.plan.jig, port) for port in ("A", "B")]
+        a, b = (f" ({c.label()})" if c is not None else "" for c in connectors)
+        first, second, _ports = self._jig_planes()
+        return f"su extremo A{a} en {first} y su extremo B{b} en {second}"
+
+    def _jig_text(self) -> str:
+        assert self.plan is not None and self.plan.jig is not None
+        return f"el JIG «{self.plan.jig.id}», sin sonda: {self._jig_ports_text()}"
+
+    def _step_jig(self) -> tuple[str, str]:
+        """The JIG alone between the planes (a current probe, 0.21): its VSWR and its thru, kept and against its limits."""
+        assert self.plan is not None and self.vna is not None and self.result is not None and self.plan.jig is not None
+        record = self.result.record
+        jig = self.plan.jig
+        _first, _second, ports = self._jig_planes()
+        _n, model = simulated_dut(self.library, jig)
+        self._ask(
+            "Colocar el JIG sin sonda",
+            f"Conecte {self._jig_text()}. Se guardan su VSWR y su thru, que deben cumplir los límites del JIG.",
+            image="through",
+            simulate=lambda vna: vna.connect_network(model, ports, jig.id),
+            step="jig",
+            measurement="JIG",
+        )
+        f, s = self._measure_dut(ports, self.procedure.traces)
+        self._jig_data = (f, s)
+        self.listener.data("JIG", f, s)
+        spec = self.plan.jig_spec
+        if spec is not None:
+            record.jig_specification = spec.to_record()
+        check = jig_check(f, s, spec, jig.id)
+        self._jig_entry = check
+        values = f"VSWR máx. {check.get('vswr_fwd_max', float('nan')):.3f} / {check.get('vswr_rev_max', float('nan')):.3f}, pérdida máx. {check.get('perdida_fwd_max', float('nan')):.3f} dB"
+        if check["correcto"] is None:
+            return "aviso", f"«{jig.id}»: {values} ({check['motivo']})"
+        details = "; ".join(line for item in check["comprobaciones"] for line in item.get("detalle", []))
+        if not check["correcto"]:
+            accepted = self._ask(
+                "JIG fuera de sus límites",
+                f"El JIG «{jig.id}» no cumple sus límites: {details}. ¿Continuar con la medida de la sonda igualmente?",
+                kind="confirmar",
+                step="jig",
+            )
+            if not accepted:
+                raise RunAborted(f"El JIG «{jig.id}» no cumple sus límites")
+            return "aviso", f"«{jig.id}» fuera de sus límites: {values}"
+        return "ok", f"«{jig.id}» dentro de sus límites: {values}"
+
+    def _verify_with_jig(self) -> tuple[str, str]:
+        """The thru with the JIG without probe (0.21): the usual reciprocity (|S21| − |S12|) and the repeatability against
+        the thru of the JIG of the previous step."""
+        assert self.plan is not None and self.result is not None and self.plan.jig is not None
+        settings = self.procedure.verification
+        record = self.result.record
+        jig = self.plan.jig
+        _first, _second, ports = self._jig_planes()
+        _n, model = simulated_dut(self.library, jig)
+        self._ask(
+            "Verificación: thru con el JIG",
+            f"Desconecte el JIG «{jig.id}» y vuelva a conectarlo, sin sonda (thru con el JIG): {self._jig_ports_text()}.",
+            image="through",
+            simulate=lambda vna: vna.connect_network(model, ports, jig.id),
+            step="verificacion",
+            measurement="JIG",
+        )
+        f, s = self._measure(ports)
+        self.listener.data("Verificación (thru con el JIG)", f, s)
+        checks: list[dict] = []
+        reciprocity = float(np.nanmax(np.abs(_db(s[:, 1, 0]) - _db(s[:, 0, 1]))))
+        checks.append({"comprobacion": "Reciprocidad |S21| − |S12| del thru con el JIG", "valor_db": round(reciprocity, 4), "limite_db": settings.s21_tolerance_db, "correcto": reciprocity <= settings.s21_tolerance_db})
+        if self._jig_data is not None and len(self._jig_data[0]) == len(f):
+            repeatability = float(np.nanmax(np.abs(_db(s[:, 1, 0]) - _db(self._jig_data[1][:, 1, 0]))))
+            checks.append({"comprobacion": "Repetibilidad |S21| del thru con el JIG (frente a su comprobación)", "valor_db": round(repeatability, 4), "limite_db": settings.s21_tolerance_db, "correcto": repeatability <= settings.s21_tolerance_db})
+        return self._verification_outcome(record, checks)
+
+    def _verification_outcome(self, record: TestRecord, checks: list[dict]) -> tuple[str, str]:
+        passed = all(check["correcto"] for check in checks)
+        record.verification = {"realizada": True, "correcta": passed, "comprobaciones": checks}
+        summary = "; ".join(f"{c['comprobacion']}: {c['valor_db']:g} dB ({'OK' if c['correcto'] else 'FUERA'})" for c in checks)
+        if not passed:
+            self._verification_failed = True
+            accepted = self._ask(
+                "Verificación fuera de tolerancia",
+                f"La verificación de la calibración no cumple: {summary}. ¿Continuar con la medida igualmente?",
+                kind="confirmar",
+                step="verificacion",
+            )
+            if not accepted:
+                raise RunAborted("Verificación de la calibración fuera de tolerancia")
+            return "aviso", summary
+        return "ok", summary
+
     def _step_verificacion(self) -> tuple[str, str]:
         assert self.plan is not None and self.vna is not None
         settings = self.procedure.verification
         method = self.plan.method
         record = self.result.record  # type: ignore[union-attr]
+        if settings.active and method != "existente" and self.plan.is_probe:
+            return self._verify_with_jig()
         if not settings.active or method == "existente":
             record.verification = {"realizada": False}
             return "omitido", "Verificación desactivada en el procedimiento" if not settings.active else "Calibración existente: sin verificación"
@@ -1310,21 +1553,7 @@ class ProcedureRunner:
             f, s = self._measure((port,))
             value = float(np.max(_db(s[:, 0, 0])))
             checks.append({"comprobacion": f"|Γ| de la carga en {plane.name}", "valor_db": round(value, 2), "limite_db": settings.s11_max_db, "correcto": value <= settings.s11_max_db})
-        passed = all(check["correcto"] for check in checks)
-        record.verification = {"realizada": True, "correcta": passed, "comprobaciones": checks}
-        summary = "; ".join(f"{c['comprobacion']}: {c['valor_db']:g} dB ({'OK' if c['correcto'] else 'FUERA'})" for c in checks)
-        if not passed:
-            self._verification_failed = True
-            accepted = self._ask(
-                "Verificación fuera de tolerancia",
-                f"La verificación de la calibración no cumple: {summary}. ¿Continuar con la medida igualmente?",
-                kind="confirmar",
-                step="verificacion",
-            )
-            if not accepted:
-                raise RunAborted("Verificación de la calibración fuera de tolerancia")
-            return "aviso", summary
-        return "ok", summary
+        return self._verification_outcome(record, checks)
 
     def _step_medida(self) -> tuple[str, str]:
         assert self.plan is not None and self.vna is not None and self.plan.dut is not None
@@ -1345,8 +1574,11 @@ class ProcedureRunner:
                 self.listener.progress(index / total, f"Par {measurement.title}")
             title = "Conectar el DUT" if total == 1 else f"Par {measurement.title} ({index + 1}/{total})"
             simulate = self._simulated_connection(model, n_ports, category_ports, measurement, ports)
+            text = self._connection_text(measurement)
+            if self.plan.is_probe:
+                title, text = "Colocar la sonda en el JIG", self._probe_text(measurement)
             self._ask(
-                title, self._connection_text(measurement), details=self._handling_details(), image="dut", simulate=simulate, step="medida",
+                title, text, details=self._handling_details(), image="dut", simulate=simulate, step="medida",
                 measurement=measurement.name,
             )
             f, s = self._measure_dut(ports, traces)
@@ -1403,6 +1635,26 @@ class ProcedureRunner:
         for termination in expanded.terminations:  # the free ports: on the loads of the kit, through their transitions
             parts.append(self._termination_text(termination))
         return f"Conecte el DUT «{dut.id}»: " + "; ".join(parts) + "." if parts else f"Conecte el DUT «{dut.id}»."
+
+    def _probe_text(self, measurement: PlannedMeasurement) -> str:
+        """The probe around the conductor of the JIG: its output to its plane (with its transitions), the output of the
+        JIG on the load of the kit (0.21)."""
+        assert self.plan is not None and self.plan.dut is not None
+        dut, jig = self.plan.dut, self.plan.jig
+        expanded = measurement.expanded
+        port = measurement.dut_ports[0] if measurement.dut_ports else "Salida"
+        connector = self.library.port_connector(dut, port)
+        _first, second, ports = self._jig_planes()
+        own = f"{self.plan.dut_role}.{port}"
+        transitions = expanded.port_transitions.get(own, []) if expanded is not None else []
+        through = f" con {'la transición' if len(transitions) == 1 else 'las transiciones'} " + ", ".join(f"«{e.equipment_id}»" for e in transitions) if transitions else ""
+        parts = [
+            f"Coloque la sonda «{dut.id}» alrededor del conductor del JIG «{jig.id if jig else '—'}» (su extremo A sigue en PR{ports[0]})",
+            f"conecte su salida{f' ({connector.label()})' if connector else ''}{through} en {second}",
+        ]
+        for termination in expanded.terminations if expanded is not None else []:
+            parts.append(f"la salida del JIG: {self._termination_text(termination)}")
+        return "; ".join(parts) + "."
 
     @staticmethod
     def _termination_text(termination: Termination) -> str:
@@ -1491,6 +1743,10 @@ class ProcedureRunner:
             return self._evaluate_coupler()
         if self.plan.is_attenuator:
             return self._evaluate_attenuator()
+        if self.plan.is_probe:
+            return self._evaluate_probe()
+        if self.plan.is_jig:
+            return self._evaluate_jig()
         specs = self.plan.specs
         cable = self.plan.cable_spec
         if not specs and cable is None:
@@ -1540,6 +1796,45 @@ class ProcedureRunner:
         record.attenuator_specification = spec.to_record()  # what was used, also drawn in the charts and the certificate
         traces = attenuator_traces(result.frequencies, result.data["DUT"], result.uncertainty.get("DUT"))
         entries = evaluate_attenuator(result.frequencies, traces, spec)
+        record.spec_results = entries
+        for entry in entries:
+            self._log(f"{entry['nombre']}: {entry['resultado']}", "info" if entry["resultado"] == "PASA" else "aviso")
+        record.verdict = coupler_verdict(entries) if entries else "SIN_ESPECIFICACIONES"
+        detail = "; ".join(f"{entry['nombre']}: {entry['resultado'] if entry['resultado'] in ('PASA', 'FALLA') else 'no evaluado'}" for entry in entries)
+        return ("ok" if record.verdict == "PASA" else "aviso"), f"{VERDICTS[record.verdict].upper()} — {detail or 'sin criterios en las frecuencias del ensayo'}"
+
+    def _evaluate_probe(self) -> tuple[str, str]:
+        """The insertion loss of the probe against its nominal curve ± the tolerance (``docs/22``)."""
+        assert self.result is not None and self.plan is not None
+        result, record = self.result, self.result.record
+        spec = self.plan.probe_spec
+        if spec is not None:
+            record.probe_specification = spec.to_record()  # also drawn in the charts and written in the certificate
+        if spec is None or not spec.evaluable:
+            record.verdict = "SIN_ESPECIFICACIONES"
+            return "omitido", "; ".join(spec.problems) if spec is not None and spec.problems else "La sonda no tiene especificación"
+        assert result.frequencies is not None
+        traces = probe_traces(result.frequencies, result.data["DUT"], spec, result.uncertainty.get("DUT"))
+        entries = evaluate_probe(result.frequencies, traces, spec)
+        record.spec_results = entries
+        for entry in entries:
+            self._log(f"{entry['nombre']}: {entry['resultado']}", "info" if entry["resultado"] == "PASA" else "aviso")
+        record.verdict = coupler_verdict(entries) if entries else "SIN_ESPECIFICACIONES"
+        detail = "; ".join(f"{entry['nombre']}: {entry['resultado'] if entry['resultado'] in ('PASA', 'FALLA') else 'no evaluado'}" for entry in entries)
+        return ("ok" if record.verdict == "PASA" else "aviso"), f"{VERDICTS[record.verdict].upper()} — {detail or 'sin criterios en las frecuencias del ensayo'}"
+
+    def _evaluate_jig(self) -> tuple[str, str]:
+        """The VSWR (and the insertion loss) of a JIG against its specification (``docs/22``)."""
+        assert self.result is not None and self.plan is not None
+        result, record = self.result, self.result.record
+        spec = self.plan.jig_spec
+        if spec is None:
+            record.verdict = "SIN_ESPECIFICACIONES"
+            return "omitido", "El JIG no tiene especificación (modelo ni grupo)"
+        assert result.frequencies is not None
+        record.jig_specification = spec.to_record()
+        traces = jig_traces(result.frequencies, result.data["DUT"], result.uncertainty.get("DUT"))
+        entries = evaluate_jig(result.frequencies, traces, spec)
         record.spec_results = entries
         for entry in entries:
             self._log(f"{entry['nombre']}: {entry['resultado']}", "info" if entry["resultado"] == "PASA" else "aviso")
@@ -1637,7 +1932,7 @@ class ProcedureRunner:
         files: list[Path] = []
         measurements: list[dict] = []
         summary: dict = {}
-        if algorithm in ("vna_2_puertos", "vna_acoplador"):
+        if algorithm in ("vna_2_puertos", "vna_acoplador", "vna_sonda_corriente"):
             dut_path = None
             for name, s in result.data.items():
                 suffix = "" if name == "DUT" else name
@@ -1664,6 +1959,27 @@ class ProcedureRunner:
                 if self.plan.is_attenuator:
                     traces = attenuator_traces(f, result.data["DUT"], result.uncertainty.get("DUT"))
                     summary["atenuador"] = attenuator_summary(f, traces, self.plan.attenuator_spec)
+                if self.plan.is_jig:
+                    summary["jig"] = jig_summary(f, jig_traces(f, result.data["DUT"], result.uncertainty.get("DUT")), self.plan.jig_spec)
+            elif algorithm == "vna_sonda_corriente":
+                spec = self.plan.probe_spec
+                traces = probe_traces(f, result.data["DUT"], spec, result.uncertainty.get("DUT"))
+                header, columns = probe_csv_columns(f, traces, spec)
+                probe_csv = folder / f"{self._file_stem('sonda')}.csv"
+                write_csv(probe_csv, header, columns)
+                files.append(probe_csv)
+                files.append(write_elektra_probe_csv(folder / f"{self._file_stem('elektra')}.csv", f, traces, spec))
+                summary = self._summary_2p(result.data["DUT"])
+                summary["sonda"] = probe_summary(f, traces, spec)
+                if self._jig_data is not None:  # the JIG alone: its VSWR and its thru, as checked
+                    jig_f, jig_s = self._jig_data
+                    jig_path = folder / f"{self._file_stem('jig')}.s2p"
+                    jig = self.plan.jig.id if self.plan.jig is not None else "JIG"
+                    comments = self._comments([f"JIG «{jig}» sin sonda entre los planos (comprobación del JIG: VSWR y thru)"])
+                    write_touchstone(jig_path, Touchstone(2, jig_f, jig_s, comments=comments), export.data_format, export.frequency_unit)
+                    files.append(jig_path)
+                    measurements.append(self._measurement_entry("JIG", jig_path, "touchstone"))
+                    summary["jig"] = self._jig_entry
             else:
                 traces = coupler_traces(f, result.data, result.uncertainty)
                 spec = self.plan.coupler_spec

@@ -128,12 +128,15 @@ class FieldEditor(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(6)
         kind = spec.type
+        self.model_choice = kind == "texto" and bool(spec.model_category)
         hint = f"{origin}: {inherited}" if inherited else ""
         self.widgets: list[QWidget] = []
-        if kind in ("booleano", "opcion"):
+        if kind in ("booleano", "opcion") or self.model_choice:
             self.combo = QComboBox()
             self.combo.addItem(f"— ({hint})" if hint else "—", None)
             options = [("Sí", True), ("No", False)] if kind == "booleano" else [(o, o) for o in (spec.options or [])]
+            if self.model_choice:  # a model of another category (the reference JIG of a group of probes, 0.21)
+                options = [(f"{name} ({model_id})", model_id) for model_id, name in spec.model_choices()]
             for text, value in options:
                 self.combo.addItem(text, value)
             self.combo.currentIndexChanged.connect(lambda _i: self.changed.emit())
@@ -245,7 +248,7 @@ class FieldEditor(QWidget):
         except FieldError:
             pass  # show it as it is; validation reports it
         kind = spec.type
-        if kind in ("booleano", "opcion", "familia_conector"):
+        if kind in ("booleano", "opcion", "familia_conector") or self.model_choice:
             index = self.combo.findData(value) if value is not None else 0
             if index < 0 and value is not None:
                 self.combo.addItem(f"{value} (no válido)", value)
@@ -290,7 +293,7 @@ class FieldEditor(QWidget):
 
     def raw(self) -> Any:
         kind = self.spec.type
-        if kind in ("booleano", "opcion", "familia_conector"):
+        if kind in ("booleano", "opcion", "familia_conector") or self.model_choice:
             return self.combo.currentData()
         if kind == "multiopcion" and self.spec.options:
             return self.multi.selected() or None

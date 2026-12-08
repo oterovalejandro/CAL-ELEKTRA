@@ -333,6 +333,38 @@ def _attenuator(d: _Draw) -> None:
     d.line((11, 30), (35, 30))
 
 
+@_glyph("sonda_corriente", "Sonda de corriente")
+def _current_probe(d: _Draw) -> None:
+    """A wideband current monitor seen from the front: the wound toroid with its window (the conductor goes through it)
+    and the BNC output on its rim."""
+    d.circle(24, 20, 15)  # the toroid
+    d.circle(24, 20, 7)  # its window
+    d.pen(1.4)
+    for k in range(10):  # the winding
+        angle = math.radians(k * 36 + 18)
+        d.line((24 + 8.6 * math.cos(angle), 20 + 8.6 * math.sin(angle)), (24 + 13.4 * math.cos(angle), 20 + 13.4 * math.sin(angle)))
+    d.pen()
+    d.dot(24, 20, 2.2)  # the conductor, through the window
+    d.rect(20.5, 35, 7, 4)  # the output connector on the rim
+    _nut(d, 19, 39, 10, 7)
+
+
+@_glyph("jig", "JIG de calibración")
+def _jig(d: _Draw) -> None:
+    """A JIG of calibration of current probes: a fixture with its central conductor between two coaxial connectors and,
+    dashed, the place of the probe around the conductor."""
+    d.rect(9, 13, 30, 22, 2)  # the fixture
+    _nut(d, 3, 16, 6, 16)  # connector A
+    _nut(d, 39, 16, 6, 16)  # connector B
+    d.pen(2.8)
+    d.line((9, 24), (39, 24))  # the central conductor
+    d.pen(1.2, dashed=True)
+    d.ellipse(19, 15, 10, 18)  # the probe goes around it
+    d.pen()
+    d.line((13, 35), (13, 39), (17, 39))  # feet
+    d.line((35, 35), (35, 39), (31, 39))
+
+
 @_glyph("lisn", "LISN")
 def _lisn(d: _Draw) -> None:
     d.rect(8, 11, 32, 27, 3)
@@ -536,6 +568,8 @@ _CATEGORIES = {
     "kit_calibracion": "kit",
     "acoplador": "acoplador",
     "atenuador": "atenuador",
+    "sonda_corriente": "sonda_corriente",
+    "jig": "jig",
     "lisn": "lisn",
     "path": "path",
     "preamplificador": "preamplificador",

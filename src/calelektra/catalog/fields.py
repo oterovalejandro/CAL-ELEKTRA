@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 
 from calelektra.core.bands import BandValues
 from calelektra.core.connectors import FAMILIES, Connector, ConnectorError, family_key
@@ -82,6 +82,13 @@ class FieldSpec(BaseModel):
     group: str = Field(default="General", alias="grupo")
     description: str | None = Field(default=None, alias="descripcion")
     in_form: bool = Field(default=True, alias="en_formulario")  # False: kept in the YAML, not asked (a datum of the simulation)
+    # a «texto» whose value is the id of a model of this category (the reference JIG of a group of current probes, 0.21)
+    model_category: str | None = Field(default=None, alias="modelos_de")
+    _model_source: Any = PrivateAttr(default=None)  # the library gives the models of ``model_category``
+
+    def model_choices(self) -> list[tuple[str, str]]:
+        """(id, name) of the models of ``model_category`` in the library (the choices of its editor)."""
+        return list(self._model_source()) if callable(self._model_source) else []
 
     def allowed_in(self, where: str) -> bool:
         """Can the value be given at this level: ``grupo``, ``modelo``, ``equipo`` or ``eut`` (any field)?

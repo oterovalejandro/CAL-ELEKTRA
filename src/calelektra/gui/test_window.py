@@ -77,7 +77,7 @@ from calelektra.gui.test_folders import TestFolderTree
 from calelektra.instruments.factory import is_simulated
 from calelektra.procedures.engine import (
     IMPORT_STEPS,
-    RUN_STEPS,
+    JIG_ROLE,
     STEPS,
     AutoOperator,
     PlannedMeasurement,
@@ -89,6 +89,7 @@ from calelektra.procedures.engine import (
     SetupMatch,
     compatible_setups,
     prepare_run,
+    run_steps,
 )
 from calelektra.procedures.importing import (
     ImportRunner,
@@ -414,6 +415,9 @@ class LaunchTestDialog(QDialog):
 
 
 # ── operator dialogs ───────────────────────────────────────────────────────
+TABLE_ALGORITHMS = ("vna_2_puertos", "vna_acoplador", "vna_sonda_corriente")  # those with the tab «Tabla» (the certificate)
+
+
 class PromptDialog(QDialog):
     """Request to the operator: connect a standard, the EUT… or confirm."""
 
@@ -717,7 +721,8 @@ class TestWindow(QWidget):
         self.steps.setWordWrap(True)
         self.step_items: dict[str, QListWidgetItem] = {}
         self.flow: tuple[str, ...] = ()
-        self._set_flow(IMPORT_STEPS if self.importing or (record is not None and record.imported) else RUN_STEPS)
+        algorithm = record.algorithm if record is not None else (self.procedure.algorithm if self.procedure is not None else None)
+        self._set_flow(IMPORT_STEPS if self.importing or (record is not None and record.imported) else run_steps(algorithm))
         steps_card.body.addWidget(self.steps)
         plan_card = style.Card("Plantilla de ensayo", icon_name="info")
         self.plan_label = QLabel()
@@ -844,7 +849,7 @@ class TestWindow(QWidget):
         """Before the run: what the template will do and its check."""
         assert self.procedure is not None
         self.record = None
-        self._set_flow(IMPORT_STEPS if self.importing else RUN_STEPS)
+        self._set_flow(IMPORT_STEPS if self.importing else run_steps(self.procedure.algorithm))
         self.plan = prepare_run(self.library, self.procedure, self._launch_day(), self.setup_choice, self.eut_choice)
         self.title_label.setText(self.name or self.procedure.name)
         what = f"importación de {len(self.imports or {})} fichero(s) de medida · " if self.importing else ""
@@ -884,7 +889,7 @@ class TestWindow(QWidget):
     def show_record(self, record: TestRecord) -> None:
         """A test already made: its record and files."""
         self.record = record
-        self._set_flow(IMPORT_STEPS if record.imported else RUN_STEPS)
+        self._set_flow(IMPORT_STEPS if record.imported else run_steps(record.algorithm))
         template = record.launched_template()
         self.title_label.setText(record.title)
         setup_name = record.setup.get("nombre", record.setup.get("id", "—"))
@@ -986,7 +991,15 @@ class TestWindow(QWidget):
         return next((measurement for measurement in self.plan.measurements if measurement.name == name), None)
 
     def prompt_picture(self, prompt: PromptRequest) -> QPixmap | None:
-        """For each pair of ports of a coupler: the coupler with its ports on the planes and on the loads."""
+        """For each pair of ports of a coupler: the coupler with its ports on the planes and on the loads. For a current
+        probe: its JIG alone between the planes, then the probe inside the JIG (0.21)."""
+        if self.procedure is not None and self.procedure.algorithm == "vna_sonda_corriente" and self.plan is not None:
+            if prompt.measurement == "JIG" and self.plan.expanded is not None:
+                return connection_picture(self.plan.expanded, self.library, "jig", focus=JIG_ROLE)
+            measurement = self._measurement(prompt.measurement)
+            if measurement is not None and measurement.expanded is not None:
+                return connection_picture(measurement.expanded, self.library, "medida")
+            return None
         measurement = self._measurement(prompt.measurement)
         if measurement is None or measurement.expanded is None or self.procedure is None or self.procedure.algorithm != "vna_acoplador":
             return None
@@ -994,8 +1007,11 @@ class TestWindow(QWidget):
 
     def _prompted(self, prompt: PromptRequest) -> None:
         """While the EUT is connected for a measurement, the hardware setup tab shows that connection."""
-        measurement = self._measurement(prompt.measurement)
         plan = self.plan
+        if prompt.measurement == "JIG" and plan is not None and plan.template is not None and plan.setup is not None:
+            self.diagram.show_setup(plan.template, plan.setup, self.library, plan.analysis, "jig", expanded=plan.expanded)
+            return
+        measurement = self._measurement(prompt.measurement)
         if measurement is None or measurement.expanded is None or plan is None or plan.template is None or plan.setup is None:
             return
         self.diagram.show_setup(plan.template, plan.setup, self.library, plan.analysis, "medida", expanded=measurement.expanded)
@@ -1286,11 +1302,12 @@ class TestWindow(QWidget):
         )
 
     def _show_tables(self, algorithm: str, record: TestRecord | None = None) -> None:
-        """Tab «Tabla»: the tables of the certificate, in the tests of cables (Fwd and Rev) and of couplers."""
-        self.tabs.setTabVisible(self.tabs.indexOf(self.report_tables), algorithm in ("vna_2_puertos", "vna_acoplador"))
+        """Tab «Tabla»: the tables of the certificate, in the tests of cables, attenuators and JIG (Fwd and Rev), of
+        couplers and of current probes."""
+        self.tabs.setTabVisible(self.tabs.indexOf(self.report_tables), algorithm in TABLE_ALGORITHMS)
         if record is None:
             self.report_tables.clear("Las tablas del certificado aparecen al terminar la medida")
-        elif algorithm in ("vna_2_puertos", "vna_acoplador"):
+        elif algorithm in TABLE_ALGORITHMS:
             self.report_tables.show_record(self.library, record)
 
     def _fill_results(self, record: TestRecord) -> None:

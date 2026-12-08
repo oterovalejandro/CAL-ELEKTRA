@@ -73,9 +73,14 @@ from calelektra.procedures.engine import (
     compatible_setups,
     coupler_values,
     eut_choices,
+    jig_values,
     prepare_run,
+    probe_specification,
     suitable_setups,
 )
+from calelektra.procedures.jig import JIG_CATEGORY, jig_tolerances
+from calelektra.procedures.probe import FACTOR_KEY as PROBE_FACTOR_KEY, FACTORS as PROBE_FACTORS, REV_KEY as PROBE_REV_KEY
+from calelektra.procedures.probe import TOLERANCE_KEY as PROBE_TOLERANCE_KEY, probe_criteria
 from calelektra.procedures.importing import IMPORT_ALGORITHMS
 from calelektra.procedures.model import (
     ALGORITHMS,
@@ -100,6 +105,10 @@ COUPLER_TOLERANCE_ROWS = {  # the additional tolerances of a template of coupler
 }
 ATTENUATOR_TOLERANCE_ROWS = {  # the additional tolerances of a template of attenuators (0.19): label, unit, maximum
     "atenuacion_db": ("Atenuación", "dB", 10.0),
+    "vswr_pct": ("VSWR", "%", 100.0),
+}
+JIG_TOLERANCE_ROWS = {  # the additional tolerances of a template of the calibration of a JIG (0.21)
+    "perdida_insercion_db": ("Pérdida de inserción", "dB", 10.0),
     "vswr_pct": ("VSWR", "%", 100.0),
 }
 
@@ -304,6 +313,69 @@ class ProcedureEditor(QWidget):
         self.attenuator_card.body.addWidget(self.attenuator_info)
         self.attenuator_card.setVisible(False)  # shown with a group of attenuators (``_show_attenuator_criteria``)
 
+        # a current probe (0.21): the nominal curve of its datasheet ± the tolerance of the template, the factor of the certificate
+        self.probe_card = style.Card("Criterios de aceptación de la sonda", icon_name="veredicto")
+        probe_note = QLabel(
+            "La curva nominal es la de la hoja de la sonda (modelo del EUT): la relación V/I sobre su carga (k = 2 sobre alta "
+            "impedancia, k = 1 sobre 50 Ω) con sus frecuencias de corte, IL = 20·log10((V/I)/(k·50)). La sonda cumple si su "
+            "pérdida de inserción está dentro de la curva nominal ± la tolerancia (la propia de la sonda, si la tiene)."
+        )
+        probe_note.setObjectName("pageSubtitle")
+        probe_note.setWordWrap(True)
+        probe_form = QFormLayout()
+        self.probe_tolerance = QDoubleSpinBox()
+        self.probe_tolerance.setRange(0.0, 20.0)
+        self.probe_tolerance.setDecimals(2)
+        self.probe_tolerance.setSuffix(" dB")
+        self.probe_tolerance.setSpecialValueText("sin tolerancia")
+        self.probe_tolerance.setToolTip("± dB con respecto a la pérdida de inserción nominal (p. ej. 2,5 dB)")
+        self.probe_tolerance.valueChanged.connect(self._edited)
+        probe_form.addRow("Tolerancia (±)", self.probe_tolerance)
+        self.probe_factor = QComboBox()
+        for key, (name, unit, unit_db) in PROBE_FACTORS.items():
+            self.probe_factor.addItem(f"{name} — {unit} y {unit_db}", key)
+        self.probe_factor.setToolTip("El factor del certificado, en lineal y en dB: V/I (V/A) o su inverso I/V (A/V)")
+        self.probe_factor.currentIndexChanged.connect(self._edited)
+        probe_form.addRow("Factor", self.probe_factor)
+        self.probe_rev = QCheckBox("También el sentido Rev (S12)")
+        self.probe_rev.setToolTip("Sin él, el certificado da solo Fwd (S21), como los de las sondas Pearson del laboratorio")
+        self.probe_rev.toggled.connect(lambda _on: self._edited())
+        probe_form.addRow(self.probe_rev)
+        self.probe_info = QLabel()
+        self.probe_info.setWordWrap(True)
+        self.probe_info.setObjectName("pageSubtitle")
+        self.probe_card.body.addWidget(probe_note)
+        self.probe_card.body.addLayout(probe_form)
+        self.probe_card.body.addWidget(self.probe_info)
+        self.probe_card.setVisible(False)  # shown with the algorithm of the current probes (``_show_probe_criteria``)
+
+        # a JIG (0.21): its specification by bands (model of the EUT), the tolerances of the template on its extremes
+        self.jig_card = style.Card("Criterios de aceptación del JIG", icon_name="veredicto")
+        jig_note = QLabel(
+            "La especificación es la del fabricante (modelo del EUT) o la propia del JIG: VSWR máximo de sus puertos y "
+            "pérdida de inserción máxima de su thru, por bandas. La plantilla solo añade tolerancias sobre ellos."
+        )
+        jig_note.setObjectName("pageSubtitle")
+        jig_note.setWordWrap(True)
+        jig_form = QFormLayout()
+        self.jig_tolerances: dict[str, QDoubleSpinBox] = {}
+        for key, (label, unit, maximum) in JIG_TOLERANCE_ROWS.items():
+            box = QDoubleSpinBox()
+            box.setRange(0.0, maximum)
+            box.setDecimals(2)
+            box.setSuffix(f" {unit}")
+            box.setSpecialValueText("ninguna")
+            box.valueChanged.connect(self._edited)
+            jig_form.addRow(label, box)
+            self.jig_tolerances[key] = box
+        self.jig_info = QLabel()
+        self.jig_info.setWordWrap(True)
+        self.jig_info.setObjectName("pageSubtitle")
+        self.jig_card.body.addWidget(jig_note)
+        self.jig_card.body.addLayout(jig_form)
+        self.jig_card.body.addWidget(self.jig_info)
+        self.jig_card.setVisible(False)  # shown with a group of JIG (``_show_jig_criteria``)
+
         measurement = style.Card("Medida: potencia y trazas", icon_name="ajustes")
         self.power = QDoubleSpinBox()
         self.power.setRange(-100, 30)
@@ -431,7 +503,7 @@ class ProcedureEditor(QWidget):
 
         left_column, right_column = QVBoxLayout(), QVBoxLayout()
         # the acceptance criteria under the EUT, in the left column (0.19: the right one was much longer)
-        left_cards = (general, setup_card, eut_card, self.cable_box, self.coupler_card, self.attenuator_card)
+        left_cards = (general, setup_card, eut_card, self.cable_box, self.coupler_card, self.attenuator_card, self.probe_card, self.jig_card)
         self.left_cards = left_cards
         right_cards = (check, measurement, calibration, verification, uncertainty, export, report)
         for column, cards in ((left_column, left_cards), (right_column, right_cards)):
@@ -513,6 +585,15 @@ class ProcedureEditor(QWidget):
         """A template of attenuators (0.19): a 2-port test of a group of the category «atenuador»."""
         group = self.library.groups.get(self.group.currentData() or "")
         return self.algorithm.currentData() == "vna_2_puertos" and group is not None and group.category == ATTENUATOR_CATEGORY
+
+    def is_jig(self) -> bool:
+        """A template of the calibration of a JIG (0.21): a 2-port test of a group of the category «jig»."""
+        group = self.library.groups.get(self.group.currentData() or "")
+        return self.algorithm.currentData() == "vna_2_puertos" and group is not None and group.category == JIG_CATEGORY
+
+    def is_probe(self) -> bool:
+        """A template of current probes (0.21)."""
+        return self.algorithm.currentData() == "vna_sonda_corriente"
 
     def _algorithm_changed(self, *_args) -> None:
         algorithm = self.algorithm.currentData()
@@ -620,10 +701,14 @@ class ProcedureEditor(QWidget):
         model = self.library.model_of(equipment) if equipment else None
         self._update_ports()
         coupler = self.algorithm.currentData() == "vna_acoplador"
-        attenuator = self.is_attenuator()
+        attenuator = self.is_attenuator() or self.is_probe() or self.is_jig()  # their specification is not in S2P files
         formula_only = model is not None and not model.s_specifications and self._has_cable_formula(equipment)
         if coupler:
             title = "Valores nominales del modelo del acoplador (pasa / falla)"
+        elif self.is_probe():
+            title = "Especificación del modelo de la sonda: relación V/I y frecuencias de corte (pasa / falla)"
+        elif self.is_jig():
+            title = "Especificación del modelo del JIG, por bandas (pasa / falla)"
         elif attenuator:
             title = "Especificación del modelo del atenuador, por bandas (pasa / falla)"
         elif formula_only:
@@ -635,6 +720,8 @@ class ProcedureEditor(QWidget):
         self._show_cable_formula(equipment)
         self._show_coupler_criteria(equipment)
         self._show_attenuator_criteria(equipment)
+        self._show_probe_criteria(equipment)
+        self._show_jig_criteria(equipment)
         self.specs.set_traces(TRACES[self.algorithm.currentData()])
         self.specs.load(model.s_specifications if model else [])
         self.edit_specs.setEnabled(model is not None)
@@ -651,7 +738,7 @@ class ProcedureEditor(QWidget):
     def _show_cable_formula(self, equipment) -> None:
         """Tolerances of the specification by formula: for the S-parameter and transmission tests."""
         algorithm = self.algorithm.currentData()
-        self.cable_box.setVisible(algorithm in ("vna_2_puertos", "vna_transmision") and not self.is_attenuator())
+        self.cable_box.setVisible(algorithm in ("vna_2_puertos", "vna_transmision") and not self.is_attenuator() and not self.is_jig())
         self.cable_tolerances.set_reflection(algorithm == "vna_2_puertos")
         spec = None
         if equipment is not None:
@@ -693,6 +780,45 @@ class ProcedureEditor(QWidget):
         if self.attenuator_delay.isChecked():
             data[DELAY_KEY] = True
         return data
+
+    def probe_values(self) -> dict[str, Any]:
+        """``criterios_sonda`` of the template: the tolerance, the factor and the direction Rev (0.21)."""
+        data: dict[str, Any] = {PROBE_FACTOR_KEY: self.probe_factor.currentData() or "V/I", PROBE_REV_KEY: self.probe_rev.isChecked()}
+        if self.probe_tolerance.value() > 0:
+            data[PROBE_TOLERANCE_KEY] = round(self.probe_tolerance.value(), 4)
+        return data
+
+    def jig_values(self) -> dict[str, Any]:
+        """``criterios_jig`` of the template: its additional tolerances (0.21)."""
+        tolerances = {key: round(box.value(), 4) for key, box in self.jig_tolerances.items() if box.value() > 0}
+        return {TOLERANCES_KEY: tolerances} if tolerances else {}
+
+    def _show_probe_criteria(self, equipment) -> None:
+        """The criteria that result with the EUT: the nominal curve of the probe and the tolerance."""
+        self.probe_card.setVisible(self.is_probe())
+        if not self.is_probe():
+            return
+        if equipment is None:
+            self.probe_info.setText("Elija un EUT para ver los criterios que resultan.")
+            return
+        procedure = SimpleNamespace(probe_criteria=self.probe_values())
+        spec = probe_specification(self.library, procedure, equipment)
+        lines = "".join(f"<br>· <b>{html.escape(name)}:</b> {html.escape(', '.join(items))}" for name, items in spec.criteria_lines())
+        problems = "".join(f"<br><span style='color:{style.WARNING.name()}'>{html.escape(p)}</span>" for p in spec.problems)
+        own = " (la propia de la sonda)" if spec.tolerance_origin == "equipo" else ""
+        self.probe_info.setText("Criterios con el EUT " + html.escape(equipment.id) + own + ":" + lines + problems)
+
+    def _show_jig_criteria(self, equipment) -> None:
+        """The criteria that result with the EUT: the specification of the JIG and the tolerances of the template."""
+        self.jig_card.setVisible(self.is_jig())
+        if not self.is_jig():
+            return
+        if equipment is None:
+            self.jig_info.setText("Elija un EUT para ver los criterios que resultan.")
+            return
+        spec = jig_values(self.library, equipment, self.jig_values())
+        lines = "".join(f"<br>· <b>{html.escape(name)}:</b> {html.escape('; '.join(items))}" for name, items in spec.criteria_lines())
+        self.jig_info.setText(("Criterios con el EUT " + html.escape(equipment.id) + ":" + lines) if lines else "Sin criterios: el modelo del EUT no da especificación")
 
     def _show_attenuator_criteria(self, equipment) -> None:
         """The criteria that result with the EUT: its specification by bands and the tolerances of the template."""
@@ -856,6 +982,18 @@ class ProcedureEditor(QWidget):
         self.attenuator_delay.blockSignals(True)
         self.attenuator_delay.setChecked(delay_characterized(procedure.attenuator_criteria))
         self.attenuator_delay.blockSignals(False)
+        tolerance, factor, rev = probe_criteria(procedure.probe_criteria)
+        for widget, setter in ((self.probe_tolerance, lambda: self.probe_tolerance.setValue(tolerance or 0.0)),
+                               (self.probe_factor, lambda: self.probe_factor.setCurrentIndex(max(self.probe_factor.findData(factor), 0))),
+                               (self.probe_rev, lambda: self.probe_rev.setChecked(rev))):
+            widget.blockSignals(True)
+            setter()
+            widget.blockSignals(False)
+        tolerances = jig_tolerances(procedure.jig_criteria)
+        for key, box in self.jig_tolerances.items():
+            box.blockSignals(True)
+            box.setValue(tolerances.get(key, 0.0))
+            box.blockSignals(False)
         # the wanted group, setup and EUT are kept as current data while the lists are filled
         for combo, value in ((self.group, procedure.group_id), (self.setup, procedure.setup_id), (self.eut, procedure.eut_id)):
             combo.blockSignals(True)
@@ -951,6 +1089,8 @@ class ProcedureEditor(QWidget):
             "rango_ensayo": self._test_range(),
             "criterios_acoplador": self.coupler_values() if self.algorithm.currentData() == "vna_acoplador" else {},
             "criterios_atenuador": self.attenuator_values() if self.is_attenuator() else {},
+            "criterios_sonda": self.probe_values() if self.is_probe() else {},
+            "criterios_jig": self.jig_values() if self.is_jig() else {},
             "hardware_setup": self.setup.currentData(),
             "eut": self.eut.currentData(),
             "puertos_eut": self.eut_port_values() if self.algorithm.currentData() != "vna_acoplador" else [],

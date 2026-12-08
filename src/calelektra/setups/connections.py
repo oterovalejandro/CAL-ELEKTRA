@@ -109,7 +109,7 @@ def effective_connections(
         others = [(endpoint, c) for endpoint, c in others if endpoint.role != role_key]
         if not template.roles[role_key].required and len(others) == 2:
             (first, c1), (second, c2) = others
-            kind = "radiado" if "radiado" in (c1.kind, c2.kind) else "coaxial"
+            kind = next((k for k in ("radiado", "sonda") if k in (c1.kind, c2.kind)), "coaxial")
             connections.append(EffectiveConnection(first, second, kind, c1.bridged + (role_key,) + c2.bridged))
     return connections
 
@@ -152,6 +152,9 @@ def check_connections(
                 continue
             if connection.kind == "radiado":
                 add(None, "acoplamiento radiado")
+                continue
+            if connection.kind == "sonda":
+                add(None, "sonda alrededor del conductor del JIG")
                 continue
             if a.connector is None or b.connector is None:
                 add(Severity.INFO, "sin datos de conector: no se comprueba")

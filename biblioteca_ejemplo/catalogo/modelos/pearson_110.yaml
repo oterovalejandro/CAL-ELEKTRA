@@ -1,0 +1,28 @@
+# Sonda de corriente Pearson Electronics 110 (Wideband Current Monitor). Hoja de datos del fabricante:
+# sensibilidad 0,1 V/A +1/−0 % (sobre alta impedancia; en 50 Ω la salida es la mitad), resistencia de salida
+# 50 Ω, corriente de pico 5000 A, corriente eficaz 65 A, producto I·t 0,5 A·s máx. (0,2 A·s típico sin
+# polarización), caída 0,8 %/ms, tiempo de subida útil 20 ns, frecuencias de corte (−3 dB) de 1 Hz y 20 MHz
+# (aproximadas), salida BNC (UG-290A/U). Ventana de 2,1 in según los distribuidores.
+formato: calelektra/modelo@0.3
+id: pearson_110
+categoria: sonda_corriente
+grupo: sondas_jig_nnff_bnc
+fabricante: Pearson
+modelo: "110"
+denominacion: Sonda de corriente 20 MHz
+campos:
+  rango_frecuencia: [1 Hz, 20 MHz]
+  relacion_v_i_nominal: 0.1
+  carga_relacion_v_i: alta impedancia
+  tolerancia_v_i_inferior_pct: 0
+  tolerancia_v_i_superior_pct: 1
+  frecuencia_corte_inferior: 1 Hz
+  frecuencia_corte_superior: 20 MHz
+  resistencia_salida_ohm: 50
+  corriente_pico_max_a: 5000
+  corriente_rms_max_a: 65
+  producto_it_max_as: 0.5
+  caida_pct_ms: 0.8
+  tiempo_subida_ns: 20
+  diametro_ventana_mm: 53
+  conector_salida: { familia: BNC, genero: hembra }

@@ -1,0 +1,9 @@
+# Sonda de corriente (ejemplo, referencia ficticia): Pearson 101.
+formato: calelektra/eut@0.3
+referencia: LE9602.001
+denominacion: Sonda de corriente 4 MHz
+fabricante: Pearson
+modelo: "101"
+numero_serie: EJEMPLO-9602
+grupo: sondas_jig_nnff_bnc
+modelo_catalogo: pearson_101

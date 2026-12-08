@@ -5,9 +5,11 @@
 Works on a temporary copy of the example library and first launches the
 example test templates in folders, so the dashboard and the test explorer
 have data. The LISN template uses the E5061B, whose certificate expired on
-2026-07-30: it is launched on a day when the calibration was valid. A
-synthetic workbook of the TPH probe gives the ambient conditions of all the
-tests but one, whose uncertainty stays pending.
+2026-07-30: it is launched on a day when the calibration was valid. The
+current probes (0.21) also use it, with the JIG calibrated after that date:
+in the copy its calibration is renewed. A synthetic workbook of the TPH probe
+gives the ambient conditions of all the tests but one, whose uncertainty
+stays pending.
 """
 
 from __future__ import annotations
@@ -423,6 +425,51 @@ def attenuator_captures_20(window: MainWindow, library: Library, out: Path) -> N
     scroll.verticalScrollBar().setValue(0)
 
 
+def probe_captures(window: MainWindow, library: Library, out: Path, operators: dict, client: Path) -> None:
+    """0.21 (docs/22): the setup of a current probe with the probe inside its JIG, the criteria of its test template,
+    the group of probes with its reference JIG, the requests of the JIG alone and of the probe with their pictures, and
+    the charts and the tables of its test."""
+    size = window.size()
+    window.resize(1920, size.height())  # the whole setup at a readable zoom: the JIG, its load and the probe output
+    window.show_section("setups")
+    setup = window.open_setup("sonda_jig_nnff_bnc")
+    QApplication.processEvents()
+    setup.diagram.fit()
+    grab(window, out / "90_setup_sonda_jig.png")
+    window.resize(size)
+    window.show_section("procedimientos")
+    view = window.procedures_view
+    view.reload(select="sonda_bergoz_fct")
+    editor = view.editor
+    editor.refresh_check()
+    scroll = editor.parentWidget().parentWidget()
+    _scroll_to(editor.probe_card, scroll)
+    grab(window, out / "91_plantilla_sonda.png")
+    scroll.verticalScrollBar().setValue(0)
+    group = GroupDialog(library, library.groups["sondas_jig_nnff_bnc"], parent=window)
+    group.show()
+    grab(group, out / "92_grupo_sondas.png")
+    group.close()
+    test = window._add_test_window(
+        TestWindow(library, library.procedures["sonda_pearson_110"], client, "Sonda Pearson 110 LE9601.001 (recalibración)", "Demo", automatic=True)
+    )
+    requests = operators["sonda_pearson_110"].requests
+    for request, name in (
+        (next(r for r in requests if r.step == "jig"), "94_peticion_jig.png"),
+        (next(r for r in requests if r.step == "medida"), "95_peticion_sonda.png"),
+    ):
+        prompt = PromptDialog(request, window, test.prompt_picture(request))
+        prompt.show()
+        grab(prompt, out / name)
+        prompt.close()
+    record = next(r for r in library.tests() if r.template_id == "sonda_bergoz_fct")
+    probe = window._add_test_window(TestWindow(library, record=record))
+    probe.tabs.setCurrentWidget(probe.plots)
+    grab(window, out / "96_sonda_graficas.png")
+    probe.tabs.setCurrentWidget(probe.report_tables)
+    grab(window, out / "97_sonda_tablas.png")
+
+
 def main() -> None:
     out = Path(sys.argv[1] if len(sys.argv) > 1 else "capturas")
     out.mkdir(parents=True, exist_ok=True)
@@ -434,6 +481,9 @@ def main() -> None:
     kit = library.equipment["KIT-N-01"]  # «caduca pronto» in the example: keep it so whatever the date
     kit.calibration.due = date.today() + timedelta(days=20)
     library.save_equipment(kit)
+    low_frequency = library.equipment["VNA-BF-01"]  # the E5061B, for the current probes and their JIG (0.21)
+    low_frequency.calibration.due = date.today() + timedelta(days=365)
+    library.save_equipment(low_frequency)
     client = library.tests_folder / "2026" / "Cliente ACME"
     lisn = None
     records = []
@@ -451,6 +501,9 @@ def main() -> None:
         (client, "Cable SUCOFLEX 526S LE2333.001", "cable_sucoflex_526s", None),
         (client, "Atenuador VAT-20A+ LE9401.001", "atenuador_vat_20a", None),
         (client, "Atenuador BW-S20W2+ LE9402.001", "atenuador_bw_s20w2", None),
+        (client, "Sonda Pearson 110 LE9601.001", "sonda_pearson_110", None),
+        (client, "Sonda Bergoz FCT-055-0.5 LE9603.001", "sonda_bergoz_fct", None),
+        (client, "JIG NN-FF 1 GHz LE9501.001", "jig_nnff_1ghz", None),
     ):
         operators[template] = AutoOperator()
         result = ProcedureRunner(
@@ -723,6 +776,7 @@ def main() -> None:
     kit_captures(library, window, out)
     attenuator_captures(window, library, out)
     attenuator_captures_20(window, library, out)
+    probe_captures(window, library, out, operators, client)
     coupler_captures(window, library, out)  # the last: it makes the coupler of the example fail
     window.close()
     shutil.rmtree(work.parent, ignore_errors=True)

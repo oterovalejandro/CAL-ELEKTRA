@@ -59,14 +59,34 @@ ATTENUATOR_PARAMETERS: dict[str, tuple[str, tuple[str, ...]]] = {  # 0.19: the t
     "atenuacion_rev": ("Atenuación Rev", ("1", "2")),
     "retardo": ("Retardo de grupo", ("1", "2")),
 }
+PROBE_PARAMETERS: dict[str, tuple[str, tuple[str, ...]]] = {  # 0.21: a current probe (its factor follows its insertion loss)
+    "perdida_fwd": ("Pérdida de inserción y factor Fwd", ()),
+    "perdida_rev": ("Pérdida de inserción y factor Rev", ()),
+}
+JIG_PARAMETERS: dict[str, tuple[str, tuple[str, ...]]] = {  # 0.21: a JIG of calibration of current probes
+    "vswr_fwd": ("VSWR del puerto 1 (Fwd)", ("1",)),
+    "vswr_rev": ("VSWR del puerto 2 (Rev)", ("2",)),
+    "perdida_fwd": ("Pérdida de inserción Fwd", ("1", "2")),
+    "perdida_rev": ("Pérdida de inserción Rev", ("1", "2")),
+}
 ATTENUATOR = "atenuador"  # the key of the tables of an attenuator: a 2-port test of the category «atenuador»
-PARAMETERS = {"vna_acoplador": COUPLER_PARAMETERS, "vna_2_puertos": CABLE_PARAMETERS, ATTENUATOR: ATTENUATOR_PARAMETERS}
-PORTS = {"vna_acoplador": ("In", "Out", "Coupl. Fwd", "Coupl. Rev"), "vna_2_puertos": ("1", "2"), ATTENUATOR: ("1", "2")}
+PROBE = "vna_sonda_corriente"  # a current probe in its JIG (its algorithm)
+JIG = "jig"  # a 2-port test of a JIG
+PARAMETERS = {
+    "vna_acoplador": COUPLER_PARAMETERS, "vna_2_puertos": CABLE_PARAMETERS, ATTENUATOR: ATTENUATOR_PARAMETERS,
+    PROBE: PROBE_PARAMETERS, JIG: JIG_PARAMETERS,
+}  # fmt: skip
+PORTS = {"vna_acoplador": ("In", "Out", "Coupl. Fwd", "Coupl. Rev"), "vna_2_puertos": ("1", "2"), ATTENUATOR: ("1", "2"), PROBE: (), JIG: ("1", "2")}
 
 
 def limitation_key(record) -> str | None:
-    """The key of the parameters and ports of a test: its algorithm, or «atenuador» for an attenuator (0.19)."""
-    return ATTENUATOR if getattr(record, "is_attenuator", False) else record.algorithm
+    """The key of the parameters and ports of a test: its algorithm, «atenuador» for an attenuator (0.19), «jig» for a
+    JIG (0.21)."""
+    if getattr(record, "is_attenuator", False):
+        return ATTENUATOR
+    if getattr(record, "is_jig", False):
+        return JIG
+    return record.algorithm
 
 
 def _frequency(value: Any) -> float:
@@ -278,9 +298,49 @@ def _attenuator_data(record):
     return frequencies, attenuator_traces(frequencies, s, uncertainty), spec
 
 
+def _probe_data(record):
+    """(frequencies, traces, specification) of a test of a current probe; None without its specification."""
+    from calelektra.procedures.probe import ProbeSpecification, probe_traces
+    from calelektra.procedures.report import _measurement
+
+    spec = ProbeSpecification.from_record(record.probe_specification)
+    if spec is None or not spec.evaluable:
+        return None
+    frequencies, s, uncertainty = _measurement(record)
+    return frequencies, probe_traces(frequencies, s, spec, uncertainty), spec
+
+
+def _jig_data(record):
+    """(frequencies, traces, specification) of a test of a JIG; None without its specification."""
+    from calelektra.procedures.jig import JigSpecification, jig_traces
+    from calelektra.procedures.report import _measurement
+
+    spec = JigSpecification.from_record(record.jig_specification)
+    if spec is None:
+        return None
+    frequencies, s, uncertainty = _measurement(record)
+    return frequencies, jig_traces(frequencies, s, uncertainty), spec
+
+
 def limitation_proposals(record) -> list[UsageLimitation]:
     """The limitations that would cover the failures of a test (``ReportError`` if its measurements cannot be read)."""
     algorithm = record.algorithm
+    if getattr(record, "is_probe", False):
+        from calelektra.procedures.probe import probe_failures
+
+        data = _probe_data(record)
+        if data is None:
+            return []
+        frequencies, traces, spec = data
+        return proposals(PROBE, frequencies, probe_failures(frequencies, traces, spec), spec.inside(frequencies))
+    if getattr(record, "is_jig", False):
+        from calelektra.procedures.jig import jig_failures
+
+        data = _jig_data(record)
+        if data is None:
+            return []
+        frequencies, traces, spec = data
+        return proposals(JIG, frequencies, jig_failures(frequencies, traces, spec), spec.inside(frequencies))
     if getattr(record, "is_attenuator", False):
         from calelektra.procedures.attenuator import attenuator_failures
 
@@ -321,7 +381,23 @@ def apply_limitations(library, record, limitations: list[UsageLimitation]) -> st
             raise ValueError(f"{limitation.short(key)}: {problem}")
     record.limitations = [limitation.to_yaml() for limitation in limitations]
     verdict = record.verdict
-    if key == ATTENUATOR and record.attenuator_specification:
+    if key in (PROBE, JIG) and (record.probe_specification or record.jig_specification):
+        from calelektra.procedures.coupler import coupler_verdict
+
+        data = _probe_data(record) if key == PROBE else _jig_data(record)
+        if data is not None:
+            frequencies, traces, spec = data
+            excluded = excluded_points(frequencies, limitations, PARAMETERS[key])
+            if key == PROBE:
+                from calelektra.procedures.probe import evaluate_probe
+
+                record.spec_results = evaluate_probe(frequencies, traces, spec, excluded)
+            else:
+                from calelektra.procedures.jig import evaluate_jig
+
+                record.spec_results = evaluate_jig(frequencies, traces, spec, excluded)
+            verdict = coupler_verdict(record.spec_results)
+    elif key == ATTENUATOR and record.attenuator_specification:
         from calelektra.procedures.attenuator import evaluate_attenuator
         from calelektra.procedures.coupler import coupler_verdict
 

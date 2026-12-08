@@ -18,6 +18,8 @@ from calelektra.gui.plots import CouplerPlots, SParameterPlot
 from calelektra.instruments.factory import is_simulated
 from calelektra.procedures.ambient import AmbientError
 from calelektra.procedures.attenuator import AttenuatorSpecification
+from calelektra.procedures.jig import JigSpecification
+from calelektra.procedures.probe import ProbeSpecification
 from calelektra.procedures.cable_specs import CableSpecification
 from calelektra.procedures.coupler import CouplerSpecification
 from calelektra.procedures.engine import RunPlan
@@ -369,6 +371,12 @@ def record_spec_curves(record: TestRecord) -> list[SpecCurve]:
     attenuator = AttenuatorSpecification.from_record(record.attenuator_specification)  # an attenuator (0.19)
     if attenuator is not None:
         curves += attenuator.curves(TRACES["vna_2_puertos"])
+    probe = ProbeSpecification.from_record(record.probe_specification)  # a current probe (0.21): its window of IL
+    if probe is not None:
+        curves += probe.curves(TRACES["vna_sonda_corriente"])
+    jig = JigSpecification.from_record(record.jig_specification) if record.is_jig else None  # a JIG: its VSWR and IL
+    if jig is not None:
+        curves += jig.curves(TRACES["vna_2_puertos"])
     if record.folder is None:
         return curves
     for item in record.specifications:
@@ -398,6 +406,10 @@ def show_plan_specifications(plot: SParameterPlot | CouplerPlots, plan: RunPlan)
             curves += plan.cable_spec.curves(plan.procedure.traces)
         if plan.attenuator_spec is not None:
             curves += plan.attenuator_spec.curves(plan.procedure.traces)
+        if plan.probe_spec is not None:
+            curves += plan.probe_spec.curves(plan.procedure.traces)
+        if plan.is_jig and plan.jig_spec is not None:
+            curves += plan.jig_spec.curves(plan.procedure.traces)
         plot.set_limits(curves)
 
 

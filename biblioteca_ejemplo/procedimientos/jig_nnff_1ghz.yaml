@@ -1,0 +1,37 @@
+# Plantilla de ensayo: calibración del JIG ATN NN-FF 1 GHz (LE9501.001) con el VNA de baja frecuencia, en su rango
+# de uso de 200 Hz a 300 MHz: VSWR de sus dos puertos (y la pérdida de inserción de su thru) frente a la
+# especificación de su modelo. Con el hardware setup de un cable; certificado del JIG.
+formato: calelektra/procedimiento@0.3
+id: jig_nnff_1ghz
+nombre: JIG de calibración NN-FF 1 GHz → certificado
+version: "1.0"
+estado: borrador
+descripcion: >
+  Calibración TOSM o UOSM de los planos, medida de los parámetros S del JIG, VSWR Fwd y Rev y pérdida de
+  inserción frente a la especificación del modelo, y certificado de calibración.
+algoritmo: vna_2_puertos
+grupo: jigs_n_1ghz
+hardware_setup: jig_N_VNA-BF
+eut: LE9501.001
+rango_ensayo: [200 Hz, 300 MHz]
+barrido:
+  potencia_dbm: 0
+  ifbw: 100 Hz
+  promedios: 1
+  suavizado_activo: true
+calibracion:
+  metodo: automatico
+verificacion:
+  activa: true
+  tolerancia_s21_db: 0.1
+  s11_max_db: -30
+informe:
+  procedimiento: ATN-Q-IO-22-167
+  intervalo: Bienal
+  frecuencias: 21
+  sonda_ambiental: TPH-01
+exportacion:
+  formato: RI
+  unidad_frecuencia: HZ
+  nombre_fichero: "{dut}_{fecha}"
+  csv: true

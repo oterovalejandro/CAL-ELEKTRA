@@ -32,7 +32,7 @@ roles:
     cardinalidad: "0..1"
     descripcion: Opcional. Sin kit asignado se usa el kit seleccionado en el VNA (no queda registrado).
   dut:
-    categoria: [cable_coaxial, adaptador, path, atenuador]   # 0.19: también los atenuadores
+    categoria: [cable_coaxial, adaptador, path, atenuador, jig]   # 0.19: también los atenuadores; 0.21, los JIG
     etiqueta: DUT
     es_dut: true
     requiere_datos_s: false

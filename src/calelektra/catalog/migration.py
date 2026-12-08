@@ -519,3 +519,58 @@ def _attenuator_fields_0_20(fields: dict[str, Any]) -> list[str]:
     if (low not in (None, "") or high not in (None, "")) and not changes:
         changes.append("sin la atenuación mínima y máxima (sin nominal: hay que dar la nominal y sus tolerancias)")
     return changes
+
+
+# ── 0.21: current probes and their JIG (docs/22) ────────────────────────────
+PROBE_BACKUP_FOLDER = "copia_antes_de_0.21"
+PROBE_CATEGORIES = ("jig", "sonda_corriente")
+PROBE_SETUP_TEMPLATE = "sonda_corriente_jig"
+PROBE_REPORTS = ("informes/certificado_sonda_corriente.docx", "informes/certificado_jig.docx")
+
+
+def migrate_current_probes(root: str | Path, example: str | Path | None = None) -> list[str]:
+    """Add the current probes and their JIG to a library of before 0.21 (``docs/22``): the categories «jig» and
+    «sonda_corriente», the setup template of a probe in its JIG and the Word templates of their certificates of the
+    example library, and «jig» in the DUT of the setup template of 2 ports (``camino_rf_2p_s``: the calibration of a
+    JIG). What it changes is copied before to ``copia_antes_de_0.21/``; nothing twice. The groups (of probes: by
+    reference JIG and connector), the models, the JIG of the inventory, the setups and the test templates are made
+    later in the program."""
+    root = Path(root)
+    if example is None:
+        from calelektra.gui.app import EXAMPLE_LIBRARY
+
+        example = EXAMPLE_LIBRARY
+    example = Path(example)
+    done: list[str] = []
+    for name in PROBE_CATEGORIES:
+        target = root / "catalogo" / "categorias" / f"{name}.yaml"
+        if not target.is_file():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(example / "catalogo" / "categorias" / f"{name}.yaml", target)
+            done.append(f"{target.relative_to(root)}: categoría «{'JIG de calibración' if name == 'jig' else 'Sonda de corriente'}»")
+    template = root / "hardware_setups" / "plantillas" / f"{PROBE_SETUP_TEMPLATE}.yaml"
+    if not template.is_file():
+        template.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(example / "hardware_setups" / "plantillas" / f"{PROBE_SETUP_TEMPLATE}.yaml", template)
+        done.append(f"{template.relative_to(root)}: plantilla de setup de una sonda en su JIG")
+    for report in PROBE_REPORTS:
+        target = root / report
+        if not target.is_file() and (example / report).is_file():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(example / report, target)
+            done.append(f"{target.relative_to(root)}: plantilla del certificado")
+    path = root / "hardware_setups" / "plantillas" / "camino_rf_2p_s.yaml"
+    if path.is_file():
+        data = _load(path)
+        role = (data.get("roles") or {}).get("dut") or {}
+        categories = role.get("categoria")
+        categories = [categories] if isinstance(categories, str) else list(categories or [])
+        if categories and "jig" not in categories:
+            target = root / PROBE_BACKUP_FOLDER / path.relative_to(root)
+            if not target.exists():
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(path, target)
+            role["categoria"] = categories + ["jig"]
+            dump_yaml(data, path, header="Migrado a 0.21: los JIG de calibración de sondas, con el hardware setup de un cable")
+            done.append(f"{path.relative_to(root)}: JIG en el DUT")
+    return done

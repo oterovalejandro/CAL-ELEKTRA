@@ -205,7 +205,12 @@ def coupler_figure(
         axes.set_xscale(scale)
         unit = "º" if index == 1 else ("dB" if "(dB)" in name else ("ns" if "(ns)" in name else ""))
         axes.plot(f, y, label=label, **TRACE)
-        if _finite(u):
+        if isinstance(u, tuple):  # asymmetric (U+, U−): the linear factor of a current probe (0.21)
+            plus, minus = (np.asarray(part, dtype=float) for part in u)
+            if _finite(plus):
+                mean = _mean(plus, mask)
+                axes.fill_between(f, y - minus, y + plus, label=f"u_exp +{mean:.3g}", **BAND)
+        elif _finite(u):
             u = np.asarray(u, dtype=float)
             mean = _mean(u, mask)
             axes.fill_between(f, y - u, y + u, label=f"u_exp({unit}) ±{mean:.3f}" if unit else f"u_exp ±{mean:.3f}", **BAND)

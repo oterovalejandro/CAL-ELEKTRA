@@ -1,0 +1,5 @@
+# Adaptador N(h)–SMA(m): la salida SMA de una sonda de corriente en el plano N macho de PR2
+formato: calelektra/equipo@0.3
+id: ADP-NSMA-01
+modelo: adaptador_n_sma
+estado: en_servicio

@@ -1,0 +1,19 @@
+# Sondas de corriente con salida SMA en el JIG ATN NN-FF 1 GHz: el mismo banco que el de las de salida BNC, con
+# el adaptador N (h) – SMA (m) en la salida de la sonda.
+formato: calelektra/setup@0.4
+id: sonda_jig_nnff_sma
+nombre: Sondas de corriente SMA en el JIG NN-FF 1 GHz (VNA de baja frecuencia)
+plantilla: sonda_corriente_jig
+rango_requerido: [5 Hz, 1 GHz]
+frecuencias:
+  modo: logaritmico
+  puntos: 401
+caminos:
+  P1: [CAB-PT-BF-01, ADP-NN-01]
+  P2: [CAB-PT-BF-02, ADP-NN-02]
+transiciones:
+  Salida: [ADP-NSMA-01]
+asignaciones:
+  vna: VNA-BF-01
+  kit_cal: KIT-N-01
+  jig: JIG-01

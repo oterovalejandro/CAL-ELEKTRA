@@ -76,6 +76,8 @@ class TestRecord(BaseModel):
     nominal_values: dict[str, Any] = Field(default_factory=dict, alias="valores_nominales")  # of a coupler, as used
     cable_specification: dict[str, Any] = Field(default_factory=dict, alias="especificacion_cable")  # cable by formula, as used
     attenuator_specification: dict[str, Any] = Field(default_factory=dict, alias="especificacion_atenuador")  # as used (0.19)
+    probe_specification: dict[str, Any] = Field(default_factory=dict, alias="especificacion_sonda")  # a current probe (0.21)
+    jig_specification: dict[str, Any] = Field(default_factory=dict, alias="especificacion_jig")  # a JIG: its own or the one of a probe test
     conditions: dict[str, Any] = Field(default_factory=dict, alias="condiciones")  # ambient temperature…
     uncertainty: dict[str, Any] = Field(default_factory=dict, alias="incertidumbre")  # file, k and summary per trace
     results: dict[str, Any] = Field(default_factory=dict, alias="resultados")
@@ -125,6 +127,16 @@ class TestRecord(BaseModel):
     def is_attenuator(self) -> bool:
         """A 2-port test of an attenuator (0.19): its EUT is of the category «atenuador»."""
         return self.algorithm == "vna_2_puertos" and (self.dut.get("categoria") == "atenuador" or bool(self.attenuator_specification))
+
+    @property
+    def is_probe(self) -> bool:
+        """A test of a current probe in its JIG (0.21)."""
+        return self.algorithm == "vna_sonda_corriente"
+
+    @property
+    def is_jig(self) -> bool:
+        """A 2-port test of a JIG of calibration of current probes (0.21): its EUT is of the category «jig»."""
+        return self.algorithm == "vna_2_puertos" and (self.dut.get("categoria") == "jig" or bool(self.jig_specification))
 
     def launched_template(self) -> ProcedureTemplate | None:
         """The test template as it was launched (``None`` if the record does not keep it)."""

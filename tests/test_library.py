@@ -10,7 +10,7 @@ def test_example_library_loads_cleanly(library: Library):
     assert {"vna", "cable_coaxial", "antena", "posicionador"} <= set(library.categories)
     assert not {"cable", "cable_medida"} & set(library.categories)  # the categories before 0.15
     assert "rs_znb43" in library.models
-    assert set(library.templates) == {"camino_rf_2p_s", "camino_rf_2p_s21", "impedancia_1p", "acoplador_4p", "sac_nsa", "sac_svswr"}
+    assert set(library.templates) == {"camino_rf_2p_s", "camino_rf_2p_s21", "impedancia_1p", "acoplador_4p", "sac_nsa", "sac_svswr", "sonda_corriente_jig"}
     assert {"cable_292_mascara", "cable_292_insertable", "cable_coaxial_n", "lisn_cispr16"} <= set(library.procedures)
     assert {"transmision_coaxial_n", "acoplador_2_18ghz_20db"} <= set(library.procedures)
     assert library.procedures["cable_292_mascara"].setup_id == "cable_vna_292"  # a test template calls a hardware setup…

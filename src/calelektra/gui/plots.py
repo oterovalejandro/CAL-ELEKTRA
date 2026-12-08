@@ -449,7 +449,14 @@ class SParameterPlot(QWidget):
             return shown_vswr(np.abs(values), u[0] if u is not None else None, self.fixed_smoothing)
         if mode in ("vswr_db", "db"):
             y = _db(values)
-            return y, ((y - u[0], y + u[0]) if u is not None else None)
+            if u is None:
+                return y, None
+            low, high = y - u[0], y + u[0]
+            if _is_reflection(parameter):  # cut where |Γ| would reach 1, as in VSWR: a tiny reflection has a U of thousands of dB
+                with np.errstate(invalid="ignore"):
+                    high = np.where(high < 0, high, np.nan)
+                low = np.where(np.isfinite(high), low, np.nan)
+            return y, (low, high)
         if mode == "fase":
             y = np.degrees(np.angle(values))
             return y, ((y - u[1], y + u[1]) if u is not None else None)

@@ -346,6 +346,8 @@ class ExpandedSetup:
     dut_ports: list[str] = field(default_factory=list)  # DUT ports measured on P1, P2… (``dut.#1``…)
     other_issues: list[Issue] = field(default_factory=list)
     terminations: list[Termination] = field(default_factory=list)  # the free ports of the DUT on the kit loads
+    # transitions between a port of the DUT and its plane, from the DUT (``dut.port`` → elements; 0.21)
+    port_transitions: dict[str, list[PathElement]] = field(default_factory=dict)
 
     @property
     def issues(self) -> list[Issue]:
@@ -413,10 +415,36 @@ def expand(
 
     terminations, transition_roles, transition_issues = _terminations(template, setup, library, dut_role, dut, ports, endpoint)
     roles.update(transition_roles)
+    # transitions of a port of the DUT towards its plane (the adapter of the output of a current probe, 0.21)
+    terminated = {termination.endpoint for termination in terminations}
+    plane_paths = {path.end_endpoint: path for path in paths}
+    towards: dict[str, Connector | None] = {}  # port of the DUT → the connector of the plane it goes to
+    for state in template.connection_states.values():
+        for c in state.connections:
+            a, b = endpoint(c.a), endpoint(c.b)
+            for own, other in ((a, b), (b, a)):
+                role, _, port = own.partition(".")
+                if role == dut_role and other in plane_paths:
+                    towards.setdefault(port, plane_paths[other].end_connector)
+    to_planes, plane_roles, plane_issues = _port_transitions(template, setup, library, dut_role, dut, ports, terminated, towards)
+    roles.update(plane_roles)
+    plane_ends = set(ends.values())
     states = {}
     for name, state in template.connection_states.items():
         connections = [Connection(a=a, b=b) for a, b in chains]
-        connections += [Connection(a=endpoint(c.a), b=endpoint(c.b), kind=c.kind) for c in state.connections]
+        for c in state.connections:
+            a, b = endpoint(c.a), endpoint(c.b)
+            own = a if a in to_planes and b in plane_ends else (b if b in to_planes and a in plane_ends else None)
+            if own is None:
+                connections.append(Connection(a=a, b=b, kind=c.kind))
+                continue
+            previous = own
+            for element in to_planes[own]:  # the port of the DUT, its transitions, the plane
+                if element.vna_side is None or element.dut_side is None:
+                    break
+                connections.append(Connection(a=previous, b=f"{element.role}.{element.vna_side}"))
+                previous = f"{element.role}.{element.dut_side}"
+            connections.append(Connection(a=previous, b=b if own == a else a))
         if template.terminations is not None and name == template.terminations.state:
             connections += [Connection(a=a, b=b) for termination in terminations for a, b in _termination_chain(termination)]
         states[name] = ConnectionState(description=state.description, connections=connections)
@@ -431,16 +459,24 @@ def expand(
     for termination in terminations:
         for element in termination.elements:
             expanded_setup.assignments[element.role] = element.equipment_id
+    for elements in to_planes.values():
+        for element in elements:
+            expanded_setup.assignments[element.role] = element.equipment_id
     unknown = [
         Issue(Severity.WARNING, "camino.desconocido", f"La plantilla no tiene el camino «{key}»; sus equipos se ignoran")
         for key in setup.paths
         if key not in template.paths
     ]
-    if setup.transitions and template.terminations is None:
+    used = {termination.port for termination in terminations} | {own.partition(".")[2] for own in to_planes}
+    if setup.transitions and template.terminations is None and not to_planes:
         unknown.append(
             Issue(Severity.WARNING, "terminacion.desconocida", "La plantilla no deja puertos libres en las cargas del kit: las transiciones se ignoran")
         )
-    return ExpandedSetup(expanded_template, expanded_setup, paths, ports, unknown + transition_issues, terminations)
+    elif dut is not None:
+        for port in setup.transitions:
+            if port not in used and port in ports:
+                unknown.append(Issue(Severity.WARNING, "terminacion.desconocida", f"Las transiciones del puerto «{port}» no se usan en las medidas"))
+    return ExpandedSetup(expanded_template, expanded_setup, paths, ports, unknown + transition_issues + plane_issues, terminations, to_planes)
 
 
 def _terminations(
@@ -458,9 +494,14 @@ def _terminations(
     for text in definition.ports:
         resolved = endpoint(text)
         role, _, port = resolved.partition(".")
-        if role != dut_role or not port or port.startswith("#"):
+        if not port or port.startswith("#") or role not in template.roles:
             continue  # the DUT has fewer ports
-        connector = library.port_connector(dut, port) if dut is not None else None
+        if role == dut_role:
+            owner = dut
+        else:  # a port of another equipment: the output of the JIG of a current probe (0.21)
+            ids = setup.ids_for(role)
+            owner = library.unit(ids[0]) if ids else None
+        connector = library.port_connector(owner, port) if owner is not None else None
         termination = Termination(port, resolved, connector, kit=kit)
         holder = ResolvedPath(
             transition_place(port, 0)[:-2],
@@ -482,6 +523,82 @@ def _terminations(
         issues.extend(holder.issues)
         found.append(termination)
     return found, roles, issues
+
+
+def _port_transitions(
+    template: SetupTemplate,
+    setup: ConfiguredSetup,
+    library: Library,
+    dut_role: str | None,
+    dut: Equipment | None,
+    ports: list[str],
+    terminated: set[str],
+    towards: dict[str, Connector | None] | None = None,
+) -> tuple[dict[str, list[PathElement]], dict[str, Role], list[Issue]]:
+    """The transitions of the setup on the ports of the DUT that go to a plane (not to a load of the kit), from the DUT:
+    the adapter between the BNC output of a current probe and the N plane of PR2 (0.21). ``dut.port`` → its elements.
+    Without the DUT (the setup alone, in its editor) they are oriented from the plane they go to (``towards``: port →
+    the connector of that plane)."""
+    if dut_role is None or not setup.transitions:
+        return {}, {}, []
+    categories = list(template.terminations.categories) if template.terminations is not None else ["adaptador"]
+    found: dict[str, list[PathElement]] = {}
+    roles: dict[str, Role] = {}
+    issues: list[Issue] = []
+    for port in ports:
+        items = setup.transitions.get(port, [])
+        own = f"{dut_role}.{port}"
+        if not items or own in terminated:
+            continue
+        plane = (towards or {}).get(port)
+        if dut is None and plane is None:
+            continue
+        connector = library.port_connector(dut, port) if dut is not None else None
+        holder = ResolvedPath(
+            transition_place(port, 0)[:-2], PathDefinition(categories=categories, label=f"Transición de {port}"), 0, None, connector
+        )
+        if dut is None:
+            elements = _from_plane(holder, items, plane, library)
+        else:
+            previous = connector
+            elements = []
+            for index, item in enumerate(items, start=1):
+                element = _resolve_element(holder, index, item.equipment, item.reversed, previous, library)
+                elements.append(element)
+                previous = element.dut_connector
+        for index, element in enumerate(elements, start=1):
+            roles[element.role] = Role(
+                categories=categories,
+                label=f"Transición de {port} · {index}",
+                description=f"Equipo {index} entre el puerto {port} del DUT y su plano de referencia",
+            )
+        issues.extend(holder.issues)
+        found[own] = elements
+    return found, roles, issues
+
+
+def _from_plane(holder: ResolvedPath, items: list, plane: Connector | None, library: Library) -> list[PathElement]:
+    """The transitions of a port of the DUT oriented from the plane they go to, when the DUT is not known: each one mates
+    with the next one towards the plane (the BNC side of an N – BNC adapter towards the probe). In the order from the
+    DUT, as with it; «invertido» keeps its meaning (its second port towards the DUT)."""
+    elements: list[PathElement] = []
+    following = plane
+    for index in range(len(items), 0, -1):
+        item = items[index - 1]
+        element = _resolve_element(holder, index, item.equipment, False, following, library)  # its «vna_side» mates with the plane
+        if element.equipment is not None and element.vna_side is not None and element.dut_side is not None:
+            first, second = (port.name for port in library.ports_of(element.equipment))
+            towards_dut = second if item.reversed else element.dut_side
+            element.vna_side, element.dut_side = towards_dut, first if towards_dut == second else second
+            element.reversed = element.vna_side == second
+            element.automatic = element.reversed and not item.reversed
+            element.vna_connector = library.port_connector(element.equipment, element.vna_side)
+            element.dut_connector = library.port_connector(element.equipment, element.dut_side)
+            following = element.vna_connector
+        else:
+            following = None
+        elements.insert(0, element)
+    return elements
 
 
 def _termination_chain(termination: Termination) -> list[tuple[str, str]]:
