@@ -5,13 +5,16 @@
 # cable) con su certificado.
 #
 # Cada dato en su sitio:
-#   - grupo, opcional: por norma, conector o rango de frecuencia (el rango y los conectores de sus modelos);
-#   - modelo: su rango (dentro del de su grupo), sus conectores, sus dimensiones (conductor central, sonda
-#     máxima) y la especificación del fabricante por bandas de frecuencia (cada valor vale hasta la frecuencia
-#     máxima de su banda): VSWR máximo de sus puertos y pérdida de inserción máxima del thru;
+#   - grupo, opcional: por norma (su nombre), conector o rango de frecuencia (el rango y los conectores de sus
+#     modelos);
+#   - modelo: su rango (dentro del de su grupo), sus conectores, sus dimensiones (conductor central, diámetro
+#     máximo de sonda) y la especificación del fabricante por bandas de frecuencia, en una tabla como la de los
+#     acopladores (cada valor vale hasta la frecuencia máxima de su banda): VSWR máximo de sus puertos y,
+#     opcional, pérdida de inserción máxima del thru;
 #   - cada JIG (unidad del inventario o EUT) puede tener sus límites propios.
-# En el ensayo de una sonda la traza del VSWR y el thru del JIG, antes de colocar la sonda, se comparan con
-# estos límites. Signo: pérdidas en dB positivos; VSWR como relación (2 = 2:1).
+# En el ensayo de una sonda el VSWR del JIG, antes de colocar la sonda, se compara con su VSWR máximo; su thru se
+# guarda sin límite (0.22): la pérdida de inserción máxima solo cuenta en el certificado del propio JIG.
+# Signo: pérdidas en dB positivos; VSWR como relación (2 = 2:1).
 formato: calelektra/categoria@0.3
 id: jig
 nombre: JIG de calibración
@@ -19,6 +22,7 @@ clase: pasivo
 rf: true
 requiere_grupo: false
 criterios_grupo: [norma, conector, rango de frecuencia]
+campos_obsoletos: [norma]  # 0.22: la norma solo agrupa (el nombre del grupo), no es un campo
 puertos:
   - { nombre: A, conector: conector_a }     # como un cable: A en PR1 (entrada de la corriente), B en PR2 o en la carga
   - { nombre: B, conector: conector_b }
@@ -30,12 +34,6 @@ campos:
     obligatorio: true
     grupo: Identificación
     descripcion: El del grupo (un modelo del grupo solo puede reducirlo) o el del modelo sin grupo.
-  norma:
-    etiqueta: Norma o procedimiento
-    tipo: texto
-    nivel: grupo
-    grupo: Identificación
-    descripcion: La norma para la que se construye (CISPR 16-1-2, ISO 11452-4, MIL-STD-461…) o el procedimiento del laboratorio.
   # ── hoja de datos del modelo (informativos) ─────────────────────────────────────
   impedancia_nominal_ohm: { etiqueta: Impedancia característica, tipo: numero, unidad: Ω, nivel: grupo, por_defecto: 50, grupo: Hoja de datos }
   diametro_conductor_mm:
@@ -47,13 +45,13 @@ campos:
     grupo: Hoja de datos
     descripcion: El conductor que atraviesa la sonda.
   ventana_max_sonda_mm:
-    etiqueta: Sonda máxima (diámetro exterior)
+    etiqueta: Diámetro máximo de sonda
     tipo: numero
     unidad: mm
     minimo: 0
     nivel: modelo
     grupo: Hoja de datos
-    descripcion: La mayor sonda que cabe en el JIG.
+    descripcion: El diámetro exterior de la mayor sonda que cabe en el JIG; una sonda mayor da un aviso en el ensayo.
   longitud_mm: { etiqueta: Longitud, tipo: numero, unidad: mm, minimo: 0, nivel: modelo, grupo: Hoja de datos }
   potencia_max_w: { etiqueta: Potencia máxima, tipo: numero, unidad: W, minimo: 0, nivel: modelo, grupo: Hoja de datos }
   # ── especificación del fabricante (modelo; un equipo, sus límites propios) ──
@@ -73,7 +71,9 @@ campos:
     minimo: 0
     nivel: ambos
     grupo: Especificación
-    descripcion: La del thru del JIG, sin sonda (dB positivos). Un valor o por bandas.
+    descripcion: >-
+      La del thru del JIG, sin sonda (dB positivos), opcional: solo para el certificado del propio JIG (en el
+      ensayo de una sonda el thru del JIG se guarda sin límite).
   # ── modelo: los conectores ──
   conector_a: { etiqueta: Conector del extremo A, tipo: conector, nivel: modelo, obligatorio: true, grupo: Conectores }
   conector_b: { etiqueta: Conector del extremo B, tipo: conector, nivel: modelo, obligatorio: true, grupo: Conectores }

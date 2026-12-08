@@ -48,8 +48,10 @@ from calelektra.core.units import UnitError
 from calelektra.core.touchstone import TouchstoneError, read_touchstone
 from calelektra.gui import style
 from calelektra.gui.cable_widgets import CableNominalCard
-from calelektra.gui.coupler_spec import ATTENUATOR, TABLE_KEYS, CouplerSpecCard, CouplerSpecTable, SpecProfile, profile_of
+from calelektra.gui.coupler_spec import ATTENUATOR, COUPLER, TABLE_KEYS, CouplerSpecCard, CouplerSpecTable, SpecProfile, profile_of
+from calelektra.gui.probe_spec import CARD_KEYS as PROBE_CARD_KEYS, ProbeSpecCard
 from calelektra.procedures.cable_specs import cable_specification
+from calelektra.procedures.probe import PROBE_CATEGORY
 from calelektra.gui.field_form import FieldForm
 from calelektra.gui.group_dialog import (
     GroupDialog,  # noqa: F401  (re-exported: the catalogue opens it from here)
@@ -730,6 +732,10 @@ class ModelDialog(QDialog):
         self.coupler_card.body.addLayout(import_row)
         self.coupler_card.body.addWidget(self.coupler_table)
         self.fields_layout.addWidget(self.coupler_card)
+        self.probe_card = style.Card("Relación V/I (especificación del fabricante)", icon_name="veredicto")  # a current probe (0.22)
+        self.probe_spec = ProbeSpecCard()
+        self.probe_card.body.addWidget(self.probe_spec)
+        self.fields_layout.addWidget(self.probe_card)
         self.kit_file: str | None = model.kit_file if model else None
         self.kit_card = style.Card("Patrones del kit", icon_name="catalogo")
         kit_note = QLabel(
@@ -805,14 +811,17 @@ class ModelDialog(QDialog):
         self.specs.set_traces(("S11", "S21", "S12", "S22") if ports >= 2 else ("S11",))
         is_kit = bool(category and category.id == KIT_CATEGORY)
         profile = profile_of(category.id if category else None)
+        is_probe = bool(category and category.id == PROBE_CATEGORY)
         if profile is not None:
             self._profile_table(profile)
         self.kit_card.setVisible(is_kit)
-        self.specs_card.setVisible(not is_kit and profile is None)  # a kit is not the EUT of a test; a coupler or an attenuator, by bands
+        # a kit is not the EUT of a test; a coupler, an attenuator or a JIG, by bands; a current probe, its V/I ratio
+        self.specs_card.setVisible(not is_kit and profile is None and not is_probe)
         self.coupler_card.setVisible(profile is not None)
-        self.import_button.setVisible(profile is not None)  # the files of the laboratory: couplers and attenuators
-        for widget in (self.variant, self.status):  # a coupler or an attenuator: its model, without variants nor states
-            self.identity_form.setRowVisible(widget, profile is None)
+        self.probe_card.setVisible(is_probe)
+        self.import_button.setVisible(profile in (COUPLER, ATTENUATOR))  # the files of the laboratory: couplers and attenuators
+        for widget in (self.variant, self.status):  # a coupler, an attenuator, a JIG or a probe: its model, without variants nor states
+            self.identity_form.setRowVisible(widget, profile is None and not is_probe)
         selected = self.group.currentData() or self._initial_group
         self.group.blockSignals(True)
         self.group.clear()
@@ -882,7 +891,11 @@ class ModelDialog(QDialog):
         else:
             for key, field in given.items():  # a range of the model level: the model can reduce it (0.20)
                 reducible = key == "rango_frecuencia" and field.spec.level in ("modelo", "ambos")
-                rows.append((field.spec.label, field.text + (" (el modelo puede reducirlo, no ampliarlo)" if reducible else "")))
+                text = field.text
+                referenced = self.library.models.get(str(field.value)) if field.spec.model_category else None
+                if referenced is not None:  # a model of the catalogue (the reference JIG of probes): its name, not its id
+                    text = referenced.display_name
+                rows.append((field.spec.label, text + (" (el modelo puede reducirlo, no ampliarlo)" if reducible else "")))
         self.inherited_text.setText(
             "".join(f"<span style='color:#5b6b80'>{html.escape(k)}:</span> {html.escape(v)}<br>" for k, v in rows) or "El grupo no da valores."
         )
@@ -945,6 +958,15 @@ class ModelDialog(QDialog):
             self.coupler_table.specs = {key: specs[key] for key in table_keys if key in specs}
             if any(values.get(key) is not None for key in table_keys):  # loading a model (a change of group keeps the table)
                 self.coupler_table.load({key: values.get(key) for key in table_keys})
+        if category is not None and category.id == PROBE_CATEGORY:  # the V/I ratio goes in its card (0.22)
+            keys = [key for key in (keys if keys is not None else specs) if key not in PROBE_CARD_KEYS]
+            if any(values.get(key) is not None for key in PROBE_CARD_KEYS):
+                self.probe_spec.load(values)
+            span = values.get("rango_frecuencia")
+            try:
+                self.probe_spec.set_range(FrequencyRange.parse(span) if span else None)
+            except (UnitError, ValueError):
+                self.probe_spec.set_range(None)
         self.inherited = resolve(specs, {}, None, group.values) if group is not None else {}
         self.form = FieldForm(specs, "modelo", values, self.inherited, keys=keys)
         if group is not None:
@@ -995,6 +1017,9 @@ class ModelDialog(QDialog):
             except FieldError as exc:
                 raise FieldError(f"Especificación del fabricante: {exc}") from exc
             values = {k: v for k, v in values.items() if k not in profile.table_keys} | {k: v for k, v in bands.items() if v is not None}
+        if category_id == PROBE_CATEGORY:  # its V/I ratio: a fixed value or a formula of f (0.22)
+            ratio = self.probe_spec.values()
+            values = {k: v for k, v in values.items() if k not in PROBE_CARD_KEYS} | {k: v for k, v in ratio.items() if v is not None}
         communication = dict(self.original.communication or {}) if self.original else {}
         driver = self.driver.currentData() if self.driver.currentIndex() > 0 else (self.driver.currentText().split(" — ")[0].strip() or None)
         if category.has_connection:
@@ -1015,12 +1040,12 @@ class ModelDialog(QDialog):
             group_id=self.group.currentData(),
             manufacturer=self.manufacturer.text().strip(),
             designation=self.designation.text().strip(),
-            variant=(self.variant.text().strip() or None) if profile is None else None,
-            status=(self.status.text().strip() or None) if profile is None else None,
+            variant=(self.variant.text().strip() or None) if profile is None and category_id != PROBE_CATEGORY else None,
+            status=(self.status.text().strip() or None) if profile is None and category_id != PROBE_CATEGORY else None,
             description=self.description.text().strip() or None,
             values=values,
             communication=communication or None,
-            s_specifications=s_specifications if profile is None else [],
+            s_specifications=s_specifications if profile is None and category_id != PROBE_CATEGORY else [],
         )
         if self.original is not None:
             model = self.original.model_copy(update=update)

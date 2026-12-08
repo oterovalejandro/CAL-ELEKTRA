@@ -526,6 +526,19 @@ PROBE_BACKUP_FOLDER = "copia_antes_de_0.21"
 PROBE_CATEGORIES = ("jig", "sonda_corriente")
 PROBE_SETUP_TEMPLATE = "sonda_corriente_jig"
 PROBE_REPORTS = ("informes/certificado_sonda_corriente.docx", "informes/certificado_jig.docx")
+# 0.21 → 0.22: the V/I ratio, a value or a formula of f (the cut-off frequencies of 0.21 become its formula); the
+# datasheet of a probe, only its peak current, its outer diameter and its operating temperature; the factor of the
+# certificates, always V/I; a JIG without the field «norma» (it only names a group); the certificates with equations
+PROBE_UPDATE_BACKUP = "copia_antes_de_0.22"
+PROBE_CUTOFFS = ("frecuencia_corte_inferior", "frecuencia_corte_superior")
+PROBE_REPORT_MARKERS = {PROBE_REPORTS[0]: "ecuacion_il", PROBE_REPORTS[1]: "if perdida_insercion"}  # in those of 0.22
+
+
+def probe_category_outdated(category: Any) -> str | None:
+    """Why the category ``sonda_corriente`` of a library is older than the program (None if it is current)."""
+    if "relacion_v_i_formula" not in (getattr(category, "fields", {}) or {}):
+        return "su relación V/I no admite una fórmula de la frecuencia (es de la versión 0.21)"
+    return None
 
 
 def migrate_current_probes(root: str | Path, example: str | Path | None = None) -> list[str]:
@@ -534,7 +547,12 @@ def migrate_current_probes(root: str | Path, example: str | Path | None = None) 
     example library, and «jig» in the DUT of the setup template of 2 ports (``camino_rf_2p_s``: the calibration of a
     JIG). What it changes is copied before to ``copia_antes_de_0.21/``; nothing twice. The groups (of probes: by
     reference JIG and connector), the models, the JIG of the inventory, the setups and the test templates are made
-    later in the program."""
+    later in the program.
+
+    A library of 0.21 goes to 0.22 (copies in ``copia_antes_de_0.22/``): the categories and the templates of the
+    certificates of the example; in the models and the EUT of probes, a V/I with cut-off frequencies becomes its
+    formula of f (``legacy_formula``) and the fields that left the datasheet go; the templates of test lose their
+    factor (always V/I); the models and the EUT of JIG lose the field «norma»."""
     root = Path(root)
     if example is None:
         from calelektra.gui.app import EXAMPLE_LIBRARY
@@ -542,12 +560,25 @@ def migrate_current_probes(root: str | Path, example: str | Path | None = None) 
         example = EXAMPLE_LIBRARY
     example = Path(example)
     done: list[str] = []
+
+    def update(path: Path) -> None:  # a file of 0.21, before changing it
+        target = root / PROBE_UPDATE_BACKUP / path.relative_to(root)
+        if not target.exists():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(path, target)
+
     for name in PROBE_CATEGORIES:
         target = root / "catalogo" / "categorias" / f"{name}.yaml"
+        label = "JIG de calibración" if name == "jig" else "Sonda de corriente"
         if not target.is_file():
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(example / "catalogo" / "categorias" / f"{name}.yaml", target)
-            done.append(f"{target.relative_to(root)}: categoría «{'JIG de calibración' if name == 'jig' else 'Sonda de corriente'}»")
+            done.append(f"{target.relative_to(root)}: categoría «{label}»")
+        elif _probe_category_0_21(name, target):
+            update(target)
+            shutil.copy2(example / "catalogo" / "categorias" / f"{name}.yaml", target)
+            what = "sin el campo «norma», límites por bandas" if name == "jig" else "relación V/I como valor o fórmula de f, hoja de datos reducida"
+            done.append(f"{target.relative_to(root)}: categoría «{label}» de 0.22 ({what})")
     template = root / "hardware_setups" / "plantillas" / f"{PROBE_SETUP_TEMPLATE}.yaml"
     if not template.is_file():
         template.parent.mkdir(parents=True, exist_ok=True)
@@ -559,6 +590,37 @@ def migrate_current_probes(root: str | Path, example: str | Path | None = None) 
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(example / report, target)
             done.append(f"{target.relative_to(root)}: plantilla del certificado")
+        elif target.is_file() and (example / report).is_file() and not _docx_contains(target, PROBE_REPORT_MARKERS[report]):
+            update(target)
+            shutil.copy2(example / report, target)
+            what = "ecuaciones de Word, tablas en Arial 9 y horizontales" if report == PROBE_REPORTS[0] else "pérdida de inserción solo si se declara"
+            done.append(f"{target.relative_to(root)}: plantilla del certificado de 0.22 ({what})")
+    obsolete = set((_load(example / "catalogo" / "categorias" / "sonda_corriente.yaml").get("campos_obsoletos") or []))
+    for path in sorted((root / "catalogo" / "modelos").glob("*.yaml")) + sorted((root / "servicios").glob("*/eut.yaml")):
+        data = _load(path)
+        fields = data.get("campos")
+        if not isinstance(fields, dict):
+            continue
+        if data.get("categoria") == "sonda_corriente":
+            changes = _probe_fields_0_22(fields, obsolete)
+        elif data.get("categoria") == "jig" and "norma" in fields:
+            fields.pop("norma")
+            changes = ["sin el campo «norma» (solo da nombre a un grupo)"]
+        else:
+            continue
+        if changes:
+            update(path)
+            dump_yaml(data, path, header="Migrado a 0.22: relación V/I como valor o fórmula de f; hoja de datos reducida")
+            done.append(f"{path.relative_to(root)}: {', '.join(changes)}")
+    for path in sorted((root / "procedimientos").glob("*.yaml")):
+        data = _load(path)
+        criteria = data.get("criterios_sonda")
+        if isinstance(criteria, dict) and "factor" in criteria:
+            update(path)
+            factor = criteria.pop("factor")
+            dump_yaml(data, path, header="Migrado a 0.22: el factor de los certificados de sondas es siempre V/I")
+            note = " (era I/V: el certificado da ahora V/I)" if str(factor).strip().upper() == "I/V" else ""
+            done.append(f"{path.relative_to(root)}: sin el factor, siempre V/I{note}")
     path = root / "hardware_setups" / "plantillas" / "camino_rf_2p_s.yaml"
     if path.is_file():
         data = _load(path)
@@ -574,3 +636,37 @@ def migrate_current_probes(root: str | Path, example: str | Path | None = None) 
             dump_yaml(data, path, header="Migrado a 0.21: los JIG de calibración de sondas, con el hardware setup de un cable")
             done.append(f"{path.relative_to(root)}: JIG en el DUT")
     return done
+
+
+def _docx_contains(path: Path, text: str) -> bool:
+    try:
+        with zipfile.ZipFile(path) as archive:
+            return text in archive.read("word/document.xml").decode("utf-8", errors="replace")
+    except (OSError, KeyError, zipfile.BadZipFile):
+        return True  # not a template we know: left as it is
+
+
+def _probe_category_0_21(name: str, path: Path) -> bool:
+    """The category «sonda_corriente» or «jig» of 0.21: without the formula of the V/I, with the field «norma»."""
+    fields = _load(path).get("campos") or {}
+    return "norma" in fields if name == "jig" else "relacion_v_i_formula" not in fields
+
+
+def _probe_fields_0_22(fields: dict[str, Any], obsolete: set[str]) -> list[str]:
+    """The fields of a model or an EUT of probe of 0.21 as those of 0.22: a V/I with cut-off frequencies becomes its
+    formula of f (as the laboratory writes it), and the fields that left the datasheet go."""
+    from calelektra.procedures.probe import FORMULA_KEY, NOMINAL_KEY, _frequency, _number, legacy_formula
+
+    changes: list[str] = []
+    nominal = _number(fields.get(NOMINAL_KEY))
+    f_low, f_high = (_frequency(fields.get(key)) for key in PROBE_CUTOFFS)
+    if nominal and (f_low or f_high) and not str(fields.get(FORMULA_KEY) or "").strip():
+        fields[FORMULA_KEY] = legacy_formula(nominal, f_low, f_high)
+        fields.pop(NOMINAL_KEY)
+        changes.append(f"relación V/I con sus frecuencias de corte como fórmula de f: {fields[FORMULA_KEY]}")
+    gone = sorted(key for key in fields if key in obsolete)
+    for key in gone:
+        fields.pop(key)
+    if gone:
+        changes.append(f"sin {', '.join(gone)} (fuera de la hoja de datos)")
+    return changes

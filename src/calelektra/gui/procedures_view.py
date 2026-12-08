@@ -79,7 +79,7 @@ from calelektra.procedures.engine import (
     suitable_setups,
 )
 from calelektra.procedures.jig import JIG_CATEGORY, jig_tolerances
-from calelektra.procedures.probe import FACTOR_KEY as PROBE_FACTOR_KEY, FACTORS as PROBE_FACTORS, REV_KEY as PROBE_REV_KEY
+from calelektra.procedures.probe import REV_KEY as PROBE_REV_KEY
 from calelektra.procedures.probe import TOLERANCE_KEY as PROBE_TOLERANCE_KEY, probe_criteria
 from calelektra.procedures.importing import IMPORT_ALGORITHMS
 from calelektra.procedures.model import (
@@ -313,11 +313,11 @@ class ProcedureEditor(QWidget):
         self.attenuator_card.body.addWidget(self.attenuator_info)
         self.attenuator_card.setVisible(False)  # shown with a group of attenuators (``_show_attenuator_criteria``)
 
-        # a current probe (0.21): the nominal curve of its datasheet ± the tolerance of the template, the factor of the certificate
+        # a current probe (0.21): the nominal curve of its datasheet ± the tolerance of the template (the factor is V/I, 0.22)
         self.probe_card = style.Card("Criterios de aceptación de la sonda", icon_name="veredicto")
         probe_note = QLabel(
             "La curva nominal es la de la hoja de la sonda (modelo del EUT): la relación V/I sobre su carga (k = 2 sobre alta "
-            "impedancia, k = 1 sobre 50 Ω) con sus frecuencias de corte, IL = 20·log10((V/I)/(k·50)). La sonda cumple si su "
+            "impedancia, k = 1 sobre 50 Ω), un valor fijo o una fórmula de f, IL = 20·log10((V/I)/(k·50)). La sonda cumple si su "
             "pérdida de inserción está dentro de la curva nominal ± la tolerancia (la propia de la sonda, si la tiene)."
         )
         probe_note.setObjectName("pageSubtitle")
@@ -331,12 +331,6 @@ class ProcedureEditor(QWidget):
         self.probe_tolerance.setToolTip("± dB con respecto a la pérdida de inserción nominal (p. ej. 2,5 dB)")
         self.probe_tolerance.valueChanged.connect(self._edited)
         probe_form.addRow("Tolerancia (±)", self.probe_tolerance)
-        self.probe_factor = QComboBox()
-        for key, (name, unit, unit_db) in PROBE_FACTORS.items():
-            self.probe_factor.addItem(f"{name} — {unit} y {unit_db}", key)
-        self.probe_factor.setToolTip("El factor del certificado, en lineal y en dB: V/I (V/A) o su inverso I/V (A/V)")
-        self.probe_factor.currentIndexChanged.connect(self._edited)
-        probe_form.addRow("Factor", self.probe_factor)
         self.probe_rev = QCheckBox("También el sentido Rev (S12)")
         self.probe_rev.setToolTip("Sin él, el certificado da solo Fwd (S21), como los de las sondas Pearson del laboratorio")
         self.probe_rev.toggled.connect(lambda _on: self._edited())
@@ -706,7 +700,7 @@ class ProcedureEditor(QWidget):
         if coupler:
             title = "Valores nominales del modelo del acoplador (pasa / falla)"
         elif self.is_probe():
-            title = "Especificación del modelo de la sonda: relación V/I y frecuencias de corte (pasa / falla)"
+            title = "Especificación del modelo de la sonda: relación V/I, valor fijo o fórmula de f (pasa / falla)"
         elif self.is_jig():
             title = "Especificación del modelo del JIG, por bandas (pasa / falla)"
         elif attenuator:
@@ -782,8 +776,8 @@ class ProcedureEditor(QWidget):
         return data
 
     def probe_values(self) -> dict[str, Any]:
-        """``criterios_sonda`` of the template: the tolerance, the factor and the direction Rev (0.21)."""
-        data: dict[str, Any] = {PROBE_FACTOR_KEY: self.probe_factor.currentData() or "V/I", PROBE_REV_KEY: self.probe_rev.isChecked()}
+        """``criterios_sonda`` of the template: the tolerance and the direction Rev (0.21; the factor is always V/I, 0.22)."""
+        data: dict[str, Any] = {PROBE_REV_KEY: self.probe_rev.isChecked()}
         if self.probe_tolerance.value() > 0:
             data[PROBE_TOLERANCE_KEY] = round(self.probe_tolerance.value(), 4)
         return data
@@ -982,9 +976,8 @@ class ProcedureEditor(QWidget):
         self.attenuator_delay.blockSignals(True)
         self.attenuator_delay.setChecked(delay_characterized(procedure.attenuator_criteria))
         self.attenuator_delay.blockSignals(False)
-        tolerance, factor, rev = probe_criteria(procedure.probe_criteria)
+        tolerance, rev = probe_criteria(procedure.probe_criteria)
         for widget, setter in ((self.probe_tolerance, lambda: self.probe_tolerance.setValue(tolerance or 0.0)),
-                               (self.probe_factor, lambda: self.probe_factor.setCurrentIndex(max(self.probe_factor.findData(factor), 0))),
                                (self.probe_rev, lambda: self.probe_rev.setChecked(rev))):
             widget.blockSignals(True)
             setter()

@@ -258,11 +258,17 @@ def jig_traces(frequencies: np.ndarray, s: np.ndarray, uncertainty: Mapping[str,
 
 
 def evaluate_jig(
-    frequencies: np.ndarray, traces: Mapping[str, CouplerTrace], spec: JigSpecification, excluded: Mapping[str, np.ndarray] | None = None
+    frequencies: np.ndarray,
+    traces: Mapping[str, CouplerTrace],
+    spec: JigSpecification,
+    excluded: Mapping[str, np.ndarray] | None = None,
+    criteria: tuple[str, ...] | None = None,
 ) -> list[dict]:
-    """Pass / fail of the VSWR and the insertion loss of the JIG, as entries of the test record (``evaluacion``)."""
+    """Pass / fail of the VSWR and the insertion loss of the JIG, as entries of the test record (``evaluacion``).
+    ``criteria``: only those (the VSWR in the test of a probe, 0.22)."""
     f = np.asarray(frequencies, dtype=float)
-    return evaluate_points(f, traces, spec.limits(f), spec.inside(f), CRITERIA, spec.criterion_text, excluded, "no se ha medido")
+    chosen = tuple(c for c in CRITERIA if criteria is None or c.key in criteria)
+    return evaluate_points(f, traces, spec.limits(f), spec.inside(f), chosen, spec.criterion_text, excluded, "no se ha medido")
 
 
 def jig_failures(frequencies: np.ndarray, traces: Mapping[str, CouplerTrace], spec: JigSpecification) -> dict[str, np.ndarray]:
@@ -283,9 +289,13 @@ def jig_summary(frequencies: np.ndarray, traces: Mapping[str, CouplerTrace], spe
     return data
 
 
+CHECK_CRITERIA = ("vswr",)  # the JIG in the test of a probe: its VSWR only; the insertion loss, for its own certificate
+
+
 def jig_check(frequencies: np.ndarray, s: np.ndarray, spec: JigSpecification | None, equipment_id: str) -> dict[str, Any]:
-    """The JIG without probe in the test of a probe (``resultados.jig`` of that test): its VSWR and its thru against
-    its limits. ``correcto`` is None when the JIG declares no limit (the traces are only kept)."""
+    """The JIG without probe in the test of a probe (``resultados.jig`` of that test): its VSWR against its limits;
+    its thru is kept, without a limit (0.22: the limits of the insertion loss are those of the certificate of the JIG).
+    ``correcto`` is None when the JIG declares no limit of VSWR (the traces are only kept)."""
     f = np.asarray(frequencies, dtype=float)
     traces = jig_traces(f, s)
     entry: dict[str, Any] = {"equipo": equipment_id}
@@ -293,11 +303,11 @@ def jig_check(frequencies: np.ndarray, s: np.ndarray, spec: JigSpecification | N
         values = traces[key].values[np.isfinite(traces[key].values)]
         if len(values):
             entry[f"{key}_max"] = round(float(values.max()), 4)
-    if spec is None or spec.empty:
+    if spec is None or spec.vswr_max is None:
         entry["correcto"] = None
-        entry["motivo"] = "el JIG no declara límites de VSWR ni de pérdida de inserción"
+        entry["motivo"] = "el JIG no declara VSWR máximo"
         return entry
-    entries = evaluate_jig(f, traces, spec)
+    entries = evaluate_jig(f, traces, spec, criteria=CHECK_CRITERIA)
     entry["comprobaciones"] = [
         {"criterio": item["nombre"], "resultado": item["resultado"], "margen_minimo": item.get("margen_minimo"), "detalle": item.get("detalle", [])}
         for item in entries

@@ -502,7 +502,7 @@ U_T = k · u_T                                    (el k de la incertidumbre del 
 - **El pasa / falla no usa la incertidumbre.** Un punto que pasa con su valor y no con valor ± U da el comentario de la incertidumbre no tenida en cuenta (docs/20 §6.2).
 - **Tablas y figuras:** el VSWR y el desfase de grupo suavizados al 1 % (§5.1); la atenuación, la del punto.
 
-### 5.8 Sonda de corriente y JIG (nuevo en 0.21)
+### 5.8 Sonda de corriente y JIG (nuevo en 0.21; 0.22: V/I como fórmula de f, factor siempre V/I)
 
 `procedures/probe.py` (`probe_traces`, `factor_of_il`, `factor_uncertainty`) y `procedures/jig.py` (`jig_traces`). La sonda se mide dentro de su JIG: la entrada del JIG en el puerto 1, su salida en la carga de 50 Ω del kit y la salida de la sonda en el puerto 2; las U de partida son las de sus trazas (§2.7), expandidas. Ver [`22_sondas_de_corriente_y_jig.md`](22_sondas_de_corriente_y_jig.md).
 
@@ -511,19 +511,25 @@ Pérdida de inserción:  IL_fwd = 20·log10|S21|,  IL_rev = 20·log10|S12|   (dB
                        U_IL = U_dB del parámetro (la del fichero del VNA en su nivel)
 Factor (ATN VNA Tools): IL = 20·log10( (V/I) / (k·50 Ω) )
                        k = 2: relación V/I declarada sobre alta impedancia (Pearson); k = 1: sobre 50 Ω (Bergoz FCT)
-                       V/I = k·50·10^(IL/20)  (V/A)          I/V = 1/(V/I)  (A/V)
-Factor en dB:          20·log10(V/I) = IL + 20·log10(k·50)     20·log10(I/V) = −IL − 20·log10(k·50)
+                       V/I = k·50·10^(IL/20)  (V/A)          (el factor es siempre V/I desde 0.22)
+Factor en dB:          20·log10(V/I) = IL + 20·log10(k·50)
                        U = U_IL                               (una constante no añade incertidumbre)
-Factor lineal:         el intervalo [IL − U_IL, IL + U_IL] da F·10^(∓U_IL/20) en los dos sentidos del factor:
+Factor lineal:         el intervalo [IL − U_IL, IL + U_IL] da F·10^(±U_IL/20):
                        U+ = F·(10^(U_IL/20) − 1)
                        U− = F·(1 − 10^(−U_IL/20))            (exacta, asimétrica: U+ > U−)
 VSWR de los puertos:   el de §5.1, de S11 y de S22 (informativo en la sonda; con límite en el JIG)
 ```
 
-- **Comprobación** con el informe LE1737.000 del laboratorio (Pearson 110, k = 2, factor I/V): IL = −59,9679 dB, U_IL = 0,3002 dB → I/V = 9,9631 A/V, U+ = 0,3503 A/V, U− = 0,3384 A/V (`tests/test_current_probe.py`).
-- **Límites:** la curva nominal de la hoja, IL_nom(f) = 20·log10((V/I)·|H(f)|/(k·50)) con |H(f)| = (f/f_L)/√(1 + (f/f_L)²) · 1/√(1 + (f/f_H)²) (f_L y f_H, los cortes a −3 dB; sin uno, plana por ese lado), ± la tolerancia t de la plantilla (`criterios_sonda.tolerancia_db`) o la propia de la sonda (`tolerancia_factor_db`). Los del factor, lineal y en dB, son los de IL_nom ± t por las mismas fórmulas.
+- **Comprobación** con el informe LE1737.000 del laboratorio (Pearson 110, k = 2): IL = −59,9679 dB, U_IL = 0,3002 dB. El informe da I/V = 9,9631 A/V, U+ = 0,3503 A/V, U− = 0,3384 A/V; en V/I es 0,100370 V/A, U+ = 0,0035296 V/A, U− = 0,0034097 V/A (`tests/test_current_probe.py`). Como I/V = 1/(V/I), la U+ del I/V corresponde a la U− del V/I y al revés.
+- **Límites:** la curva nominal de la hoja, IL_nom(f) = 20·log10(V/I(f)/(k·50)), ± la tolerancia t de la plantilla (`criterios_sonda.tolerancia_db`) o la propia de la sonda (`tolerancia_factor_db`).
+  - V/I(f) es un valor fijo (una curva plana) o una fórmula de f en LaTeX (0.22, docs/23), evaluada en cada frecuencia medida.
+  - La del Pearson de LE1737 es V/I(f) = 0,1 · f/√(f² + 1²) · 1/√(1 + (f/20·10⁶)²): los cortes de primer orden a −3 dB en 1 Hz y 20 MHz.
+  - Así se leen las frecuencias de corte de 0.21: V/I · (f/f_L)/√(1 + (f/f_L)²) · 1/√(1 + (f/f_H)²), `legacy_formula`.
+  - Los límites del factor, lineal y en dB, son los de IL_nom ± t por las mismas fórmulas.
 - **El pasa / falla no usa la incertidumbre** y se decide sobre la pérdida de inserción, punto a punto (el factor es la misma curva). Un punto que pasa con su valor y no con valor ± U da el comentario de la incertidumbre no tenida en cuenta (docs/20 §6.2).
-- **JIG:** VSWR de sus dos puertos (§5.1) y pérdida de inserción de su thru, −20·log10|S21| y −20·log10|S12| con U = U_dB; límites, los de su especificación por bandas con las tolerancias adicionales de la plantilla: VSWR_max · (1 + t_V/100) e IL_max + t_IL. En el ensayo de una sonda, la comprobación del JIG solo usa los mismos límites (`jig_check`).
+- **JIG:** VSWR de sus dos puertos (§5.1) y pérdida de inserción de su thru, −20·log10|S21| y −20·log10|S12| con U = U_dB.
+  - Sus límites son los de su especificación por bandas, con las tolerancias adicionales de la plantilla: VSWR_max · (1 + t_V/100) e IL_max + t_IL (la IL, solo si se declara).
+  - En el ensayo de una sonda, la comprobación del JIG solo usa el límite del VSWR (`jig_check`, 0.22); su thru se guarda sin límite.
 - **Verificación con el JIG:** reciprocidad máx. ||S21| − |S12|| (dB) del thru con el JIG y repetibilidad máx. ||S21| − |S21|_comprobación| frente a la comprobación del JIG, con la tolerancia de la verificación de la plantilla; no entran en la incertidumbre.
 - **Recálculo:** al cargar las condiciones ambientales (§2.8) se reescribe `<resultado>_sonda.csv` con la nueva U (`resultados.sonda` y `resultados.jig` guardan los valores, sin U: no cambian).
 - **Tablas y figuras:** la pérdida de inserción y el factor del punto medido más cercano a cada frecuencia de la tabla; la U del factor lineal se escribe «+U+ / −U−» y su figura la sombrea entre F − U− y F + U+.

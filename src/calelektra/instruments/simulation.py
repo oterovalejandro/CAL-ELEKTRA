@@ -128,22 +128,20 @@ def jig_model() -> TwoPortModel:
     return lambda f: line_section(f, JIG_IMPEDANCE, JIG_LENGTH)
 
 
-def probe_model(v_i: float, k: float, f_low: float | None, f_high: float | None, seed: int = 0) -> TwoPortModel:
+def probe_model(v_i, k: float, seed: int = 0) -> TwoPortModel:
     """A current probe in its JIG with the output of the JIG on 50 Ω (0.21): port 1, the input of the JIG; port 2, the
-    output of the probe. S21 = S12 = (V/I)·H(f)/(k·50), H the first-order cut-offs of its datasheet, with a small
-    deviation (+0.05 dB and a ripple of ±0.05 dB); S11, the input of the JIG; S22, the 50 Ω output of the probe."""
+    output of the probe. S21 = S12 = V/I(f)/(k·50), ``v_i`` the nominal V/I of its specification (a value or, since
+    0.22, a function of f: its formula), with a small deviation (+0.05 dB and a ripple of ±0.05 dB) and the phase of a
+    first-order response; S11, the input of the JIG; S22, the 50 Ω output of the probe."""
     rng = np.random.default_rng(seed)
     phase = rng.uniform(-np.pi, np.pi)
 
     def model(f: np.ndarray) -> np.ndarray:
         f = np.asarray(f, dtype=float)
-        h = np.ones(len(f), dtype=complex)
-        if f_low:
-            h *= (1j * f / f_low) / (1 + 1j * f / f_low)
-        if f_high:
-            h /= 1 + 1j * f / f_high
+        nominal = np.asarray(v_i(f) if callable(v_i) else np.full(len(f), float(v_i)), dtype=float)
+        nominal = np.where(np.isfinite(nominal) & (nominal > 0), nominal, 1e-9)
         deviation_db = 0.05 + 0.05 * np.sin(np.log10(np.maximum(f, 1.0)) * 2.1 + phase)
-        transfer = v_i / (k * 50.0) * h * 10 ** (deviation_db / 20)
+        transfer = nominal / (k * 50.0) * 10 ** (deviation_db / 20) * np.exp(-1j * 2 * np.pi * f * 2e-9)
         jig = line_section(f, JIG_IMPEDANCE, JIG_LENGTH)
         s = np.empty((len(f), 2, 2), dtype=complex)
         s[:, 1, 0] = s[:, 0, 1] = transfer
@@ -281,19 +279,11 @@ def simulated_dut(library, equipment, line_index: int = 0) -> tuple[int, Callabl
         return 2, attenuator_model(float(library.field(equipment, "atenuacion_nominal_db", 10.0) or 10.0), seed=seed)
     if category == "jig":  # its conductor (0.21)
         return 2, jig_model()
-    if category == "sonda_corriente":  # in its JIG: the nominal curve of its datasheet (0.21)
-        from calelektra.core.units import parse_frequency
+    if category == "sonda_corriente":  # in its JIG: the nominal V/I of its datasheet, a value or a formula (0.22)
+        from calelektra.procedures.probe import SPEC_FIELDS, ProbeSpecification
 
-        def frequency(key: str) -> float | None:
-            value = library.field(equipment, key)
-            try:
-                return parse_frequency(str(value)) if value not in (None, "") else None
-            except ValueError:
-                return None
-
-        k = 1.0 if str(library.field(equipment, "carga_relacion_v_i", "alta impedancia")) == "50 Ω" else 2.0
-        v_i = float(library.field(equipment, "relacion_v_i_nominal", 0.1) or 0.1)
-        return 2, probe_model(v_i, k, frequency("frecuencia_corte_inferior"), frequency("frecuencia_corte_superior"), seed=seed)
+        spec = ProbeSpecification.from_fields({key: library.field(equipment, key) for key in SPEC_FIELDS})
+        return 2, probe_model(spec.v_i if spec.has_nominal else 0.1, spec.k, seed=seed)
     if category == "lisn":
         return 1, lisn_model(str(library.field(equipment, "red_nominal", "")), line_index)
     if category == "carga":

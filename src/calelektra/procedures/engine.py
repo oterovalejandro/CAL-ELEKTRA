@@ -409,8 +409,8 @@ def probe_specification(library: Library, procedure: ProcedureTemplate, dut: Equ
     """Specification and acceptance criterion of a current probe (``docs/22``): the nominal curve of its datasheet and
     the tolerance of the template (``criterios_sonda``) or its own one."""
     values, origin = specification_values(library, dut, PROBE_FIELDS)
-    tolerance, factor, rev = probe_criteria(procedure.probe_criteria)
-    spec = ProbeSpecification.from_fields(values, tolerance, factor, rev, library.frequency_range_of(dut).range)
+    tolerance, rev = probe_criteria(procedure.probe_criteria)
+    spec = ProbeSpecification.from_fields(values, tolerance, rev, library.frequency_range_of(dut).range)
     spec.origin = origin
     return spec
 
@@ -716,8 +716,8 @@ def prepare_run(
             error(f"El hardware setup «{setup.name}» no tiene JIG asignado", "ensayo.jig")
         else:
             jig_spec = jig_values(library, jig)
-            if jig_spec.empty:
-                warning(f"El JIG «{jig.id}» no declara límites de VSWR ni de pérdida de inserción: su comprobación solo guarda las trazas", "ensayo.jig")
+            if jig_spec.vswr_max is None:  # its VSWR is what is checked before the probe (0.22)
+                warning(f"El JIG «{jig.id}» no declara VSWR máximo: su comprobación solo guarda las trazas", "ensayo.jig")
         if dut is not None:
             if dut_category != PROBE_CATEGORY:
                 error(f"«{dut.id}» no es una sonda de corriente: el ensayo de sonda en su JIG es de sondas", "ensayo.eut")
@@ -734,11 +734,12 @@ def prepare_run(
                 )
             if jig is not None:
                 outer, room = library.field(dut, "diametro_exterior_mm"), library.field(jig, "ventana_max_sonda_mm")
-                if outer is not None and room is not None and float(outer) > float(room):
-                    warning(f"La sonda «{dut.id}» ({float(outer):g} mm) no cabe en el JIG «{jig.id}» (sonda máxima {float(room):g} mm)", "ensayo.jig")
-                window, conductor = library.field(dut, "diametro_ventana_mm"), library.field(jig, "diametro_conductor_mm")
-                if window is not None and conductor is not None and float(conductor) > float(window):
-                    warning(f"El conductor del JIG «{jig.id}» ({float(conductor):g} mm) no pasa por la ventana de «{dut.id}» ({float(window):g} mm)", "ensayo.jig")
+                if outer is not None and room is not None and float(outer) > float(room):  # 0.22: a warning of the hardware setup
+                    warning(
+                        f"La sonda «{dut.id}» (diámetro exterior {float(outer):g} mm) no cabe en el JIG «{jig.id}» del hardware setup "
+                        f"«{setup.name}» (diámetro máximo de sonda {float(room):g} mm)",
+                        "ensayo.sonda",
+                    )
     if dut is not None and algorithm in ("vna_2_puertos", "vna_transmision") and dut_category not in (ATTENUATOR_CATEGORY, JIG_CATEGORY):
         delay = cable_delay({key: library.field(dut, key) for key in DELAY_FIELDS})
         for problem in delay.problems if delay is not None else []:
@@ -1418,7 +1419,7 @@ class ProcedureRunner:
         _n, model = simulated_dut(self.library, jig)
         self._ask(
             "Colocar el JIG sin sonda",
-            f"Conecte {self._jig_text()}. Se guardan su VSWR y su thru, que deben cumplir los límites del JIG.",
+            f"Conecte {self._jig_text()}. Se guardan su VSWR, que debe cumplir el VSWR máximo del JIG, y su thru.",
             image="through",
             simulate=lambda vna: vna.connect_network(model, ports, jig.id),
             step="jig",

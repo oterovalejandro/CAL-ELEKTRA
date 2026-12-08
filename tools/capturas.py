@@ -476,6 +476,23 @@ def probe_captures(window: MainWindow, library: Library, out: Path, operators: d
     dialog.close()
 
 
+def probe_form_captures(window: MainWindow, library: Library, out: Path) -> None:
+    """0.22 (docs/22, docs/23): the model of a probe with its V/I as a formula of f in LaTeX (its preview and what it
+    gives) and the model of a JIG with its limits by bands in the table of the couplers."""
+    model = ModelDialog(library, library.models["pearson_110"], parent=window)
+    model.resize(1100, 1000)
+    model.show()
+    _scroll_to(model.probe_card, model.fields_holder.parentWidget().parentWidget())
+    grab(model, out / "99_modelo_sonda.png")
+    model.close()
+    model = ModelDialog(library, library.models["atn_jig_nnff_1ghz"], parent=window)
+    model.resize(1100, 860)
+    model.show()
+    _scroll_to(model.coupler_card, model.fields_holder.parentWidget().parentWidget())
+    grab(model, out / "100_modelo_jig.png")
+    model.close()
+
+
 def main() -> None:
     out = Path(sys.argv[1] if len(sys.argv) > 1 else "capturas")
     out.mkdir(parents=True, exist_ok=True)
@@ -783,6 +800,7 @@ def main() -> None:
     attenuator_captures(window, library, out)
     attenuator_captures_20(window, library, out)
     probe_captures(window, library, out, operators, client)
+    probe_form_captures(window, library, out)
     coupler_captures(window, library, out)  # the last: it makes the coupler of the example fail
     window.close()
     shutil.rmtree(work.parent, ignore_errors=True)

@@ -1,8 +1,8 @@
 # JIG de calibración de sondas de corriente ATN NN-FF 1 GHz (fabricación propia del laboratorio): un conductor
 # central entre dos conectores N hembra; la sonda se coloca alrededor del conductor. El VSWR máximo es el que
 # declara su certificado de calibración (≤ 2:1 hasta 100 MHz, ≤ 4:1 hasta 200 MHz, ≤ 6:1 hasta 300 MHz; por
-# encima no se declara). La pérdida de inserción máxima del thru es un valor de EJEMPLO para la comprobación
-# del JIG en el ensayo de una sonda.
+# encima no se declara). No declara pérdida de inserción máxima: su thru se guarda en el ensayo de una sonda y
+# su certificado lo da sin límite.
 formato: calelektra/modelo@0.3
 id: atn_jig_nnff_1ghz
 categoria: jig
@@ -12,16 +12,11 @@ modelo: NN-FF 1GHz
 denominacion: Accesorio de calibración JIG
 campos:
   rango_frecuencia: [DC, 1 GHz]
-  norma: ATN-Q-IO-22-167
   impedancia_nominal_ohm: 50
   vswr_max:
     - { hasta: 100 MHz, valor: 2 }
     - { hasta: 200 MHz, valor: 4 }
     - { hasta: 300 MHz, valor: 6 }
-    - { hasta: 1 GHz, valor: null }
-  perdidas_insercion_max_db:
-    - { hasta: 100 MHz, valor: 1 }
-    - { hasta: 300 MHz, valor: 3 }
     - { hasta: 1 GHz, valor: null }
   conector_a: { familia: N, genero: hembra }
   conector_b: { familia: N, genero: hembra }

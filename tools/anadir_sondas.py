@@ -1,4 +1,5 @@
-"""Añade las sondas de corriente y sus JIG a una biblioteca anterior a la versión 0.21 (docs/22_sondas_de_corriente_y_jig.md).
+"""Añade las sondas de corriente y sus JIG a una biblioteca anterior a la versión 0.21, o pasa una de 0.21 a 0.22
+(docs/22_sondas_de_corriente_y_jig.md).
 
     python tools/anadir_sondas.py <biblioteca>
 
@@ -8,6 +9,11 @@ e ``informes/certificado_jig.docx``), y añade «jig» al DUT de la plantilla de
 con la que se calibra el JIG. Los grupos (las sondas, por JIG de referencia y conector), los modelos, el JIG del
 inventario, los setups y las plantillas de ensayo se crean luego en el programa. Copia antes cada fichero que cambia en
 ``<biblioteca>/copia_antes_de_0.21/``.
+
+Con una biblioteca de 0.21 (copias en ``<biblioteca>/copia_antes_de_0.22/``): las categorías y las plantillas de los
+certificados de 0.22; en los modelos y los EUT de sondas, la relación V/I con sus frecuencias de corte pasa a su
+fórmula de f y se quitan los campos que salen de la hoja de datos; las plantillas de ensayo pierden el factor (siempre
+V/I) y los modelos y los EUT de JIG, el campo «norma».
 """
 
 from __future__ import annotations
@@ -26,7 +32,7 @@ def main() -> int:
     root = Path(sys.argv[1])
     done = migrate_current_probes(root)
     if not done:
-        print("La biblioteca ya tiene las sondas de corriente y sus JIG: no hay nada que añadir.")
+        print("La biblioteca ya tiene las sondas de corriente y sus JIG de 0.22: no hay nada que cambiar.")
         return 0
     print(f"Añadidos ({len(done)} cambios):")
     for line in done:

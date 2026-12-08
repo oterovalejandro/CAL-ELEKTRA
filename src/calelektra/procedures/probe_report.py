@@ -8,16 +8,16 @@ ambient conditions, changes, limitations of use, verdict) come from
 ``report.common_context``. What is particular to a probe:
 
 * the requirements: the insertion loss (Fwd, and Rev when the template asks for
-  it) and the factor V/I (or I/V), in linear and in dB, in the range of use;
+  it) and the factor V/I, in linear and in dB, in the range of use;
 * the acceptance criteria as the laboratory writes them: «the probe is conforming
   when its measured transfer curve is inside the limits in all the range», the
-  V/I ratio declared by the manufacturer (with its load and its cut-off
-  frequencies), the nominal insertion loss it gives (IL = 20·log10((V/I)/(k·50)))
-  and the tolerance;
+  V/I ratio declared by the manufacturer (its value, or its formula of f as an
+  equation of Word, 0.22) and the nominal insertion loss it gives as an equation
+  (IL (dB) = 20·log10((V/I)/(k·50)), ``declared_ratio``), and the tolerance;
 * a table per direction, a row per report frequency (``informe.frecuencias``,
   21 by default) with the values of the nearest measured point: the insertion
   loss, the factor in linear (with its asymmetric uncertainty, «+U+ / −U−») and in
-  dB, each one with its uncertainty and its limits;
+  dB, each one with its uncertainty and its limits, in Arial 9 on landscape pages;
 * the figures, numbered: the insertion loss and the factor (linear and dB) of
   each direction, in the format of the charts of the laboratory.
 """
@@ -28,11 +28,13 @@ import math
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
 from calelektra.catalog.library import Library
 from calelektra.core.frequency import FrequencyRange
+from calelektra.core.latex import LatexError, office_math
 from calelektra.core.units import format_frequency
 from calelektra.procedures.cable_results import report_frequencies
 from calelektra.procedures.conformity import uncertainty_comment
@@ -289,6 +291,30 @@ def probe_template_file(library: Library, settings: ReportSettings) -> Path:
     return path if path.is_file() else library.root / PROBE_REPORT_TEMPLATE
 
 
+def declared_ratio(spec: ProbeSpecification | None) -> dict[str, Any]:
+    """The criteria of the certificate as the reports of the laboratory write them (0.22): «El fabricante declara una
+    relación V/I de:» and its formula as an equation of Word (or its value, in the sentence), «, que se asocia con una
+    pérdida de inserción de:» and IL (dB) = 20·log10((V/I)/(k·50)) as an equation, and the tolerance."""
+    if spec is None or not spec.has_nominal:
+        return {"declaracion": "", "v_i_formula": False, "ecuacion_v_i": "", "ecuacion_il": "", "tolerancia_criterio": ""}
+    load, tolerance = f"sobre {spec.load}", spec.tolerance_pct_text()
+    if spec.is_formula:
+        declaration = f"{load}{f' ({tolerance})' if tolerance else ''} de:"
+    else:
+        declaration = f"de {spec.nominal:g} V/A{f' {tolerance}' if tolerance else ''} {load}, que se asocia con una pérdida de inserción de:"
+    try:
+        v_i = office_math(spec.v_i_latex() or "") if spec.is_formula else ""
+        il = office_math(spec.il_latex())
+    except LatexError:  # a formula that compiled once always compiles: only as a guard
+        v_i, il = spec.formula_plain(), spec.formula_text()
+    tolerance_text = (
+        f"Tolerancia de ± {spec.tolerance_db:g} dB con respecto a la pérdida de inserción nominal declarada por el fabricante."
+        if spec.tolerance_db is not None
+        else ""
+    )
+    return {"declaracion": declaration, "v_i_formula": spec.is_formula, "ecuacion_v_i": v_i, "ecuacion_il": il, "tolerancia_criterio": tolerance_text}
+
+
 def prepare_probe_certificate(
     library: Library,
     record: TestRecord,
@@ -325,6 +351,7 @@ def prepare_probe_certificate(
     model = model if not maker or model.startswith(maker) else f"{maker} {model}"
     criteria = spec.criteria_lines(span) if spec is not None else []
     requirements = tables.nominal_span or span
+    context.update(declared_ratio(spec))
     context.update(
         {
             "rango": {"inicio": _freq(requirements.start), "fin": _freq(requirements.stop)},

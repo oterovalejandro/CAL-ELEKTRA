@@ -17,7 +17,6 @@ eut: LE9603.001
 rango_ensayo: [200 Hz, 1 GHz]
 criterios_sonda:
   tolerancia_db: 2.5
-  factor: V/I
   sentido_rev: true
 barrido:
   potencia_dbm: 0

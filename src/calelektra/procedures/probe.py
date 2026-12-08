@@ -17,29 +17,37 @@ Pearson: its 50 Ω output is halved on a 50 Ω load) and k = 1 when it gives it 
 key                 quantity                                                    unit
 ==================  =========================================================  ==========
 perdida_fwd/_rev    insertion loss IL = 20·log10|S|, as the reports (negative)  dB
-factor_fwd/_rev     the factor: V/I = k·50·10^(IL/20) or I/V = 1/(V/I)          V/A, A/V
-factor_db_fwd/_rev  the factor in dB: 20·log10(factor) = ±(IL + 20·log10(k·50))  dB(V/A)…
+factor_fwd/_rev     the factor V/I = k·50·10^(IL/20)                            V/A
+factor_db_fwd/_rev  the factor in dB: 20·log10(V/I) = IL + 20·log10(k·50)       dB(V/A)
 vswr_fwd, vswr_rev  VSWR of port 1 (input of the JIG with the probe) and port 2  —
 ==================  =========================================================  ==========
 
-The uncertainty of the factor comes from that of the insertion loss U_IL (the
-VNA, dB): in dB it is the same, U = U_IL; in linear it is asymmetric and exact,
-the transformation of IL ± U_IL (ATN VNA Tools):
+The factor is always V/I (0.22: the I/V of 0.21 is gone). The uncertainty of the
+factor comes from that of the insertion loss U_IL (the VNA, dB): in dB it is the
+same, U = U_IL; in linear it is asymmetric and exact, the transformation of
+IL ± U_IL (ATN VNA Tools):
 
     U+ = F·(10^(U_IL/20) − 1),   U− = F·(1 − 10^(−U_IL/20))
 
-The specification (``ProbeSpecification``) is the nominal curve of the
-datasheet: the nominal V/I with its load (k) and its first-order cut-off
-frequencies (−3 dB), |H(f)| = (f/f_L)/√(1 + (f/f_L)²) · 1/√(1 + (f/f_H)²):
+The specification (``ProbeSpecification``) is the nominal V/I of the datasheet
+with its load (k): a fixed value (V/A) or, since 0.22, a formula of the frequency
+f (Hz) written in LaTeX (``relacion_v_i_formula``, compiled by ``core/latex.py``),
+as the report LE1737 of the laboratory writes it for a Pearson 110:
 
-    IL_nom(f) = 20·log10( (V/I)·|H(f)| / (k·50) )
+    V/I = 0.1 · f/√(f² + 1²) · 1/√(1 + (f/20·10⁶)²)
+
+so that
+
+    IL_nom(f) = 20·log10( V/I(f) / (k·50) )
 
 and the acceptance criterion is IL_nom ± t, with t the tolerance of the test
 template (``criterios_sonda.tolerancia_db``, the «± 2.5 dB with respect to the
 nominal attenuation declared by the manufacturer» of the laboratory) or the own
 one of the probe (``tolerancia_factor_db`` of the unit or the EUT). The
 tolerance of the manufacturer on the V/I ratio (+1/−0 %) is informative. The
-factor passes and fails with the insertion loss (it is the same curve).
+factor passes and fails with the insertion loss (it is the same curve). The
+cut-off frequencies of 0.21 (``frecuencia_corte_inferior`` / ``_superior``) are
+read as the formula of first order they meant (``legacy_formula``).
 """
 
 from __future__ import annotations
@@ -52,6 +60,7 @@ from typing import Any
 import numpy as np
 
 from calelektra.core.frequency import FrequencyRange
+from calelektra.core.latex import Equation, LatexError, latex_number, parse_latex
 from calelektra.core.units import UnitError, format_frequency, parse_frequency
 from calelektra.procedures.coupler import CouplerTrace, Criterion, evaluate_points, failing_points
 from calelektra.procedures.results import db
@@ -59,37 +68,36 @@ from calelektra.procedures.results import db
 PROBE_CATEGORY = "sonda_corriente"
 CRITERIA_KEY = "criterios_sonda"  # of the test template
 TOLERANCE_KEY = "tolerancia_db"  # ± dB around the nominal curve
-FACTOR_KEY = "factor"  # «V/I» (by default) or «I/V»
 REV_KEY = "sentido_rev"  # the Rev direction too (S12): by default
 OWN_TOLERANCE = "tolerancia_factor_db"  # of the unit or the EUT
+FORMULA_KEY = "relacion_v_i_formula"  # the V/I as a formula of f in LaTeX (0.22)
+NOMINAL_KEY = "relacion_v_i_nominal"  # the V/I as a fixed value
 Z0 = 50.0
 LOADS = {"alta impedancia": 2.0, "50 Ω": 1.0}  # load of the V/I ratio of the manufacturer → k
-FACTORS = {  # the factor of the certificate → (name, linear unit, unit in dB)
-    "V/I": ("Factor V/I", "V/A", "dB(V/A)"),
-    "I/V": ("Factor I/V", "A/V", "dB(A/V)"),
-}
+FACTOR_NAME, FACTOR_UNIT, FACTOR_DB_UNIT = "Factor V/I", "V/A", "dB(V/A)"
 SPEC_FIELDS = (
-    "relacion_v_i_nominal",
+    NOMINAL_KEY,
+    FORMULA_KEY,
     "carga_relacion_v_i",
     "tolerancia_v_i_inferior_pct",
     "tolerancia_v_i_superior_pct",
-    "frecuencia_corte_inferior",
+    "frecuencia_corte_inferior",  # 0.21: read as the formula they meant
     "frecuencia_corte_superior",
     OWN_TOLERANCE,
 )
+VARIABLE = "f"  # the variable of the formula: the frequency in Hz
 INDEX = {"S11": (0, 0), "S21": (1, 0), "S12": (0, 1), "S22": (1, 1)}
 LN10_20 = math.log(10) / 20
 
 
-def probe_criteria(criteria: Mapping[str, Any] | None) -> tuple[float | None, str, bool]:
-    """(tolerance in dB, factor «V/I» or «I/V», with Rev) of ``criterios_sonda`` of a test template."""
+def probe_criteria(criteria: Mapping[str, Any] | None) -> tuple[float | None, bool]:
+    """(tolerance in dB, with Rev) of ``criterios_sonda`` of a test template (the «factor» of 0.21 is ignored: V/I)."""
     criteria = criteria or {}
     try:
         tolerance = float(criteria[TOLERANCE_KEY]) if criteria.get(TOLERANCE_KEY) not in (None, "") else None
     except (TypeError, ValueError):
         tolerance = None
-    factor = str(criteria.get(FACTOR_KEY) or "V/I")
-    return tolerance, factor if factor in FACTORS else "V/I", bool(criteria.get(REV_KEY, True))
+    return tolerance, bool(criteria.get(REV_KEY, True))
 
 
 def _number(value: Any) -> float | None:
@@ -116,33 +124,55 @@ def _n(value: float) -> str:
     return f"{value:g}"
 
 
+def legacy_formula(nominal: float, f_low: float | None, f_high: float | None) -> str:
+    """The V/I of 0.21 (a value with first-order cut-off frequencies) as a formula of f, as the laboratory writes it:
+    0.1 · f/√(f² + 1²) · 1/√(1 + (f/20·10⁶)²)."""
+    parts = [latex_number(nominal)]
+    if f_low:
+        parts.append(f"\\frac{{f}}{{\\sqrt{{f^{{2}}+{latex_number(f_low)}^{{2}}}}}}")
+    if f_high:
+        parts.append(f"\\frac{{1}}{{\\sqrt{{1+\\left(\\frac{{f}}{{{latex_number(f_high)}}}\\right)^{{2}}}}}}")
+    return " \\cdot ".join(parts)
+
+
+def compile_formula(text: str) -> Equation:
+    """The V/I of a probe as a formula of f (``LatexError`` if it does not compile or uses another variable)."""
+    equation = parse_latex(text)
+    others = sorted(equation.variables - {VARIABLE})
+    if others:
+        raise LatexError(f"la fórmula solo puede usar la frecuencia f (Hz): sobra {', '.join(others)}")
+    return equation
+
+
 @dataclass
 class ProbeSpecification:
-    nominal: float | None = None  # V/I (V/A) of the datasheet
+    nominal: float | None = None  # V/I (V/A) of the datasheet, a fixed value
+    formula: str | None = None  # or V/I(f) as LaTeX (f in Hz, V/A)
     load: str = "alta impedancia"  # over which the manufacturer gives it
     tolerance_low_pct: float | None = None  # of the manufacturer on the V/I ratio (informative)
     tolerance_high_pct: float | None = None
-    f_low: float | None = None  # −3 dB cut-off frequencies of the nominal curve
-    f_high: float | None = None
     tolerance_db: float | None = None  # ± dB of acceptance around the nominal curve
     tolerance_origin: str | None = None  # plantilla | equipo
-    factor: str = "V/I"  # the factor of the certificate
     rev: bool = True  # the Rev direction (S12) too
     nominal_range: FrequencyRange | None = None
     problems: list[str] = field(default_factory=list)
     origin: dict[str, str] = field(default_factory=dict)
+    equation: Equation | None = field(default=None, repr=False, compare=False)
 
     @classmethod
     def from_fields(
         cls,
         fields: Mapping[str, Any],
         template_tolerance: float | None = None,
-        factor: str = "V/I",
         rev: bool = True,
         nominal_range: FrequencyRange | None = None,
     ) -> ProbeSpecification:
-        spec = cls(factor=factor if factor in FACTORS else "V/I", rev=rev, nominal_range=nominal_range)
-        spec.nominal = _number(fields.get("relacion_v_i_nominal"))
+        spec = cls(rev=rev, nominal_range=nominal_range)
+        spec.nominal = _number(fields.get(NOMINAL_KEY))
+        formula = str(fields.get(FORMULA_KEY) or "").strip() or None
+        f_low, f_high = _frequency(fields.get("frecuencia_corte_inferior")), _frequency(fields.get("frecuencia_corte_superior"))
+        if formula is None and spec.nominal and (f_low or f_high):  # 0.21: a value with its cut-off frequencies
+            formula = legacy_formula(spec.nominal, f_low, f_high)
         load = str(fields.get("carga_relacion_v_i") or "alta impedancia")
         if load not in LOADS:
             spec.problems.append(f"carga de la relación V/I «{load}» desconocida: se toma alta impedancia (k = 2)")
@@ -150,17 +180,28 @@ class ProbeSpecification:
         spec.load = load
         spec.tolerance_low_pct = _number(fields.get("tolerancia_v_i_inferior_pct"))
         spec.tolerance_high_pct = _number(fields.get("tolerancia_v_i_superior_pct"))
-        spec.f_low = _frequency(fields.get("frecuencia_corte_inferior"))
-        spec.f_high = _frequency(fields.get("frecuencia_corte_superior"))
         own = _number(fields.get(OWN_TOLERANCE))
         if own is not None:
             spec.tolerance_db, spec.tolerance_origin = own, "equipo"
         elif template_tolerance is not None:
             spec.tolerance_db, spec.tolerance_origin = float(template_tolerance), "plantilla"
-        if spec.nominal is None or spec.nominal <= 0:
-            spec.problems.append("la sonda no tiene relación V/I nominal: no se evalúa")
+        if formula is not None:
+            spec.formula = formula
+            try:
+                spec.equation = compile_formula(formula)
+            except LatexError as exc:
+                spec.problems.append(f"la fórmula de la relación V/I no es válida: {exc}")
+            spec.nominal = None if spec.equation is not None else spec.nominal
+        if spec.equation is None and (spec.nominal is None or spec.nominal <= 0):
+            if formula is None:
+                spec.problems.append("la sonda no tiene relación V/I nominal (valor o fórmula): no se evalúa")
             spec.nominal = None
-        elif spec.tolerance_db is None:
+        elif spec.equation is not None and nominal_range is not None:
+            probe = np.geomspace(max(nominal_range.start, 1e-3), max(nominal_range.stop, 2e-3), 61)
+            values = spec.v_i(probe)
+            if not np.all(np.isfinite(values)):
+                spec.problems.append(f"la fórmula de la relación V/I no da un valor positivo en todo su rango ({nominal_range})")
+        if spec.evaluable is False and spec.tolerance_db is None and (spec.equation is not None or spec.nominal is not None):
             spec.problems.append("sin tolerancia de aceptación (plantilla de ensayo o propia de la sonda): no se evalúa")
         return spec
 
@@ -169,33 +210,45 @@ class ProbeSpecification:
         return LOADS[self.load]
 
     @property
+    def is_formula(self) -> bool:
+        return self.equation is not None
+
+    @property
+    def has_nominal(self) -> bool:
+        return self.equation is not None or self.nominal is not None
+
+    @property
     def evaluable(self) -> bool:
-        return self.nominal is not None and self.tolerance_db is not None
+        return self.has_nominal and self.tolerance_db is not None
+
+    def v_i(self, frequencies: np.ndarray) -> np.ndarray:
+        """The nominal V/I (V/A) at each frequency: the fixed value or the formula; NaN where it is not positive."""
+        f = np.asarray(frequencies, dtype=float)
+        if self.equation is not None:
+            try:
+                values = np.asarray(self.equation.evaluate(f=f), dtype=float)
+            except (LatexError, TypeError, ValueError):
+                return np.full(len(f), np.nan)
+            values = np.broadcast_to(values, f.shape).astype(float)
+            with np.errstate(invalid="ignore"):
+                return np.where(np.isfinite(values) & (values > 0), values, np.nan)
+        return np.full(len(f), self.nominal if self.nominal is not None else np.nan)
 
     def response(self, frequencies: np.ndarray) -> np.ndarray:
-        """|H(f)| of the nominal curve: first-order high pass at f_L and low pass at f_H."""
-        f = np.abs(np.asarray(frequencies, dtype=float))
-        h = np.ones(len(f))
-        with np.errstate(divide="ignore", invalid="ignore"):
-            if self.f_low:
-                x = f / self.f_low
-                h = h * x / np.sqrt(1 + x**2)
-            if self.f_high:
-                h = h / np.sqrt(1 + (f / self.f_high) ** 2)
-        return h
+        """The nominal V/I relative to its value at its flat band (1 for a fixed value)."""
+        values = self.v_i(frequencies)
+        peak = np.nanmax(values) if np.any(np.isfinite(values)) else np.nan
+        return values / peak
 
     def nominal_il(self, frequencies: np.ndarray) -> np.ndarray:
-        """IL_nom(f) = 20·log10((V/I)·|H(f)| / (k·50)), dB (negative); NaN without nominal."""
-        f = np.asarray(frequencies, dtype=float)
-        if self.nominal is None:
-            return np.full(len(f), np.nan)
-        with np.errstate(divide="ignore"):
-            return 20 * np.log10(self.nominal * self.response(f) / (self.k * Z0))
+        """IL_nom(f) = 20·log10(V/I(f) / (k·50)), dB (negative); NaN without nominal."""
+        with np.errstate(divide="ignore", invalid="ignore"):
+            return 20 * np.log10(self.v_i(frequencies) / (self.k * Z0))
 
     @property
     def flat_il(self) -> float | None:
-        """The nominal insertion loss in the flat band: 20·log10((V/I)/(k·50))."""
-        return 20 * math.log10(self.nominal / (self.k * Z0)) if self.nominal else None
+        """The nominal insertion loss of a fixed V/I: 20·log10((V/I)/(k·50))."""
+        return 20 * math.log10(self.nominal / (self.k * Z0)) if self.nominal and self.equation is None else None
 
     def inside(self, frequencies: np.ndarray) -> np.ndarray:
         f = np.asarray(frequencies, dtype=float)
@@ -209,57 +262,52 @@ class ProbeSpecification:
         nominal = self.nominal_il(f)
         t = self.tolerance_db if self.tolerance_db is not None else np.nan
         low, high = nominal - t, nominal + t
-        factor_a, factor_b = self.factor_of_il(low), self.factor_of_il(high)
+        factor_low, factor_high = self.factor_of_il(low), self.factor_of_il(high)
         return {
             "il_low": low,
             "il_high": high,
             "il_nominal": nominal,
-            "factor_low": np.fmin(factor_a, factor_b),
-            "factor_high": np.fmax(factor_a, factor_b),
-            "factor_db_low": np.fmin(to_db(factor_a), to_db(factor_b)),
-            "factor_db_high": np.fmax(to_db(factor_a), to_db(factor_b)),
+            "factor_low": factor_low,
+            "factor_high": factor_high,
+            "factor_db_low": to_db(factor_low),
+            "factor_db_high": to_db(factor_high),
         }
 
     def factor_of_il(self, il_db: np.ndarray) -> np.ndarray:
-        """The factor of the certificate from the insertion loss: V/I = k·50·10^(IL/20), I/V = 1/(V/I)."""
-        return factor_of_il(il_db, self.k, self.factor)
+        """V/I = k·50·10^(IL/20) from the insertion loss."""
+        return factor_of_il(il_db, self.k)
 
     # ── texts ──────────────────────────────────────────────────────────────
-    @property
-    def factor_name(self) -> str:
-        return FACTORS[self.factor][0]
+    factor_name = FACTOR_NAME
+    factor_unit = FACTOR_UNIT
+    factor_db_unit = FACTOR_DB_UNIT
 
-    @property
-    def factor_unit(self) -> str:
-        return FACTORS[self.factor][1]
+    def tolerance_pct_text(self) -> str:
+        """«+1/−0 %» of the manufacturer (empty without it)."""
+        if self.tolerance_low_pct is None and self.tolerance_high_pct is None:
+            return ""
+        return f"+{_n(self.tolerance_high_pct or 0)}/−{_n(self.tolerance_low_pct or 0)} %"
 
-    @property
-    def factor_db_unit(self) -> str:
-        return FACTORS[self.factor][2]
+    def formula_plain(self) -> str:
+        """The formula as plain text: «0.1·f/√(f²+1²)·1/√(1+(f/(20·10⁶))²)»."""
+        return self.equation.text() if self.equation is not None else (self.formula or "")
 
     def ratio_text(self) -> str:
-        """«0.1 V/A +1/−0 % sobre alta impedancia (frecuencias de corte de 1 Hz y 20 MHz, −3 dB)»."""
-        if self.nominal is None:
+        """«0.1 V/A +1/−0 % sobre alta impedancia» or «V/I = 0.1·f/√(f²+1²)… V/A (f en Hz) +1/−0 % sobre alta impedancia»."""
+        if self.equation is not None:
+            text = f"V/I = {self.formula_plain()} V/A (f en Hz)"
+        elif self.nominal is not None:
+            text = f"{_n(self.nominal)} V/A"
+        else:
             return "—"
-        text = f"{_n(self.nominal)} V/A"
-        if self.tolerance_low_pct is not None or self.tolerance_high_pct is not None:
-            text += f" +{_n(self.tolerance_high_pct or 0)}/−{_n(self.tolerance_low_pct or 0)} %"
-        text += f" sobre {self.load}"
-        cuts = [value for value in (self.f_low, self.f_high) if value]
-        if len(cuts) == 2:
-            text += f" (frecuencias de corte de {_freq(self.f_low)} y {_freq(self.f_high)}, −3 dB)"
-        elif self.f_low:
-            text += f" (frecuencia de corte inferior de {_freq(self.f_low)}, −3 dB)"
-        elif self.f_high:
-            text += f" (frecuencia de corte superior de {_freq(self.f_high)}, −3 dB)"
-        return text
+        tolerance = self.tolerance_pct_text()
+        return f"{text}{' ' + tolerance if tolerance else ''} sobre {self.load}"
 
     def formula_text(self) -> str:
-        """«IL (dB) = 20·log10( (V/I) / (2·50) ) = −60.00 dB en la banda plana»."""
-        k = f"{self.k:g}"
-        text = f"IL (dB) = 20·log10( (V/I) / ({k}·50) )"
+        """«IL (dB) = 20·log10( (V/I) / (2·50) ) = −60.00 dB»: the insertion loss of the nominal V/I."""
+        text = f"IL (dB) = 20·log10( (V/I) / ({self.k:g}·50) )"
         if self.flat_il is not None:
-            text += f" = {self.flat_il:.2f} dB" + (" en la banda plana" if self.f_low or self.f_high else "")
+            text += f" = {self.flat_il:.2f} dB"
         return text
 
     def tolerance_text(self) -> str:
@@ -268,7 +316,7 @@ class ProbeSpecification:
         return f"± {_n(self.tolerance_db)} dB con respecto a la pérdida de inserción nominal"
 
     def criteria_lines(self, span: FrequencyRange | None = None) -> list[tuple[str, list[str]]]:
-        """(name, lines) as the certificate writes the criteria."""
+        """(name, lines) of the criteria in plain text (the forms; the certificate writes equations)."""
         found = [("Relación V/I declarada", [self.ratio_text()]), ("Pérdida de inserción nominal", [self.formula_text()])]
         if self.tolerance_db is not None:
             found.append(("Tolerancia", [self.tolerance_text()]))
@@ -277,19 +325,30 @@ class ProbeSpecification:
     def criterion_text(self, key: str) -> str:
         return f"{self.formula_text()}; {self.tolerance_text()}" if key == "perdida_insercion" else ""
 
+    # ── equations (the certificate) ────────────────────────────────────────
+    def v_i_latex(self) -> str | None:
+        """The declared V/I as LaTeX: «\\mathrm{V/I} = 0.1 \\cdot …» (a formula) or «\\mathrm{V/I} = 0.5»."""
+        if self.equation is not None:
+            return f"\\mathrm{{V/I}} = {self.equation.expression.latex()}"
+        if self.nominal is not None:
+            return f"\\mathrm{{V/I}} = {latex_number(self.nominal)}"
+        return None
+
+    def il_latex(self) -> str:
+        """IL (dB) = 20·log10((V/I)/(k·50)) as LaTeX: the equation of the certificate."""
+        return f"\\mathrm{{IL}}\\,(\\mathrm{{dB}}) = 20\\cdot\\log_{{10}}\\left(\\frac{{\\mathrm{{V/I}}}}{{{self.k:g}\\cdot 50}}\\right)"
+
     # ── record ─────────────────────────────────────────────────────────────
     def to_record(self) -> dict[str, Any]:
         data: dict[str, Any] = {
-            "relacion_v_i_nominal": self.nominal,
+            NOMINAL_KEY: self.nominal,
+            FORMULA_KEY: self.formula if self.equation is not None else None,
             "carga_relacion_v_i": self.load,
             "k": self.k,
             "tolerancia_v_i_inferior_pct": self.tolerance_low_pct,
             "tolerancia_v_i_superior_pct": self.tolerance_high_pct,
-            "frecuencia_corte_inferior_hz": self.f_low,
-            "frecuencia_corte_superior_hz": self.f_high,
             TOLERANCE_KEY: self.tolerance_db,
             "origen_tolerancia": self.tolerance_origin,
-            FACTOR_KEY: self.factor,
             REV_KEY: self.rev,
         }
         if self.nominal_range is not None:
@@ -308,10 +367,10 @@ class ProbeSpecification:
         except (TypeError, ValueError, IndexError):
             nominal_range = None
         fields = dict(data)
-        fields["frecuencia_corte_inferior"] = data.get("frecuencia_corte_inferior_hz")
+        fields["frecuencia_corte_inferior"] = data.get("frecuencia_corte_inferior_hz")  # records of 0.21
         fields["frecuencia_corte_superior"] = data.get("frecuencia_corte_superior_hz")
         fields.pop(OWN_TOLERANCE, None)
-        spec = cls.from_fields(fields, data.get(TOLERANCE_KEY), str(data.get(FACTOR_KEY) or "V/I"), bool(data.get(REV_KEY, True)), nominal_range)
+        spec = cls.from_fields(fields, data.get(TOLERANCE_KEY), bool(data.get(REV_KEY, True)), nominal_range)
         spec.tolerance_origin = data.get("origen_tolerancia", spec.tolerance_origin)
         spec.origin = dict(data.get("origen") or {})
         return spec
@@ -342,13 +401,9 @@ def to_db(values: np.ndarray) -> np.ndarray:
         return 20 * np.log10(np.abs(np.asarray(values, dtype=float)))
 
 
-def factor_of_il(il_db: np.ndarray, k: float, factor: str = "V/I") -> np.ndarray:
-    """V/I = k·50·10^(IL/20) (V/A) or I/V = 1/(V/I) (A/V), from the insertion loss in dB."""
-    v_i = k * Z0 * 10 ** (np.asarray(il_db, dtype=float) / 20)
-    if factor == "I/V":
-        with np.errstate(divide="ignore", invalid="ignore"):
-            return 1.0 / v_i
-    return v_i
+def factor_of_il(il_db: np.ndarray, k: float) -> np.ndarray:
+    """V/I = k·50·10^(IL/20) (V/A), from the insertion loss in dB."""
+    return k * Z0 * 10 ** (np.asarray(il_db, dtype=float) / 20)
 
 
 def factor_uncertainty(factor: np.ndarray, u_il_db: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -380,8 +435,7 @@ def probe_traces(frequencies: np.ndarray, s: np.ndarray, spec: ProbeSpecificatio
     s = np.asarray(s)
     points = len(f)
     k = spec.k if spec is not None else 2.0
-    factor = spec.factor if spec is not None else "V/I"
-    name, unit, unit_db = FACTORS[factor]
+    name, unit, unit_db = FACTOR_NAME, FACTOR_UNIT, FACTOR_DB_UNIT
     traces: dict[str, CouplerTrace] = {}
     with np.errstate(divide="ignore", invalid="ignore"):
         for key, parameter, label in (("vswr_fwd", "S11", "VSWR del puerto 1 (entrada del JIG)"), ("vswr_rev", "S22", "VSWR del puerto 2 (salida de la sonda)")):
@@ -394,7 +448,7 @@ def probe_traces(frequencies: np.ndarray, s: np.ndarray, spec: ProbeSpecificatio
             u_il = _uncertainty(uncertainty, parameter, points)
             sense = "Fwd" if direction == "fwd" else "Rev"
             traces[f"perdida_{direction}"] = CouplerTrace(f"perdida_{direction}", f"Pérdida de inserción {sense}", "dB", il, u_il, parameter, np.degrees(np.angle(values)))
-            linear = factor_of_il(il, k, factor)
+            linear = factor_of_il(il, k)
             plus, minus = factor_uncertainty(linear, u_il)
             traces[f"factor_{direction}"] = ProbeTrace(f"factor_{direction}", f"{name} {sense}", unit, linear, plus, parameter, uncertainty_low=minus)
             traces[f"factor_db_{direction}"] = CouplerTrace(f"factor_db_{direction}", f"{name} {sense} (dB)", unit_db, to_db(linear), u_il, parameter)
@@ -436,7 +490,7 @@ def probe_summary(frequencies: np.ndarray, traces: Mapping[str, CouplerTrace], s
         if len(values):
             data[key] = {"min": round(float(values.min()), 6), "max": round(float(values.max()), 6)}
     if spec is not None:
-        data["factor"] = {"nombre": spec.factor_name, "unidad": spec.factor_unit, "unidad_db": spec.factor_db_unit, "k": spec.k}
+        data["factor"] = {"nombre": FACTOR_NAME, "unidad": FACTOR_UNIT, "unidad_db": FACTOR_DB_UNIT, "k": spec.k}
     return data
 
 
@@ -446,8 +500,7 @@ def probe_csv_columns(frequencies: np.ndarray, traces: Mapping[str, CouplerTrace
     f = np.asarray(frequencies, dtype=float)
     nan = np.full(len(f), np.nan)
     limits = spec.limits(f) if spec is not None else {}
-    unit, unit_db = (spec.factor_unit, spec.factor_db_unit) if spec is not None else FACTORS["V/I"][1:]
-    name = spec.factor_name if spec is not None else FACTORS["V/I"][0]
+    name, unit, unit_db = FACTOR_NAME, FACTOR_UNIT, FACTOR_DB_UNIT
     header, columns = ["Frecuencia (Hz)"], [f]
     for key, sense, parameter in [("fwd", "Fwd", "S21")] + ([("rev", "Rev", "S12")] if spec is None or spec.rev else []):
         il, factor, factor_db = traces[f"perdida_{key}"], traces[f"factor_{key}"], traces[f"factor_db_{key}"]
@@ -465,13 +518,12 @@ def probe_csv_columns(frequencies: np.ndarray, traces: Mapping[str, CouplerTrace
 
 def write_elektra_probe_csv(path, frequencies: np.ndarray, traces: Mapping[str, CouplerTrace], spec: ProbeSpecification | None):
     """The correction file of a current probe for ELEKTRA, as ATN VNA Tools exports it (without phase), in the range of
-    use: ``freq[Hz]; IL[dB]; V/I[V/A]; V/I[dB(V/A)]`` (or I/V, the factor of the template), Fwd (S21)."""
+    use: ``freq[Hz]; IL[dB]; V/I[V/A]; V/I[dB(V/A)]``, Fwd (S21)."""
     from datetime import datetime, timezone
 
     f = np.asarray(frequencies, dtype=float)
     inside = spec.inside(f) if spec is not None else np.ones(len(f), dtype=bool)
-    factor = spec.factor if spec is not None else "V/I"
-    _name, unit, unit_db = FACTORS[factor]
+    factor, unit, unit_db = "V/I", FACTOR_UNIT, FACTOR_DB_UNIT
     lines = [
         "! CAL-ELEKTRA",
         datetime.now(timezone.utc).strftime("! Created: UTC %m/%d/%Y %I:%M:%S %p"),

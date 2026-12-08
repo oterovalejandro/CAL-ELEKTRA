@@ -201,6 +201,7 @@ class Library:
         self.specification_files = sorted((self.root / FOLDERS["especificaciones"]).glob("*.yaml"))
         self._apply_category_changes()
         self._check_coupler_category()
+        self._check_probe_category()
         self._cross_check()
 
     def _check_coupler_category(self) -> None:
@@ -242,6 +243,30 @@ class Library:
                 "«python tools/migrar_acopladores.py <biblioteca>» (docs/20 §9).",
                 category.source_path,
             )
+
+    def _check_probe_category(self) -> None:
+        """A category ``sonda_corriente`` of 0.21, or a test template with the factor I/V: how to bring them up to date."""
+        from calelektra.catalog.migration import probe_category_outdated
+
+        category = self.categories.get("sonda_corriente")
+        why = probe_category_outdated(category) if category is not None else None
+        if why:
+            self._issue(
+                Severity.WARNING,
+                "categoria.anterior",
+                f"La categoría «{category.name}» de la biblioteca es antigua: {why}. Actualícela con "
+                "«python tools/anadir_sondas.py <biblioteca>» (docs/22 §11).",
+                category.source_path,
+            )
+        for procedure in self.procedures.values():
+            if str(procedure.probe_criteria.get("factor") or "").strip().upper() == "I/V":
+                self._issue(
+                    Severity.WARNING,
+                    "plantilla.criterios",
+                    f"Plantilla de ensayo «{procedure.id}»: pide el factor I/V; desde 0.22 el factor de las sondas es siempre V/I "
+                    "(«python tools/anadir_sondas.py <biblioteca>» lo quita de la plantilla).",
+                    procedure.source_path,
+                )
 
     # ── categories that replace others, obsolete fields, fields moved to the units ──
     def category_id(self, category_id: str) -> str:

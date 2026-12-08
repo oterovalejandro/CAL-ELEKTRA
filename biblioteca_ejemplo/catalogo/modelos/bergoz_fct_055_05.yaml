@@ -1,7 +1,7 @@
 # Transformador de corriente rápido Bergoz FCT-055 de 0,5 V/A (FCT: Fast Current Transformer), ventana de
-# 55 mm. Hoja de datos del fabricante (FCT v6.0): sensibilidad 0,5 V/A sobre 50 Ω, tiempo de subida típico
-# 0,30 ns, caída < 3 %/µs (constante L/R ≥ 35 µs), salida SMA. La frecuencia de corte inferior no se declara:
-# la curva nominal es plana por abajo (el laboratorio limita su uso donde no cumple).
+# 55 mm. Hoja de datos del fabricante (FCT v6.0): sensibilidad 0,5 V/A sobre 50 Ω, salida SMA. La frecuencia
+# de corte inferior no se declara: la relación V/I es un valor fijo (el laboratorio limita su uso donde no
+# cumple).
 formato: calelektra/modelo@0.3
 id: bergoz_fct_055_05
 categoria: sonda_corriente
@@ -13,8 +13,4 @@ campos:
   rango_frecuencia: [200 Hz, 1 GHz]
   relacion_v_i_nominal: 0.5
   carga_relacion_v_i: 50 Ω
-  tiempo_subida_ns: 0.3
-  caida_pct_ms: 3000
-  diametro_ventana_mm: 55
-  resistencia_salida_ohm: 50
   conector_salida: { familia: SMA, genero: hembra }

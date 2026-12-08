@@ -21,6 +21,11 @@ them, the maximum VSWR): a ``SpecProfile`` per category. Since 0.20 its
 attenuation is only the nominal with its tolerances (no minimum and maximum: one
 way, without the selector) and the frequency of the nominal attenuation goes in
 the card, beside the nominal.
+
+A JIG of calibration of current probes (0.22, ``docs/22``) has it too, without a
+nominal value (``JIG``: the maximum VSWR of its ports and, optional, the maximum
+insertion loss of its thru). Every new category with values by bands goes here:
+a profile and its table.
 """
 
 from __future__ import annotations
@@ -88,7 +93,7 @@ class SpecProfile:
     """The table of the specification of a category: its columns, its nominal value and its two ways."""
 
     category: str
-    nominal: str  # the key of the nominal value
+    nominal: str | None  # the key of the nominal value (None: the profile has none, a JIG)
     quantity: str  # «Acoplamiento», «Atenuación»: the label of the way
     nominal_name: str  # «Acoplamiento nominal»
     columns: Mapping[str, str]
@@ -98,6 +103,12 @@ class SpecProfile:
     default_mode: str = "minmax"
     nominal_tip: str = ""
     nominal_frequency: str | None = None  # the key of the frequency of the nominal value (an attenuator)
+    own_label: str = "Tolerancias propias de este equipo (distintas de las del fabricante)"
+    own_note: str = (
+        "Se evalúa con ellas en lugar de las del modelo (y de las de la plantilla de ensayo), y el certificado lo dice en "
+        "un comentario: «Para la evaluación del cumplimiento de los criterios de aceptación, en el rango de frecuencia "
+        "de …, se ha tenido en cuenta una tolerancia de … sobre el …, distinta a la declarada por el fabricante»."
+    )
 
     @property
     def spec_keys(self) -> tuple[str, ...]:
@@ -106,7 +117,8 @@ class SpecProfile:
     @property
     def table_keys(self) -> tuple[str, ...]:
         """What the table edits (the forms of the fields leave them out)."""
-        return (self.nominal, *((self.nominal_frequency,) if self.nominal_frequency else ()), *self.spec_keys)
+        nominal = (self.nominal,) if self.nominal else ()
+        return (*nominal, *((self.nominal_frequency,) if self.nominal_frequency else ()), *self.spec_keys)
 
     @property
     def single_mode(self) -> bool:
@@ -151,7 +163,23 @@ ATTENUATOR = SpecProfile(
     nominal_tip="Atenuación nominal del modelo (dB): con sus tolerancias y la planitud, la ventana de la atenuación",
     nominal_frequency="frecuencia_atenuacion_nominal",
 )
-PROFILES = {profile.category: profile for profile in (COUPLER, ATTENUATOR)}
+JIG = SpecProfile(
+    "jig",
+    None,
+    "Límites",
+    "",
+    {"vswr_max": "VSWR máx.\n(puertos A y B)", "perdidas_insercion_max_db": "IL máx. del thru\n(dB, opcional)"},
+    {
+        "vswr_max": "VSWR máximo de los puertos A y B del JIG: el ensayo de una sonda lo comprueba antes de colocarla",
+        "perdidas_insercion_max_db": "Pérdida de inserción máxima del thru del JIG (dB): opcional, solo para el certificado del JIG",
+    },
+    {"max": "Valores máximos"},
+    {"minmax": (), "nominal": ()},
+    default_mode="max",
+    own_label="Límites propios de este JIG (distintos de los del fabricante)",
+    own_note="Se comprueba con ellos en lugar de con los del modelo: su VSWR en el ensayo de una sonda y, en su propio certificado, también la pérdida de inserción.",
+)
+PROFILES = {profile.category: profile for profile in (COUPLER, ATTENUATOR, JIG)}
 
 
 def profile_of(category_id: str | None) -> SpecProfile | None:
@@ -242,8 +270,12 @@ class CouplerSpecTable(QWidget):
         self.nominal.textEdited.connect(lambda _t: self.changed.emit())
         coupling.addWidget(self.coupling_mode)
         coupling.addSpacing(16)
-        coupling.addWidget(QLabel(f"{profile.nominal_name} (dB):" if profile.single_mode else "Nominal (dB):"))
+        nominal_label = QLabel(f"{profile.nominal_name} (dB):" if profile.single_mode else "Nominal (dB):")
+        coupling.addWidget(nominal_label)
         coupling.addWidget(self.nominal)
+        if profile.nominal is None:  # a JIG: only the values by bands
+            nominal_label.setVisible(False)
+            self.nominal.setVisible(False)
         self.nominal_frequency: QLineEdit | None = None
         if profile.nominal_frequency:  # an attenuator: the frequency of its nominal attenuation, beside it
             self.nominal_frequency = QLineEdit()
@@ -311,7 +343,7 @@ class CouplerSpecTable(QWidget):
 
     def load(self, values: Mapping[str, Any]) -> None:
         self.table.setRowCount(0)
-        nominal = values.get(self.profile.nominal)
+        nominal = values.get(self.profile.nominal) if self.profile.nominal else None
         self.nominal.setText(_text(float(nominal)) if isinstance(nominal, (int, float)) else ("" if nominal is None else str(nominal)))
         if self.nominal_frequency is not None:
             frequency = values.get(self.profile.nominal_frequency)
@@ -425,7 +457,7 @@ class CouplerSpecTable(QWidget):
         """
         uppers = self.uppers()
         profile = self.profile
-        found: dict[str, Any] = {profile.nominal: self.nominal_value()}
+        found: dict[str, Any] = {profile.nominal: self.nominal_value()} if profile.nominal else {}
         if self.nominal_frequency is not None:
             text = self.nominal_frequency.text().strip()
             if text:
@@ -448,7 +480,7 @@ class CouplerSpecTable(QWidget):
                 except ValueError as exc:
                     raise FieldError(f"«{profile.names[key]}», banda {row + 1}: «{text}» no es un número") from exc
             found[key] = self._column(key, uppers, numbers)
-        if self.mode == "nominal" and any(found.get(key) is not None for key in profile.mode_keys["nominal"]):
+        if profile.nominal and self.mode == "nominal" and any(found.get(key) is not None for key in profile.mode_keys["nominal"]):
             if found[profile.nominal] is None:
                 article = "la" if profile.nominal_name.startswith("Atenuación") else "el"
                 raise FieldError(f"Con nominal ± tolerancia hace falta {article} {profile.nominal_name[:1].lower() + profile.nominal_name[1:]}")
@@ -495,14 +527,10 @@ class CouplerSpecCard(QWidget):
         layout.addWidget(self.model_title)
         self.model_table = CouplerSpecTable(specs, editable=False, profile=profile)
         layout.addWidget(self.model_table)
-        self.own = QCheckBox("Tolerancias propias de este equipo (distintas de las del fabricante)")
+        self.own = QCheckBox(profile.own_label)
         self.own.toggled.connect(self._own_toggled)
         layout.addWidget(self.own)
-        self.note = QLabel(
-            "Se evalúa con ellas en lugar de las del modelo (y de las de la plantilla de ensayo), y el certificado lo dice en "
-            "un comentario: «Para la evaluación del cumplimiento de los criterios de aceptación, en el rango de frecuencia "
-            "de …, se ha tenido en cuenta una tolerancia de … sobre el …, distinta a la declarada por el fabricante»."
-        )
+        self.note = QLabel(profile.own_note)
         self.note.setObjectName("pageSubtitle")
         self.note.setWordWrap(True)
         layout.addWidget(self.note)

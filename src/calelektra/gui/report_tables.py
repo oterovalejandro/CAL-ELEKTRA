@@ -141,7 +141,7 @@ def _lower_first(text: str) -> str:
 
 
 def probe_tables_layout(factor: str, unit: str, unit_db: str) -> dict:
-    """The tables of a current probe with the factor of its template (V/I or I/V) and its units."""
+    """The tables of a current probe with its factor (V/I: the only one since 0.22) and its units."""
     return {
         key: (
             name,

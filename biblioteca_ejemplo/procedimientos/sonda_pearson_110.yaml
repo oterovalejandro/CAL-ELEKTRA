@@ -1,7 +1,8 @@
 # Plantilla de ensayo: sonda de corriente Pearson 110 (LE9601.001) en el JIG ATN NN-FF 1 GHz con el VNA de baja
-# frecuencia, de 5 Hz a 20 MHz. Planos calibrados sin el JIG; el JIG solo (VSWR y thru frente a sus límites); thru
+# frecuencia, de 5 Hz a 20 MHz. Planos calibrados sin el JIG; el JIG solo (su VSWR frente a su máximo; su thru se guarda); thru
 # con el JIG (reciprocidad y repetibilidad); la sonda en el JIG. Criterio del laboratorio: la curva nominal de la
-# hoja (0,1 V/A sobre alta impedancia, k = 2, cortes de 1 Hz y 20 MHz) ± 2,5 dB. Factor V/I en V/A y en dB(V/A).
+# hoja (la fórmula de V/I del informe LE1737: 0,1 V/A sobre alta impedancia, k = 2, con cortes de 1 Hz y 20 MHz)
+# ± 2,5 dB. Factor V/I en V/A y en dB(V/A).
 formato: calelektra/procedimiento@0.3
 id: sonda_pearson_110
 nombre: Sonda de corriente Pearson 110 en el JIG NN-FF → certificado
@@ -18,7 +19,6 @@ eut: LE9601.001
 rango_ensayo: [5 Hz, 20 MHz]
 criterios_sonda:
   tolerancia_db: 2.5
-  factor: V/I
   sentido_rev: false
 barrido:
   potencia_dbm: 0

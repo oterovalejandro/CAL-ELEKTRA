@@ -1,8 +1,7 @@
 # Sonda de corriente Pearson Electronics 101 (Wideband Current Monitor). Hoja de datos del fabricante:
-# sensibilidad 0,01 V/A +1/−0 % (sobre alta impedancia), resistencia de salida 50 Ω, corriente de pico
-# 50 000 A, corriente eficaz 200 A, producto I·t 2,5 A·s máx. (0,8 A·s típico sin polarización), caída
-# 0,1 %/ms, tiempo de subida útil 100 ns, frecuencias de corte (−3 dB) de 0,25 Hz y 4 MHz (aproximadas),
-# peso 23 oz, salida BNC.
+# sensibilidad 0,01 V/A +1/−0 % (sobre alta impedancia), corriente de pico 50 000 A, frecuencias de corte
+# (−3 dB) de 0,25 Hz y 4 MHz (aproximadas), salida BNC.
+# La relación V/I es un valor fijo, como la declara el informe LE0562.000 del laboratorio («0.01 +1/0%»).
 formato: calelektra/modelo@0.3
 id: pearson_101
 categoria: sonda_corriente
@@ -16,13 +15,5 @@ campos:
   carga_relacion_v_i: alta impedancia
   tolerancia_v_i_inferior_pct: 0
   tolerancia_v_i_superior_pct: 1
-  frecuencia_corte_inferior: 0.25 Hz
-  frecuencia_corte_superior: 4 MHz
-  resistencia_salida_ohm: 50
   corriente_pico_max_a: 50000
-  corriente_rms_max_a: 200
-  producto_it_max_as: 2.5
-  caida_pct_ms: 0.1
-  tiempo_subida_ns: 100
-  peso_g: 652
   conector_salida: { familia: BNC, genero: hembra }

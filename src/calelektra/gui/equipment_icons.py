@@ -134,6 +134,13 @@ def _nut(d: _Draw, x: float, y: float, w: float = 6.0, h: float = 16.0) -> None:
     d.line((x, y + h * 0.67), (x + w, y + h * 0.67))
 
 
+def _nut_up(d: _Draw, x: float, y: float, w: float = 12.0, h: float = 7.0) -> None:
+    """Coupling nut of a coaxial connector pointing up or down, seen from the side (x, y: top left)."""
+    d.rect(x, y, w, h, 1.0)
+    d.line((x + w * 0.33, y), (x + w * 0.33, y + h))
+    d.line((x + w * 0.67, y), (x + w * 0.67, y + h))
+
+
 def _coax_end(d: _Draw, face: float, y: float, direction: int) -> float:
     """Connector at the end of a cable: nut at ``face``, body behind it; returns where the cable starts."""
     nut_w, body_w = 5.0, 5.0
@@ -351,18 +358,19 @@ def _current_probe(d: _Draw) -> None:
 
 @_glyph("jig", "JIG de calibración")
 def _jig(d: _Draw) -> None:
-    """A JIG of calibration of current probes: a fixture with its central conductor between two coaxial connectors and,
-    dashed, the place of the probe around the conductor."""
-    d.rect(9, 13, 30, 22, 2)  # the fixture
-    _nut(d, 3, 16, 6, 16)  # connector A
-    _nut(d, 39, 16, 6, 16)  # connector B
+    """A JIG of calibration of current probes, standing (0.22): a short fixture with its connectors A (top) and B
+    (bottom), the central conductor between them, dashed the place of the probe around the conductor and, on the left,
+    where the output of the probe comes out (towards the VNA, as in the hardware setup)."""
+    d.rect(16, 11, 18, 26, 2)  # the fixture
+    _nut_up(d, 19, 4, 12, 7)  # connector A
+    _nut_up(d, 19, 37, 12, 7)  # connector B
     d.pen(2.8)
-    d.line((9, 24), (39, 24))  # the central conductor
+    d.line((25, 11), (25, 37))  # the central conductor
     d.pen(1.2, dashed=True)
-    d.ellipse(19, 15, 10, 18)  # the probe goes around it
+    d.ellipse(17.5, 19.5, 15, 9)  # the probe goes around it
     d.pen()
-    d.line((13, 35), (13, 39), (17, 39))  # feet
-    d.line((35, 35), (35, 39), (31, 39))
+    d.line((16, 24), (8, 24))  # the output of the probe, to the left
+    d.rect(3, 21, 5, 6, 1.0)
 
 
 @_glyph("lisn", "LISN")
