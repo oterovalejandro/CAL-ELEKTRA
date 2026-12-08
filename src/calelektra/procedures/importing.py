@@ -8,14 +8,15 @@ as a measurement,
     validación → importación de las medidas → incertidumbre → evaluación pasa / falla → exportación → cierre
 
 so a cable (``vna_2_puertos`` and ``vna_transmision``), a directional coupler (``vna_acoplador``, one
-file per pair of ports) and a LISN or another impedance (``vna_1_puerto``) get their uncertainty, pass /
-fail, result files, tables and certificate as if they had been measured. What the files cannot say is
-declared by the template and its setup, and the record says so:
+file per pair of ports), a LISN or another impedance (``vna_1_puerto``) and a current probe
+(``vna_sonda_corriente``: the probe in its JIG and, optional, the JIG without probe, its check) get their
+uncertainty, pass / fail, result files, tables and certificate as if they had been measured. What the files
+cannot say is declared by the template and its setup, and the record says so:
 
 * the frequencies are those of the files (a warning if they are not those of the hardware setup); the
   IFBW, power and averaging of the record are those of the template;
 * the calibration is that of the setup (method, kit, planes), declared: CAL-ELEKTRA did not make it, and
-  there is no verification;
+  there is no verification (with a probe, neither the thru with the JIG);
 * the VNA is that of the setup (its uncertainty file); the identification in the comments of the file
   (``*IDN?`` of the instrument, as R&S and Keysight write it) is kept and compared with it;
 * the time of the measurement (start and end of the test, for the ambient conditions of the TPH probe
@@ -57,7 +58,9 @@ from calelektra.procedures.engine import (
 )
 from calelektra.procedures.model import TRACES, ProcedureTemplate
 
-IMPORT_ALGORITHMS = ("vna_2_puertos", "vna_transmision", "vna_acoplador", "vna_1_puerto")
+IMPORT_ALGORITHMS = ("vna_2_puertos", "vna_transmision", "vna_acoplador", "vna_1_puerto", "vna_sonda_corriente")
+JIG_FILE = "JIG"  # a current probe: the file of its JIG without probe (optional), the check of the JIG
+OPTIONAL_FILES = (JIG_FILE,)
 IMPORT_FOLDER = "importados"
 FILE_PATTERNS = ("*.s1p", "*.s2p", "*.s3p", "*.s4p")
 TIME_ORIGINS = {
@@ -206,16 +209,37 @@ def ports_in_name(name: str) -> list[str]:
     return ports
 
 
+def import_names(plan: RunPlan) -> list[str]:
+    """The files of an import: one per measurement of the plan and, for a current probe, that of its JIG without probe
+    (optional: without it the JIG is not checked)."""
+    names = [measurement.name for measurement in plan.measurements]
+    return names + [JIG_FILE] if plan.is_probe else names
+
+
+def _names_the_jig(path: Path) -> bool:
+    """«…_jig.s2p», «JIG sin sonda.s2p»: the word «jig» in the name."""
+    return re.search(r"(?:^|[^a-z])jig(?:[^a-z]|$)", path.stem.lower()) is not None
+
+
 def assign_files(measurements: list[PlannedMeasurement] | list[str], paths: Iterable[str | Path]) -> dict[str, Path]:
     """Automatic assignment of files to the measurements of a test.
 
-    One measurement («DUT»): the file, if there is only one. The pairs of a coupler: by the names of their
-    ports in the file names (the last two named, in order: «…_In-Out.s2p» is the pair In – Out).
+    One measurement («DUT»): the file, if there is only one. A current probe («DUT» and «JIG»): the file whose name
+    says «jig» is that of the JIG without probe (as CAL-ELEKTRA exports it: «…_jig.s2p»), the other one that of the
+    probe. The pairs of a coupler: by the names of their ports in the file names (the last two named, in order:
+    «…_In-Out.s2p» is the pair In – Out).
     """
     names = [m.name if isinstance(m, PlannedMeasurement) else m for m in measurements]
     paths = [Path(p) for p in paths]
     if names == ["DUT"]:
         return {"DUT": paths[0]} if len(paths) == 1 else {}
+    if names == ["DUT", JIG_FILE]:
+        jig = [path for path in paths if _names_the_jig(path)]
+        others = [path for path in paths if not _names_the_jig(path)]
+        assigned = {JIG_FILE: jig[0]} if len(jig) == 1 else {}
+        if len(others) == 1:
+            assigned["DUT"] = others[0]
+        return assigned
     assigned: dict[str, Path] = {}
     for path in paths:
         ports = ports_in_name(path.name)
@@ -305,6 +329,14 @@ def file_issues(library: Library, plan: RunPlan, files: Mapping[str, Measurement
         )
         if f[0] < plan_f.start * (1 - 1e-9) or f[-1] > plan_f.stop * (1 + 1e-9):
             warning(f"Los ficheros salen del rango de frecuencias del hardware setup ({plan_f.range})")
+    if plan.is_probe:
+        jig = files.get(JIG_FILE)
+        if jig is None:
+            warning("Sin el fichero del JIG sin sonda: no se comprueban su VSWR ni su thru (no habrá «_jig.s2p» ni comprobación del JIG)")
+        elif jig.data.n_ports != 2:
+            error(f"«{jig.path.name}» (JIG sin sonda) tiene {jig.data.n_ports} puerto(s): el JIG necesita un .s2p (sus extremos A y B)")
+        elif abs(jig.data.reference_impedance - reference) > 1e-9:
+            error(f"«{jig.path.name}» está referido a {jig.data.reference_impedance:g} Ω y el VNA del setup mide con {reference:g} Ω")
     given = [f for f in files.values() if f is not None]
     simulated = [f.path.name for f in given if f.simulated]
     if simulated:
@@ -443,6 +475,28 @@ class ImportRunner(ProcedureRunner):
                 entry["simulado"] = True
             entries.append(entry)
             self._log(f"Medida {measurement.title}: «{file.path.name}» ({file.describe()})")
+        jig_text = ""
+        if plan.is_probe and JIG_FILE in self.files:  # the JIG without probe: its check, as measured (``_step_jig``)
+            file = self.files[JIG_FILE]
+            jig_s = file.data.s[:, :2, :2]
+            check = self._check_jig(file.data.frequencies, jig_s)
+            entries.append(
+                {
+                    "medida": JIG_FILE,
+                    "fichero": self._keep_import(file.path, JIG_FILE, used),
+                    "original": file.path.name,
+                    "sha256": file.sha256,
+                    "puertos": file.data.n_ports,
+                    "zr_ohm": file.data.reference_impedance,
+                    "puntos": len(file.data.frequencies),
+                    **({"identificacion": file.identification} if file.identification else {}),
+                    **({"creado": file.created.isoformat(timespec="seconds")} if file.created is not None else {}),
+                    **({"simulado": True} if file.simulated else {}),
+                }
+            )
+            state = "sin límites" if check["correcto"] is None else ("dentro de sus límites" if check["correcto"] else "FUERA DE SUS LÍMITES")
+            jig_text = f"; JIG «{check['equipo']}» {state}"
+            self._log(f"JIG sin sonda: «{file.path.name}» ({file.describe()}): {state}, {self._jig_values(check)}", "aviso" if check["correcto"] is False else "info")
         assert result.frequencies is not None
         record.importation = {
             "fecha": datetime.now().isoformat(timespec="seconds"),
@@ -469,7 +523,7 @@ class ImportRunner(ProcedureRunner):
         warnings = [i for i in issues if i.severity is Severity.WARNING]
         count = len(plan.measurements)
         detail = (f"{count} ficheros" if count > 1 else f"«{entries[0]['original']}»") + f": {len(f)} puntos, {format_frequency(f[0])} – {format_frequency(f[-1])}"
-        detail += f"; medida del {self.start:%d/%m/%Y %H:%M} ({TIME_ORIGINS[self.time_origin]})"
+        detail += jig_text + f"; medida del {self.start:%d/%m/%Y %H:%M} ({TIME_ORIGINS[self.time_origin]})"
         if warnings:
             detail += f" ({len(warnings)} avisos)"
         return ("aviso" if warnings else "ok"), detail

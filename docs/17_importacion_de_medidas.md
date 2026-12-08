@@ -6,9 +6,10 @@ programa, desde el propio VNA o antes de tener CAL-ELEKTRA. La importación es u
 crea el registro del ensayo y aplica el mismo postprocesado que una medida —incertidumbre, pasa / falla,
 ficheros de resultados, tablas Fwd / Rev, condiciones ambientales, paquete .zip y certificado—.
 
-Sirve para el **cable** (`vna_2_puertos`, y también `vna_transmision`), el **acoplador direccional**
-(`vna_acoplador`) y la **LISN** u otra impedancia (`vna_1_puerto`). Código: `procedures/importing.py`
-(motor) y `gui/import_measurements.py` (diálogo).
+Sirve para el **cable** (`vna_2_puertos`, y también `vna_transmision`; también los atenuadores y la
+calibración de un JIG), el **acoplador direccional** (`vna_acoplador`), la **LISN** u otra impedancia
+(`vna_1_puerto`) y, desde 0.21.1, la **sonda de corriente** (`vna_sonda_corriente`, docs/22). Código:
+`procedures/importing.py` (motor) y `gui/import_measurements.py` (diálogo).
 
 ![Importar medidas: la plantilla del acoplador y un fichero por par de puertos, asignados por su nombre](capturas/v13/20c_importar_medidas.png)
 
@@ -29,6 +30,12 @@ con los ficheros de una medida simulada de cada tipo).
 | `vna_transmision` | «DUT» | `.s2p`: solo se toma S21, como en la medida |
 | `vna_acoplador` | un par por medida: «In-Out», «In-Coupl. Fwd»… | un `.s2p` por par, todos con las mismas frecuencias |
 | `vna_1_puerto` (LISN) | «DUT» | `.s1p`, o la reflexión del puerto del VNA del setup de un fichero de más puertos |
+| `vna_sonda_corriente` (0.21.1) | «DUT» (la sonda en su JIG) y, opcional, «JIG» (el JIG sin sonda) | dos `.s2p`; el del JIG, con sus frecuencias. Sin él, no se comprueba el JIG |
+
+Con el fichero del JIG sin sonda, la importación hace la comprobación del JIG de una medida
+(`ProcedureRunner._check_jig`: su VSWR y su thru frente a sus límites, `resultados.jig`, `<resultado>_jig.s2p`
+y el comentario del certificado si no los cumple). La verificación con el thru del JIG (reciprocidad y
+repetibilidad) no se puede hacer: como en todas las importaciones, el registro dice que no se hizo.
 
 Se toman las trazas del algoritmo (`TRACES`), como las lee una medida; las demás quedan sin dato.
 
@@ -73,7 +80,9 @@ operador manteniendo la separación entre los ficheros. Con ella:
 
 Errores (no se importa):
 
-* falta el fichero de una medida (en un acoplador, el de un par);
+* falta el fichero de una medida (en un acoplador, el de un par; en una sonda, el de la sonda: el del JIG es
+  opcional y su falta es un aviso);
+* el fichero del JIG sin sonda no es un `.s2p` o está referido a otra impedancia;
 * el fichero no tiene los puertos de la medida (p. ej. un `.s1p` para un cable);
 * el fichero está referido a otra impedancia que la del VNA (`impedancia_ref_ohm`, 50 Ω): no se
   renormaliza;
@@ -121,15 +130,17 @@ su SHA-256.
 ## 6. En la interfaz
 
 * **Ensayo → Importar medidas…** (Ctrl+I), «Importar medidas» en la cinta de **Ensayos** (en la carpeta
-  seleccionada) y de **Plantillas de ensayo** (con la plantilla seleccionada; solo las de cable, acoplador
-  e impedancia).
+  seleccionada) y de **Plantillas de ensayo** (con la plantilla seleccionada; solo las de cable, acoplador,
+  impedancia y sonda de corriente).
 * El diálogo es el de «Lanzar ensayo» con la tarjeta **Ficheros de medida**: una fila por medida de la
   plantilla con su fichero, su contenido (puertos, puntos, rango, identificación) y su fecha. «Añadir
   ficheros…» asigna varios a la vez por el nombre de los puertos del acoplador en el nombre del fichero
   (`ports_in_name`: In / entrada, Out / salida, Coupl. Fwd / CPL FWD / CFWD, Coupl. Rev…; los dos últimos
   nombrados, en orden); un fichero sin nombres de puertos va a la fila seleccionada. Doble clic en una fila
-  para elegir su fichero. «Hora de la medida»: la de los ficheros, o la que se escriba. La comprobación
-  previa muestra los errores y avisos de la plantilla y de los ficheros.
+  para elegir su fichero. En una sonda, las filas son «Medida del EUT» y «JIG sin sonda (opcional)»: el
+  fichero con «jig» en el nombre (el `…_jig.s2p` que exporta CAL-ELEKTRA) va a la segunda (`import_names`,
+  `JIG_FILE`). «Hora de la medida»: la de los ficheros, o la que se escriba. La comprobación previa muestra
+  los errores y avisos de la plantilla y de los ficheros.
 * La ventana del ensayo muestra el flujo de la importación y la etiqueta **MEDIDA IMPORTADA**; en
   «Resultados», los ficheros importados, la hora de la medida y la calibración declarada.
 * **Repetir importación** importa otra vez las copias de `importados/` con la versión actual de la
@@ -144,15 +155,17 @@ su SHA-256.
 from calelektra.procedures.importing import ImportRunner, assign_files
 
 files = {"DUT": Path("LE2333.001_medida.s2p")}                       # o {"In-Out": …, "In-Coupl. Fwd": …}
+# una sonda: {"DUT": Path("sonda.s2p"), "JIG": Path("sonda_jig.s2p")}  (el del JIG, opcional)
 result = ImportRunner(library, library.procedures["cable_sucoflex_526s"], files,
                       measured=datetime(2026, 9, 15, 13, 47), folder=carpeta, name="LE2333.001").run()
 result.record          # el ensayo, como el de una medida
 ```
 
 `read_measurement_file`, `file_identification`, `file_created`, `measurement_times`, `assign_files`,
-`file_issues` (errores y avisos para el diálogo), `measurement_data`, `sweep_mode` e `import_sources`
-(los ficheros guardados de un ensayo importado, para repetirlo). Tests: `tests/test_importing.py` y
-`tests/test_gui_import.py`.
+`import_names` (las filas del diálogo: las medidas y, en una sonda, el JIG), `file_issues` (errores y avisos
+para el diálogo), `measurement_data`, `sweep_mode` e `import_sources` (los ficheros guardados de un ensayo
+importado, para repetirlo). Tests: `tests/test_importing.py`, `tests/test_gui_import.py` y, de las sondas y el
+JIG, `tests/test_current_probe.py`.
 
 ## 8. Lo que no hace
 

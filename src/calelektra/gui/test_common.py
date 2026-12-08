@@ -88,6 +88,17 @@ def plan_html(library: Library, plan: RunPlan) -> str:
         if procedure.algorithm == "vna_acoplador":
             pairs = ", ".join(f"{m.title} ({m.dut_ports[0]} en PR1, {m.dut_ports[1]} en PR2)" for m in plan.measurements)
             lines.append(f"<b>Pares de puertos</b> (los otros dos en las cargas de 50 Ω del kit): {html.escape(pairs)}")
+        elif plan.is_probe:  # the probe around the conductor of the JIG: its output on a plane, the JIG between PR1 and the kit
+            measurement = plan.measurements[0]
+            expanded = measurement.expanded or plan.expanded
+            port = measurement.dut_ports[0] if measurement.dut_ports else "Salida"
+            own = f"{plan.dut_role}.{port}"
+            plane = expanded.plane_of(own, "medida") or "—"
+            through = [element.equipment_id for element in expanded.port_transitions.get(own, [])]
+            via = f" (con {', '.join(f'«{e}»' for e in through)})" if through else ""
+            jig = f"«{plan.jig.id}»" if plan.jig is not None else "—"
+            text = f"{port} de la sonda en {plane}{via}; la sonda alrededor del conductor del JIG {jig}"
+            lines.append(f"<b>Puertos del EUT:</b> {html.escape(text)}")
         else:
             ports = ", ".join(f"{port} en {path.plane}" for path, port in zip(plan.expanded.paths, plan.measurements[0].dut_ports))
             lines.append(f"<b>Puertos del EUT:</b> {html.escape(ports)}")

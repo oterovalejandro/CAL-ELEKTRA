@@ -1,10 +1,11 @@
 """Import of measurement files: the dialog that chooses the test template and the files (``docs/17``).
 
-Like the launch of a test: the folder, the template (only those of a cable, a directional coupler or an
-impedance —LISN—), the name and the operator; then one Touchstone file per measurement of the template
-(the EUT, or each pair of ports of a coupler, assigned by the names of their ports in the file names) and the
-time of the measurement (that of the files, or the one the operator gives). The check shows what the import
-will do with them before creating the test (``procedures/importing.py``).
+Like the launch of a test: the folder, the template (only those of a cable, a directional coupler, an
+impedance —LISN— or a current probe), the name and the operator; then one Touchstone file per measurement of
+the template (the EUT, or each pair of ports of a coupler, assigned by the names of their ports in the file
+names; a current probe, and optionally its JIG without probe) and the time of the measurement (that of the
+files, or the one the operator gives). The check shows what the import will do with them before creating the
+test (``procedures/importing.py``).
 """
 
 from __future__ import annotations
@@ -37,10 +38,13 @@ from calelektra.gui.test_window import LaunchTestDialog
 from calelektra.procedures.importing import (
     FILE_PATTERNS,
     IMPORT_ALGORITHMS,
+    JIG_FILE,
+    OPTIONAL_FILES,
     TIME_ORIGINS,
     MeasurementFile,
     assign_files,
     file_issues,
+    import_names,
     measurement_times,
     read_measurement_file,
 )
@@ -60,7 +64,7 @@ class ImportMeasurementsDialog(LaunchTestDialog):
         "medida (incertidumbre, pasa / falla, resultados y certificado), con los ficheros guardados en él."
     )
     ACCEPT = ("importar", "Importar medidas")
-    EMPTY = "La biblioteca no tiene plantillas de ensayo de cable, acoplador direccional o impedancia (LISN)."
+    EMPTY = "La biblioteca no tiene plantillas de ensayo de cable, acoplador direccional, impedancia (LISN) o sonda de corriente."
 
     def __init__(
         self,
@@ -116,8 +120,9 @@ class ImportMeasurementsDialog(LaunchTestDialog):
         self._measurement_names: list[str] = []
         card = style.Card("Ficheros de medida", icon_name="importar")
         hint = QLabel(
-            "Un fichero por medida: el del EUT (.s2p de un cable, .s1p de una impedancia) o uno por par de puertos de un acoplador "
-            "(.s2p, asignados por los nombres de sus puertos: «…_In-Out.s2p»). Doble clic en una fila para elegir su fichero."
+            "Un fichero por medida: el del EUT (.s2p de un cable, .s1p de una impedancia), uno por par de puertos de un acoplador "
+            "(.s2p, asignados por los nombres de sus puertos: «…_In-Out.s2p») o, en una sonda de corriente, el .s2p de la sonda "
+            "en su JIG y, opcional, el del JIG sin sonda («…_jig.s2p»). Doble clic en una fila para elegir su fichero."
         )
         hint.setWordWrap(True)
         hint.setObjectName("pageSubtitle")
@@ -146,7 +151,7 @@ class ImportMeasurementsDialog(LaunchTestDialog):
         return self.measured_start().date()
 
     def _plan_changed(self) -> None:
-        names = [m.name for m in self.plan.measurements] if self.plan is not None else []
+        names = import_names(self.plan) if self.plan is not None else []
         if names != self._measurement_names:  # another template: other measurements
             self._measurement_names = names
             kept = {name: path for name, path in self.chosen.items() if name in names}
@@ -176,6 +181,8 @@ class ImportMeasurementsDialog(LaunchTestDialog):
     # ── files ──────────────────────────────────────────────────────────────
     @staticmethod
     def _title(name: str) -> str:
+        if name == JIG_FILE:
+            return "JIG sin sonda (opcional)"
         return "Medida del EUT" if name == "DUT" else f"Par {name.replace('-', ' – ')}"
 
     def _set_file(self, name: str, path: Path) -> None:
@@ -295,7 +302,10 @@ class ImportMeasurementsDialog(LaunchTestDialog):
             self.table.insertRow(row)
             path = self.chosen.get(name)
             file = self.files.get(name)
-            if path is None:
+            if path is None and name in OPTIONAL_FILES:
+                cells = [self._title(name), "— sin fichero —", "Opcional: su VSWR y su thru comprueban el JIG antes de la sonda", ""]
+                color = style.WARNING
+            elif path is None:
                 cells = [self._title(name), "— sin fichero —", "Elija el fichero de esta medida", ""]
                 color = style.ERROR
             elif name in self.read_errors:
@@ -314,7 +324,8 @@ class ImportMeasurementsDialog(LaunchTestDialog):
                 if color is not None and column in (1, 2):
                     item.setForeground(color)
                 if column == 0:
-                    item.setIcon(icon("ok" if color is None else "error", (style.OK if color is None else style.ERROR).name(), 16))
+                    name_icon = "ok" if color is None else ("aviso" if color is style.WARNING else "error")
+                    item.setIcon(icon(name_icon, (style.OK if color is None else color).name(), 16))
                 self.table.setItem(row, column, item)
         self.table.resizeColumnToContents(0)
         self.table.resizeColumnToContents(1)

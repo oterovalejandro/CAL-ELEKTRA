@@ -427,8 +427,8 @@ def attenuator_captures_20(window: MainWindow, library: Library, out: Path) -> N
 
 def probe_captures(window: MainWindow, library: Library, out: Path, operators: dict, client: Path) -> None:
     """0.21 (docs/22): the setup of a current probe with the probe inside its JIG, the criteria of its test template,
-    the group of probes with its reference JIG, the requests of the JIG alone and of the probe with their pictures, and
-    the charts and the tables of its test."""
+    the group of probes with its reference JIG, the requests of the JIG alone and of the probe with their pictures, the
+    charts and the tables of its test and the import of its files."""
     size = window.size()
     window.resize(1920, size.height())  # the whole setup at a readable zoom: the JIG, its load and the probe output
     window.show_section("setups")
@@ -468,6 +468,12 @@ def probe_captures(window: MainWindow, library: Library, out: Path, operators: d
     grab(window, out / "96_sonda_graficas.png")
     probe.tabs.setCurrentWidget(probe.report_tables)
     grab(window, out / "97_sonda_tablas.png")
+    # its files imported again: the probe in its JIG and, optional, the JIG without probe
+    files = {entry["nombre"]: record.folder / entry["fichero"] for entry in record.measurements}
+    dialog = ImportMeasurementsDialog(library, "sonda_bergoz_fct", client, parent=window, files=files)
+    dialog.show()
+    grab(dialog, out / "98_importar_sonda.png")
+    dialog.close()
 
 
 def main() -> None:

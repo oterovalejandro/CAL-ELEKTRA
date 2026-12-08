@@ -528,7 +528,10 @@ def prepare_run(
     analysis = analyze_setup(effective, library, today, dut_ports=first_ports) if template is not None else None
     expanded = analysis.expanded if analysis is not None else None
     if analysis is not None:
-        issues.extend(i for i in analysis.issues if i.severity is not Severity.INFO)
+        # the range of the DUT is checked below on the frequencies of the test (those of the setup reduced to the range of
+        # the template: a setup from 5 Hz for a probe from 200 Hz), not on the range required by the setup
+        duplicated = "rango.dut" if analysis.frequency_plan is not None else None
+        issues.extend(i for i in analysis.issues if i.severity is not Severity.INFO and i.code != duplicated)
     else:
         error(f"La plantilla «{setup.template}» del setup no existe")
     vna_ids = effective.ids_for("vna")
@@ -1410,7 +1413,6 @@ class ProcedureRunner:
     def _step_jig(self) -> tuple[str, str]:
         """The JIG alone between the planes (a current probe, 0.21): its VSWR and its thru, kept and against its limits."""
         assert self.plan is not None and self.vna is not None and self.result is not None and self.plan.jig is not None
-        record = self.result.record
         jig = self.plan.jig
         _first, _second, ports = self._jig_planes()
         _n, model = simulated_dut(self.library, jig)
@@ -1423,14 +1425,8 @@ class ProcedureRunner:
             measurement="JIG",
         )
         f, s = self._measure_dut(ports, self.procedure.traces)
-        self._jig_data = (f, s)
-        self.listener.data("JIG", f, s)
-        spec = self.plan.jig_spec
-        if spec is not None:
-            record.jig_specification = spec.to_record()
-        check = jig_check(f, s, spec, jig.id)
-        self._jig_entry = check
-        values = f"VSWR máx. {check.get('vswr_fwd_max', float('nan')):.3f} / {check.get('vswr_rev_max', float('nan')):.3f}, pérdida máx. {check.get('perdida_fwd_max', float('nan')):.3f} dB"
+        check = self._check_jig(f, s)
+        values = self._jig_values(check)
         if check["correcto"] is None:
             return "aviso", f"«{jig.id}»: {values} ({check['motivo']})"
         details = "; ".join(line for item in check["comprobaciones"] for line in item.get("detalle", []))
@@ -1445,6 +1441,24 @@ class ProcedureRunner:
                 raise RunAborted(f"El JIG «{jig.id}» no cumple sus límites")
             return "aviso", f"«{jig.id}» fuera de sus límites: {values}"
         return "ok", f"«{jig.id}» dentro de sus límites: {values}"
+
+    def _check_jig(self, f: np.ndarray, s: np.ndarray) -> dict:
+        """The JIG alone (a current probe): kept for the export (``_jig.s2p``) and compared with its limits
+        (``resultados.jig``). Measured (``_step_jig``) or imported (``ImportRunner``)."""
+        assert self.plan is not None and self.result is not None and self.plan.jig is not None
+        self._jig_data = (f, s)
+        self.listener.data("JIG", f, s)
+        spec = self.plan.jig_spec
+        if spec is not None:
+            self.result.record.jig_specification = spec.to_record()
+        self._jig_entry = jig_check(f, s, spec, self.plan.jig.id)
+        return self._jig_entry
+
+    @staticmethod
+    def _jig_values(check: dict) -> str:
+        """«VSWR máx. 1.060 / 1.061, pérdida máx. 0.010 dB»."""
+        nan = float("nan")
+        return f"VSWR máx. {check.get('vswr_fwd_max', nan):.3f} / {check.get('vswr_rev_max', nan):.3f}, pérdida máx. {check.get('perdida_fwd_max', nan):.3f} dB"
 
     def _verify_with_jig(self) -> tuple[str, str]:
         """The thru with the JIG without probe (0.21): the usual reciprocity (|S21| − |S12|) and the repeatability against

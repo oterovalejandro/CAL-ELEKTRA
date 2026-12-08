@@ -176,7 +176,9 @@ tolerancias_cable: {perdidas_insercion_db: 0.3}
 - **`grupo`**: la plantilla es la de los EUT de ese grupo. Un EUT de otro grupo da el error `ensayo.grupo`.
 - **`rango_ensayo`**: las frecuencias del ensayo son las del setup dentro de ese rango
   (`FrequencyPlan.restricted`), con la nota «Reducidas al rango de ensayo …». Si el setup no tiene ningún
-  punto dentro, el error es `ensayo.rango_ensayo`.
+  punto dentro, el error es `ensayo.rango_ensayo`. El rango nominal del EUT se compara con esas frecuencias
+  (aviso `ensayo.rango_dut`), no con el rango requerido del setup: desde 0.21.1 el ensayo no repite el aviso
+  `rango.dut` del análisis del setup (un setup desde 5 Hz para una sonda desde 200 Hz, con su rango de ensayo).
 - **Criterios de aceptación**: la plantilla da las tolerancias de los cables (`tolerancias_cable`) y los
   criterios de los acopladores (`criterios_acoplador`: `tolerancia_acoplamiento_db`, `directividad_min_db`,
   `perdidas_insercion_max_db`, `aislamiento_min_db`, `perdidas_retorno_min_db`).

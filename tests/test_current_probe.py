@@ -7,7 +7,7 @@ probe and of the JIG, the limitations, the migration and the GUI."""
 from __future__ import annotations
 
 import zipfile
-from datetime import date
+from datetime import date, datetime
 
 import numpy as np
 import pytest
@@ -19,13 +19,17 @@ from calelektra.catalog.library import Library
 from calelektra.catalog.migration import migrate_current_probes
 from calelektra.core.frequency import FrequencyRange
 from calelektra.core.issues import Severity
+from calelektra.core.touchstone import Touchstone, read_touchstone, write_touchstone
 from calelektra.gui.equipment_icons import GLYPHS, glyph_for
 from calelektra.gui.group_dialog import GroupDialog
+from calelektra.gui.import_measurements import ImportMeasurementsDialog
 from calelektra.gui.procedures_view import ProcedureEditor
 from calelektra.gui.report_tables import ReportTablesView
 from calelektra.gui.setup_diagram import FIXTURE_W, build_diagram_model, connection_picture
+from calelektra.gui.test_common import plan_html
 from calelektra.gui.test_window import TestWindow
 from calelektra.procedures.engine import PROBE_STEPS, AutoOperator, ProcedureRunner, compatible_setups, prepare_run
+from calelektra.procedures.importing import ImportRunner, assign_files, file_issues, read_measurement_file
 from calelektra.procedures.jig import JigSpecification, jig_check
 from calelektra.procedures.limitations import PROBE, UsageLimitation, apply_limitations, limitation_key, limitation_proposals
 from calelektra.procedures.probe import ProbeSpecification, factor_of_il, factor_uncertainty, probe_traces
@@ -149,6 +153,14 @@ def test_the_setup_of_a_probe_in_its_jig(probes):
     # the output of the probe goes to PR2 through the adapter N – BNC; the JIG goes from PR1 to the load of the kit
     assert ("dut.Salida", "T-Salida-1.B", "coaxial") in medida and ("T-Salida-1.A", "P2-2.B", "coaxial") in medida
     assert ("dut", "jig", "sonda") in medida and [t.endpoint for t in expanded.terminations] == ["jig.B"]
+    # the output of the probe reaches PR2 through its adapter (not the plane of its order, PR1: there is the JIG)
+    assert expanded.plane_of("dut.Salida", "medida") == "PR2" and expanded.plane_of("jig.A", "medida") == "PR1"
+    assert "Salida de la sonda en PR2 (con «ADP-NBNC-01»); la sonda alrededor del conductor del JIG «JIG-01»" in plan_html(probes, plan)
+    # the range of the probe against the frequencies of the test (the setup from 5 Hz, cut to the range of the template)
+    bergoz = probes.procedures["sonda_bergoz_fct"]
+    assert not [i for i in prepare_run(probes, bergoz, TODAY).issues if "rango" in i.code]
+    wide = prepare_run(probes, bergoz.model_copy(update={"test_range": None}), TODAY)
+    assert [i.code for i in wide.issues if "rango" in i.code] == ["ensayo.rango_dut"]
     assert ("jig.B", "P2-2.B", "coaxial") in [(c.a, c.b, c.kind) for c in expanded.template.connection_states["jig"].connections]
     # the setup alone (its editor, without the probe): the adapter oriented from PR2, its BNC side towards the probe
     alone = analyze_setup(probes.setups["sonda_jig_nnff_bnc"], probes, TODAY)
@@ -329,3 +341,44 @@ def test_the_gui_of_the_probes(qapp, probes):
     _y, (low, high) = plot._values("db", "DUT", "S11", values, True, f)
     assert np.isnan(high[0]) and np.isnan(low[0]) and high[1] == pytest.approx(-37.0) and low[2] == pytest.approx(-10.958, abs=1e-3)
     window.close()
+
+
+def test_the_import_of_a_probe(qapp, probes, tmp_path):
+    measured = run(probes, "sonda_bergoz_fct")
+    files = {m["nombre"]: measured.folder / m["fichero"] for m in measured.measurements}
+    assert set(files) == {"DUT", "JIG"} and files["JIG"].name.endswith("_jig.s2p")
+    # the file of the JIG by its name, the other one is the probe
+    assert assign_files(["DUT", "JIG"], [files["JIG"], files["DUT"]]) == files
+    assert assign_files(["DUT", "JIG"], [files["DUT"]]) == {"DUT": files["DUT"]}
+    record = ImportRunner(probes, probes.procedures["sonda_bergoz_fct"], files, today=TODAY).run().record
+    assert record.status == "completado" and record.imported and record.verdict == measured.verdict == "PASA"
+    assert record.results["jig"]["correcto"] and record.results["sonda"] == measured.results["sonda"]
+    assert [entry["medida"] for entry in record.importation["ficheros"]] == ["DUT", "JIG"] and not record.verification["realizada"]
+    assert any(name.endswith("_jig.s2p") and not name.startswith("importados/") for name in record.files)
+    assert "JIG «JIG-01» dentro de sus límites" in next(step.detail for step in record.steps if step.key == "importacion")
+    # without the JIG: a warning and no check of the JIG; a JIG of one port is an error
+    alone = ImportRunner(probes, probes.procedures["sonda_bergoz_fct"], {"DUT": files["DUT"]}, today=TODAY).run().record
+    assert alone.verdict == "PASA" and "jig" not in alone.results
+    plan = prepare_run(probes, probes.procedures["sonda_bergoz_fct"], TODAY)
+    issues = file_issues(probes, plan, {"DUT": read_measurement_file(files["DUT"])})
+    assert [issue.severity for issue in issues if "JIG sin sonda" in issue.message] == [Severity.WARNING]
+    data = read_touchstone(files["JIG"])
+    one_port = tmp_path / "jig.s1p"
+    write_touchstone(one_port, Touchstone(1, data.frequencies, data.s[:, :1, :1]))
+    issues = file_issues(probes, plan, {"DUT": read_measurement_file(files["DUT"]), "JIG": read_measurement_file(one_port)})
+    assert any(issue.severity is Severity.ERROR and "el JIG necesita un .s2p" in issue.message for issue in issues)
+    # the calibration of a JIG is imported as that of a cable
+    jig = run(probes, "jig_nnff_1ghz")
+    jig_files = {m["nombre"]: jig.folder / m["fichero"] for m in jig.measurements}
+    imported = ImportRunner(probes, probes.procedures["jig_nnff_1ghz"], jig_files, today=TODAY).run().record
+    assert imported.is_jig and imported.verdict == jig.verdict == "PASA" and imported.results["jig"] == jig.results["jig"]
+    # the dialog: the probe and, optional, its JIG
+    dialog = ImportMeasurementsDialog(probes, "sonda_bergoz_fct", probes.tests_folder, measured=datetime(2026, 10, 19, 10, 30))
+    table = [[dialog.table.item(r, c).text() for c in range(2)] for r in range(dialog.table.rowCount())]
+    assert table == [["Medida del EUT", "— sin fichero —"], ["JIG sin sonda (opcional)", "— sin fichero —"]]
+    assert dialog.add_files([files["JIG"], files["DUT"]]) == files and dialog.imports() == files and dialog.accept_button.isEnabled()
+    dialog.table.selectRow(1)
+    dialog.remove_file()
+    assert dialog.imports() == {"DUT": files["DUT"]} and dialog.accept_button.isEnabled()
+    assert dialog.table.item(1, 2).text().startswith("Opcional")
+    dialog.close()

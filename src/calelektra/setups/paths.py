@@ -370,6 +370,21 @@ class ExpandedSetup:
             parts.append(f"{path.plane}: {connector.label() if connector else 'sin definir'}")
         return "; ".join(parts)
 
+    def plane_of(self, endpoint: str, state: str) -> str | None:
+        """The reference plane that a port (``dut.Salida``) reaches in a connection state, directly or through its
+        transitions (the output of a current probe goes to PR2, not to the plane of its order)."""
+        ends = {path.end_endpoint: path.plane for path in self.paths}
+        linked = {endpoint} | {
+            f"{element.role}.{side}" for element in self.port_transitions.get(endpoint, []) for side in (element.vna_side, element.dut_side) if side
+        }
+        connections = self.template.connection_states.get(state)
+        for connection in connections.connections if connections is not None else []:
+            if connection.a in linked and connection.b in ends:
+                return ends[connection.b]
+            if connection.b in linked and connection.a in ends:
+                return ends[connection.a]
+        return None
+
 
 def default_dut_ports(library: Library, dut: Equipment | None, role: Role | None = None) -> list[str]:
     """Ports of the DUT in the order of its category (those with a connector first); without it, those of the

@@ -156,6 +156,12 @@ En la gráfica en dB, la zona de incertidumbre de una reflexión se corta donde 
 
 ![El ensayo de la sonda Bergoz: las tablas Fwd y Rev del certificado en la pestaña «Tabla»](capturas/v21/97_sonda_tablas.png)
 
+### Importar las medidas (0.21.1)
+
+Una sonda medida con otro programa se postprocesa importando sus ficheros (**Ensayo → Importar medidas…**, docs/17): el `.s2p` de la sonda en su JIG y, opcional, el del JIG sin sonda (el fichero con «jig» en el nombre, como el `…_jig.s2p` que exporta CAL-ELEKTRA). Con él, la importación hace la comprobación del JIG de una medida (`_check_jig`); sin él, un aviso y no hay comprobación. La verificación con el thru del JIG no se puede importar. La calibración de un JIG se importa como la de un cable.
+
+![Importar las medidas de una sonda: la sonda en su JIG y el JIG sin sonda, asignados por su nombre](capturas/v21/98_importar_sonda.png)
+
 ## 6. Incertidumbre
 
 `U_IL` es la de la transmisión (`U_dB` de S21 o S12, la del fichero de incertidumbres del VNA en su nivel; para una Pearson de 0,1 V/A, unos −60 dB). En dB el factor es la pérdida de inserción más una constante: `U = U_IL`. En lineal es asimétrica y exacta (ATN VNA Tools): `U+ = F·(10^(U_IL/20) − 1)`, `U− = F·(1 − 10^(−U_IL/20))` (`factor_uncertainty`). docs/10 §5.8.
@@ -237,6 +243,7 @@ python tools/anadir_sondas.py <biblioteca>
 | Simulación | `instruments/simulation.py`: `line_section`, `jig_model`, `probe_model` |
 | GUI | `gui/setup_diagram.py` (`FixtureLayout`, `_draw_jigs`), `gui/equipment_icons.py`, `gui/procedures_view.py` (`probe_card`, `jig_card`), `gui/field_form.py` (desplegable de modelos), `gui/report_tables.py`, `gui/test_window.py`, `gui/test_common.py` |
 | Herramientas | `tools/plantilla_certificado_sonda.py`, `tools/anadir_sondas.py` |
+| Importación | `procedures/importing.py`: `JIG_FILE`, `import_names`, `assign_files`; `procedures/engine.py`: `_check_jig` |
 | Tablas | `procedures/probe_report.py`: `table_span`, `NOT_AVAILABLE_RANGES_NOTE`; `gui/test_window.py`: `TABLE_ALGORITHMS` |
 | Setups sin sonda | `setups/paths.py`: `_from_plane` (las transiciones de la salida, orientadas desde su plano) |
 | Tests | `tests/test_current_probe.py` |
