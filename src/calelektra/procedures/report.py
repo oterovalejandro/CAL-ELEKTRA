@@ -376,7 +376,7 @@ def certificate_problem(record: TestRecord) -> str | None:
     if record.algorithm not in REPORT_TEMPLATES:
         return (
             "El certificado es para los ensayos de cables, atenuadores y JIG (2 puertos, parámetros S → .s2p), de acopladores "
-            "direccionales y de sondas de corriente"
+            "direccionales, de sondas de corriente y de antenas"
         )
     if record.folder is None:
         return "El ensayo no tiene carpeta"
@@ -509,6 +509,10 @@ def prepare_certificate(
         from calelektra.procedures.jig_report import prepare_jig_certificate
 
         return prepare_jig_certificate(library, record, reference, report_date)
+    if record.is_antenna:  # 0.23: the antenna factor and its uncertainty budget
+        from calelektra.procedures.antenna_report import prepare_antenna_certificate
+
+        return prepare_antenna_certificate(library, record, reference, report_date)
     tables = _tables(library, record)
     settings, spec, k, results, span = tables.settings, tables.spec, tables.k, tables.results, tables.span
     criteria = span

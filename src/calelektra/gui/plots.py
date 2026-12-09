@@ -910,6 +910,81 @@ class CouplerPlots(QWidget):
         return [ChartLine("Espec. directividad mín.", grid, values, SPEC_COLOR)] if np.isfinite(values).any() else []
 
 
+ANTENNA_COLORS = ("#1f5fbf", "#c2410c", "#15803d", "#7c3aed")
+
+
+class AntennaPlots(QWidget):
+    """An antenna (0.23): its factor with the expanded uncertainty (and those of the other antennas of the three
+    antenna method), its realized gain and, below, the S-parameters of each measurement of the method. The same
+    interface as ``SParameterPlot`` for the measurements; ``set_antenna`` draws the result of the evaluation."""
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        splitter = QSplitter(Qt.Orientation.Vertical)
+        charts = QWidget()
+        row = QHBoxLayout(charts)
+        row.setContentsMargins(0, 0, 0, 0)
+        self.factor = TraceChart()
+        self.gain = TraceChart()
+        row.addWidget(self.factor, 3)
+        row.addWidget(self.gain, 2)
+        self.s_parameters = SParameterPlot(result=True)
+        splitter.addWidget(charts)
+        splitter.addWidget(self.s_parameters)
+        splitter.setStretchFactor(0, 3)
+        splitter.setStretchFactor(1, 2)
+        layout.addWidget(splitter, 1)
+        self.results = None
+        self.clear()
+
+    def clear(self) -> None:
+        self.results = None
+        self.factor.draw("Factor de antena", "dB(1/m)", [], [], False)
+        self.gain.draw("Ganancia realizada", "dBi", [], [], False)
+        self.gain.setVisible(True)
+        self.s_parameters.clear()
+
+    # the measurements: as the chart of S-parameters
+    def set_data(self, name: str, frequencies: np.ndarray, s: np.ndarray, log_x: bool | None = None) -> None:
+        self.s_parameters.set_data(name, frequencies, s, log_x)
+
+    def set_uncertainty(self, name: str, traces: Mapping[str, Any], coverage_factor: float = 2.0) -> None:
+        self.s_parameters.set_uncertainty(name, traces, coverage_factor)
+
+    def set_smoothing(self, smoothing: dict[str, float], fixed: bool = True) -> None:
+        self.s_parameters.set_smoothing(smoothing, fixed)
+
+    def set_limits(self, curves: list[SpecCurve]) -> None:
+        self.s_parameters.set_limits(curves)
+
+    def set_impedance(self, impedance: bool) -> None:
+        self.s_parameters.set_impedance(impedance)
+
+    def set_antenna(self, results, log_x: bool = False) -> None:
+        """The factor of each antenna (the AUC with its band U) and the gain of the AUC."""
+        self.results = results
+        if results is None:
+            self.clear()
+            return
+        f = results.frequencies
+        u = results.expanded
+        traces = []
+        for index, (name, values) in enumerate(results.factors.items()):
+            band = (values - u, values + u) if name == "AUC" and np.isfinite(u).any() else None
+            label = results.labels.get(name, name)
+            traces.append(ChartTrace(label, f, values, band, ANTENNA_COLORS[index % len(ANTENNA_COLORS)], f"Factor de antena: {label}"))
+        heading = f"Factor de antena — {results.settings.method_name} ({results.settings.standard_name})"
+        self.factor.draw(heading, results.unit, traces, [], log_x)
+        if results.gain is not None:
+            band = (results.gain - u, results.gain + u) if np.isfinite(u).any() else None
+            self.gain.draw("Ganancia realizada de la AUC", "dBi", [ChartTrace("AUC", f, results.gain, band, ANTENNA_COLORS[0], "G = 20·lg f − 29,77 − F_a")], [], log_x)
+            self.gain.setVisible(True)
+        else:
+            self.gain.setVisible(False)
+
+
 class ResultPlots(QStackedWidget):
     """Chart of the result of a test: S-parameters (the impedance for the 1-port impedance measurement) or,
     for a directional coupler, its two charts."""
@@ -918,12 +993,14 @@ class ResultPlots(QStackedWidget):
         super().__init__(parent)
         self.s_parameters = SParameterPlot(result=True)
         self.coupler = CouplerPlots()
+        self.antenna = AntennaPlots()
         self.addWidget(self.s_parameters)
         self.addWidget(self.coupler)
+        self.addWidget(self.antenna)
 
-    def for_algorithm(self, algorithm: str | None) -> SParameterPlot | CouplerPlots:
+    def for_algorithm(self, algorithm: str | None) -> SParameterPlot | CouplerPlots | AntennaPlots:
         """Show (and return) the chart of the algorithm of a test."""
-        plot = self.coupler if algorithm == "vna_acoplador" else self.s_parameters
+        plot = {"vna_acoplador": self.coupler, "vna_antena": self.antenna}.get(str(algorithm), self.s_parameters)
         if plot is self.s_parameters:
             plot.set_impedance(algorithm == "vna_1_puerto")
         self.setCurrentWidget(plot)
@@ -939,6 +1016,7 @@ class ResultPlots(QStackedWidget):
     def clear(self) -> None:
         self.s_parameters.clear()
         self.coupler.clear()
+        self.antenna.clear()
 
 
 class SParameterDialog(QDialog):

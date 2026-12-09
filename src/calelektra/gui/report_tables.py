@@ -11,6 +11,8 @@ insertion loss Rev and the directivity, which the certificate does not show.
 
 from __future__ import annotations
 
+import numpy as np
+
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
@@ -155,6 +157,16 @@ def probe_tables_layout(factor: str, unit: str, unit_db: str) -> dict:
 ROW_HEIGHT = 24
 
 
+ANTENNA_TABLES = {
+    "factor": ("factor", "Tabla — Factor de antena de la antena calibrada", (("f", "Frecuencia"), ("af", "F_a"), ("u", "U (dB)"), ("g", "Ganancia (dBi)"), ("vswr", "VSWR"))),
+    "presupuesto": (
+        "presupuesto",
+        "Tabla — Presupuesto de incertidumbre del factor de antena",
+        (("fuente", "Fuente"), ("actua", "Actúa en"), ("entrada", "Entrada"), ("derivacion", "Derivación"), ("c", "Coef."), ("u1", "u_i 1"), ("u2", "u_i 2"), ("u3", "u_i 3")),
+    ),
+}
+
+
 class ReportTablesView(QWidget):
     """The tables of the certificate of a test at its frequencies, one under the other (a cable or a coupler)."""
 
@@ -195,6 +207,7 @@ class ReportTablesView(QWidget):
             return
         for widget in [*self.titles.values(), *self.tables.values()]:
             self.content_layout.removeWidget(widget)
+            widget.hide()  # until it is deleted (later, in the event loop)
             widget.deleteLater()
         self.titles, self.tables, self.columns, self.names = {}, {}, {}, {}
         for index, (key, (name, text, columns)) in enumerate(tables.items()):
@@ -207,7 +220,7 @@ class ReportTablesView(QWidget):
             header = table.horizontalHeader()
             header.setDefaultAlignment(Qt.AlignmentFlag.AlignCenter)
             header.setMinimumSectionSize(90)
-            if kind.startswith("sonda"):  # ten columns with windows and «+U / −U»: each one as wide as its contents
+            if kind.startswith("sonda") or kind == "antena":  # windows, «+U / −U», sources of a budget: as wide as their contents
                 header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
                 header.setStretchLastSection(True)
             else:
@@ -229,6 +242,8 @@ class ReportTablesView(QWidget):
         """Fill the tables from the test; a message instead if it has no measurement to give them."""
         if record.algorithm == "vna_acoplador":
             return self._show_coupler(library, record)
+        if record.is_antenna:
+            return self._show_antenna(library, record)
         if record.is_attenuator:
             return self._show_attenuator(library, record)
         if record.is_probe:
@@ -260,6 +275,44 @@ class ReportTablesView(QWidget):
         self.note.setText(" ".join(notes))
         for key, table in self.tables.items():
             self._fill(key, tables.rows.get(key, []))
+        self.copy_button.setEnabled(True)
+        return True
+
+    def _show_antenna(self, library: Library, record: TestRecord) -> bool:
+        """An antenna (0.23): its factor with U, gain and VSWR, and the uncertainty budget at three frequencies."""
+        from calelektra.procedures.antenna_report import antenna_tables
+
+        self._build(ANTENNA_TABLES, "antena")
+        try:
+            tables = antenna_tables(library, record)
+        except ReportError as exc:
+            self.clear(str(exc))
+            return False
+        results = tables.results
+        spacing = "logarítmicamente" if tables.logarithmic else "igualmente"
+        notes = [
+            f"Las tablas del certificado: {len(tables.nominal)} frecuencias {spacing} espaciadas de {format_frequency(tables.span.start)} a "
+            f"{format_frequency(tables.span.stop)}, con los valores del punto medido más cercano.",
+            f"{results.settings.method_name} ({results.settings.standard_name}); factor en {results.unit}, U con k = {tables.k:g}.",
+            "Presupuesto: la contribución u_i de cada fuente al factor de antena (ya multiplicada por su coeficiente), a tres frecuencias.",
+        ]
+        if record.uncertainty.get("estado") == "pendiente":
+            notes.append("Incertidumbre del VNA pendiente: sin la componente de temperatura hasta cargar las condiciones ambientales.")
+        self.note.setText(" ".join(notes))
+        table = self.tables["factor"]
+        headers = [header for _key, header in self.columns["factor"]]
+        headers[1] = f"F_a ({results.unit})"
+        table.setHorizontalHeaderLabels(headers)
+        for column, (name, _header) in enumerate(self.columns["factor"]):
+            table.setColumnHidden(column, (name == "g" and results.gain is None) or (name == "vswr" and results.vswr is None))
+        self._fill("factor", tables.rows["factor"])
+        budget = self.tables["presupuesto"]
+        headers = [header for _key, header in self.columns["presupuesto"]]
+        f = results.frequencies
+        for n, value in enumerate(tables.budget_frequencies, start=1):
+            headers[-4 + n] = f"u_i (dB) a {format_frequency(f[int(np.argmin(np.abs(f - value)))])}"
+        budget.setHorizontalHeaderLabels(headers)
+        self._fill("presupuesto", tables.rows["presupuesto"])
         self.copy_button.setEnabled(True)
         return True
 
