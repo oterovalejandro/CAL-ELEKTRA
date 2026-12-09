@@ -306,5 +306,9 @@ def load_ambient_conditions(library: Library, record: TestRecord, workbook: str 
     message += f" ({conditions['lecturas']} lecturas)"
     if record.uncertainty.get("medidas"):
         message += f".\nIncertidumbre recalculada: {recalculate_uncertainty(record)}"
+        if record.is_antenna and record.antenna:  # an antenna (0.23): its factor and its budget with the new uncertainty
+            from calelektra.procedures.antenna import refresh_antenna_results
+
+            message += f".\n{refresh_antenna_results(library, record)}"
     library.save_test(record)
     return message

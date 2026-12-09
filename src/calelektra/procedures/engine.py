@@ -1907,6 +1907,12 @@ class ProcedureRunner:
         )
         result.antenna = results
         record.antenna = antenna_record(plan, results, self.plan.dut)
+        sta = plan.antennas.get("antena_aux") if plan.method == "sam" else None
+        if sta is not None and self.library.field(sta, "factor_antena"):  # the certificate of the STA as used, with the test
+            kept = self._keep_file(self.library.root / str(self.library.field(sta, "factor_antena")), "patron")
+            record.antenna.setdefault("patron", {})["fichero"] = kept
+            if kept not in record.files:
+                record.files.append(kept)
         record.verdict = "SIN_ESPECIFICACIONES"  # a calibration of the factor: values with their uncertainty, no pass / fail
         for note in results.notes:
             self._log(note)

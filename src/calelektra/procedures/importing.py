@@ -47,6 +47,8 @@ from calelektra.core.issues import Issue, Severity, has_errors
 from calelektra.core.touchstone import Touchstone, TouchstoneError, read_touchstone
 from calelektra.core.units import format_frequency
 from calelektra.procedures.coupler import pair_name
+from calelektra.antennas.settings import MEASUREMENT_PLANS
+from calelektra.procedures.antenna import antenna_file_suffix
 from calelektra.procedures.engine import (
     IMPORT_STEPS,
     AutoOperator,
@@ -58,7 +60,7 @@ from calelektra.procedures.engine import (
 )
 from calelektra.procedures.model import TRACES, ProcedureTemplate
 
-IMPORT_ALGORITHMS = ("vna_2_puertos", "vna_transmision", "vna_acoplador", "vna_1_puerto", "vna_sonda_corriente")
+IMPORT_ALGORITHMS = ("vna_2_puertos", "vna_transmision", "vna_acoplador", "vna_1_puerto", "vna_sonda_corriente", "vna_antena")
 JIG_FILE = "JIG"  # a current probe: the file of its JIG without probe (optional), the check of the JIG
 OPTIONAL_FILES = (JIG_FILE,)
 IMPORT_FOLDER = "importados"
@@ -216,6 +218,9 @@ def import_names(plan: RunPlan) -> list[str]:
     return names + [JIG_FILE] if plan.is_probe else names
 
 
+ANTENNA_NAMES = {name for plan in MEASUREMENT_PLANS.values() for name, _tx, _rx in plan}
+
+
 def _names_the_jig(path: Path) -> bool:
     """«…_jig.s2p», «JIG sin sonda.s2p»: the word «jig» in the name."""
     return re.search(r"(?:^|[^a-z])jig(?:[^a-z]|$)", path.stem.lower()) is not None
@@ -241,6 +246,20 @@ def assign_files(measurements: list[PlannedMeasurement] | list[str], paths: Iter
             assigned["DUT"] = others[0]
         return assigned
     assigned: dict[str, Path] = {}
+    if names and all(name in ANTENNA_NAMES for name in names):  # an antenna (0.23): by the name of each measurement
+        if len(names) == 1:
+            return {names[0]: paths[0]} if len(paths) == 1 else {}
+        for path in paths:
+            stem = _normalized(path.stem)
+            matches = [
+                (len(token), name)
+                for name in names
+                for token in {_normalized(antenna_file_suffix(name)), _normalized(name)}
+                if token and stem.endswith(token) and name not in assigned
+            ]
+            if matches:
+                assigned[max(matches)[1]] = path
+        return assigned
     for path in paths:
         ports = ports_in_name(path.name)
         if len(ports) < 2:

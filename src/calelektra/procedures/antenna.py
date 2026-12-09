@@ -18,7 +18,7 @@ from typing import Any
 import numpy as np
 
 from calelektra.antennas import factor as af
-from calelektra.antennas.budget import AntennaInfo, BudgetContext, BudgetResult, Measurement, evaluate_budget
+from calelektra.antennas.budget import AntennaInfo, BudgetContext, BudgetResult, BudgetRow, Measurement, evaluate_budget
 from calelektra.antennas.data import AntennaDataError, AntennaFactorData, read_antenna_factor
 from calelektra.antennas.defaults import ANTENNA_TYPES, METHOD_TYPES, PHASE_CENTRE_TYPES, typical_beamwidths, typical_phase_uncertainty
 from calelektra.antennas.phase_centre import LpdaGeometry
@@ -660,6 +660,65 @@ def antenna_record(plan: AntennaPlan, results: AntennaResults, eut: Equipment | 
     return {key: value for key, value in data.items() if value is not None}
 
 
+def antenna_results_from_record(library: Library, record) -> AntennaResults:
+    """The results of a test of an antenna again, from its files: the measurements (.s2p), the uncertainty of their
+    traces (``…_incertidumbre.csv``), the settings and the budget it used and the copy of the certificate of the STA."""
+    from calelektra.core.touchstone import read_touchstone
+    from calelektra.procedures.results import read_uncertainty_csv
+
+    entry = record.antenna
+    folder = record.folder
+    if not entry or folder is None:
+        raise ValueError("El ensayo no es de una antena o no tiene carpeta")
+    settings = AntennaSettings.model_validate(entry["ajustes"])
+    if entry.get("presupuesto_usado"):
+        settings.budget = [BudgetRow.model_validate(row) for row in entry["presupuesto_usado"]]
+    eut = library.unit(record.dut_id) if record.dut_id else None
+    antennas = {role: library.unit(unit_id) for role, unit_id in (entry.get("antenas") or {}).items()}
+    plan = AntennaPlan(settings, entry.get("tipo_auc"), {role: unit for role, unit in antennas.items() if unit is not None})
+    standard = (entry.get("patron") or {}).get("fichero")
+    if standard:
+        plan.standard = read_antenna_factor(folder / standard)
+    plan.capacitance_pf = entry.get("capacidad_pf")
+    plan.rod_height_m = entry.get("longitud_varilla_m")
+    plan.loops = dict(entry.get("cuadros") or {})
+    data: dict[str, np.ndarray] = {}
+    f = None
+    for measurement in record.measurements:
+        touchstone = read_touchstone(folder / measurement["fichero"])
+        data[measurement["nombre"]] = touchstone.s
+        f = touchstone.frequencies
+    if f is None:
+        raise ValueError("El ensayo no tiene medidas")
+    template = record.launched_template()
+    k = template.uncertainty.coverage_factor if template is not None else 2.0
+    vna: dict[str, np.ndarray] = {}
+    for item in (record.uncertainty or {}).get("medidas", []):
+        if item.get("fichero"):
+            traces = read_uncertainty_csv(folder / item["fichero"])
+            if "S21" in traces:
+                vna[item["medida"]] = traces["S21"][0] / k
+    return evaluate_antenna(library, plan, eut, settings.measurements(), f, data, vna, k)
+
+
+def refresh_antenna_results(library: Library, record) -> str:
+    """Evaluate the antenna factor and its budget again (new uncertainty of the VNA with the ambient conditions) and
+    rewrite its CSV files."""
+    results = antenna_results_from_record(library, record)
+    folder = record.folder
+    for name in record.files:
+        if name.endswith("_factor_antena.csv"):
+            write_factor_csv(folder / name, results)
+        elif name.endswith("_presupuesto.csv"):
+            write_budget_csv(folder / name, results)
+    summary = results.summary()
+    record.antenna["resultados"] = summary
+    if isinstance(record.results, dict) and "antena" in record.results:
+        record.results["antena"] = summary
+    u = summary.get("U") or {}
+    return f"U (k = {results.budget.coverage:g}) del factor de antena hasta {u.get('max', float('nan')):.2f} dB" if u else "factor de antena recalculado"
+
+
 def frequency_text(f: float) -> str:
     return format_frequency(f)
 
@@ -676,6 +735,8 @@ def vna_standard_uncertainty(uncertainty: dict[str, Any] | None, coverage: float
 
 __all__ = [
     "AntennaPlan",
+    "antenna_results_from_record",
+    "refresh_antenna_results",
     "antenna_file_suffix",
     "antenna_record",
     "AntennaResults",
