@@ -45,6 +45,7 @@ from calelektra.core.frequency import FrequencyRange
 from calelektra.core.networks import SMOOTHING_PCT
 from calelektra.core.units import UnitError, format_frequency, parse_frequency
 from calelektra.gui import style
+from calelektra.gui.antenna_settings import AntennaSettingsCard
 from calelektra.gui.cable_widgets import CableTolerancesEditor
 from calelektra.gui.frequency_input import install_frequency_completion
 from calelektra.gui.icons import icon
@@ -370,6 +371,11 @@ class ProcedureEditor(QWidget):
         self.jig_card.body.addWidget(self.jig_info)
         self.jig_card.setVisible(False)  # shown with a group of JIG (``_show_jig_criteria``)
 
+        # an antenna (0.23): standard, method, geometry, meters and budget of the uncertainty
+        self.antenna_card = AntennaSettingsCard()
+        self.antenna_card.changed.connect(self._edited)
+        self.antenna_card.setVisible(False)  # shown with the algorithm of the antennas (``_algorithm_changed``)
+
         measurement = style.Card("Medida: potencia y trazas", icon_name="ajustes")
         self.power = QDoubleSpinBox()
         self.power.setRange(-100, 30)
@@ -497,7 +503,9 @@ class ProcedureEditor(QWidget):
 
         left_column, right_column = QVBoxLayout(), QVBoxLayout()
         # the acceptance criteria under the EUT, in the left column (0.19: the right one was much longer)
-        left_cards = (general, setup_card, eut_card, self.cable_box, self.coupler_card, self.attenuator_card, self.probe_card, self.jig_card)
+        left_cards = (
+            general, setup_card, eut_card, self.cable_box, self.coupler_card, self.attenuator_card, self.probe_card, self.jig_card, self.antenna_card,
+        )
         self.left_cards = left_cards
         right_cards = (check, measurement, calibration, verification, uncertainty, export, report)
         for column, cards in ((left_column, left_cards), (right_column, right_cards)):
@@ -595,6 +603,7 @@ class ProcedureEditor(QWidget):
         self.report_card.setVisible(algorithm in REPORT_TEMPLATES)
         self.report_template.setPlaceholderText(REPORT_TEMPLATES.get(algorithm, DEFAULT_REPORT_TEMPLATE))
         self.coupler_card.setVisible(algorithm == "vna_acoplador")
+        self.antenna_card.setVisible(algorithm == "vna_antena")
         self._fill_groups()
         current = self.setup.currentData()
         self.setup.blockSignals(True)
@@ -716,6 +725,7 @@ class ProcedureEditor(QWidget):
         self._show_attenuator_criteria(equipment)
         self._show_probe_criteria(equipment)
         self._show_jig_criteria(equipment)
+        self.antenna_card.set_kind(str(self.library.field(equipment, "tipo")) if equipment is not None and self.library.field(equipment, "tipo") else None)
         self.specs.set_traces(TRACES[self.algorithm.currentData()])
         self.specs.load(model.s_specifications if model else [])
         self.edit_specs.setEnabled(model is not None)
@@ -987,6 +997,9 @@ class ProcedureEditor(QWidget):
             box.blockSignals(True)
             box.setValue(tolerances.get(key, 0.0))
             box.blockSignals(False)
+        self.antenna_card.blockSignals(True)
+        self.antenna_card.load(procedure.antenna)
+        self.antenna_card.blockSignals(False)
         # the wanted group, setup and EUT are kept as current data while the lists are filled
         for combo, value in ((self.group, procedure.group_id), (self.setup, procedure.setup_id), (self.eut, procedure.eut_id)):
             combo.blockSignals(True)
@@ -1084,6 +1097,7 @@ class ProcedureEditor(QWidget):
             "criterios_atenuador": self.attenuator_values() if self.is_attenuator() else {},
             "criterios_sonda": self.probe_values() if self.is_probe() else {},
             "criterios_jig": self.jig_values() if self.is_jig() else {},
+            "antena": self.antenna_card.values().to_yaml_dict() if self.algorithm.currentData() == "vna_antena" else None,
             "hardware_setup": self.setup.currentData(),
             "eut": self.eut.currentData(),
             "puertos_eut": self.eut_port_values() if self.algorithm.currentData() != "vna_acoplador" else [],
