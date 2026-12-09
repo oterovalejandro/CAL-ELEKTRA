@@ -309,11 +309,16 @@ def _phase_centre(row: BudgetRow, m: Measurement, ctx: BudgetContext) -> RowEval
     value = slope * np.sqrt(model)
     text = "posición del centro de fase (rectangular)"
     if ctx.phase_centre == "incertidumbre" and m.distance_m:
-        offsets = np.zeros(len(f))
-        for antenna in _antennas(m):
-            if antenna.phase_offset is not None:
-                offsets = offsets + antenna.phase_offset(f)
-        bias = np.abs(20 * np.log10((m.distance_m + offsets) / m.distance_m))  # not corrected: 20·lg(d_phase/d)
+        def offset(antenna: AntennaInfo | None) -> np.ndarray:
+            return antenna.phase_offset(f) if antenna is not None and antenna.phase_offset is not None else np.zeros(len(f))
+
+        if m.placement:  # the SAM: once, the difference between the phase centres of the AUC and of the STA
+            bias = np.zeros(len(f))
+            if m is ctx.pairs[-1] and len(ctx.pairs) > 1:
+                base = m.distance_m + offset(m.tx)
+                bias = np.abs(20 * np.log10((base + offset(m.rx)) / (base + offset(ctx.pairs[0].rx))))
+        else:  # not corrected: 20·lg(d_phase/d)
+            bias = np.abs(20 * np.log10((m.distance_m + offset(m.tx) + offset(m.rx)) / m.distance_m))
         value = np.sqrt(value**2 + (bias / math.sqrt(3)) ** 2)
         text += "; sin corregir: 20·lg(d_fase/d)/√3"
     return RowEvaluation(value, text, f"∂K/∂d = {_fmt(float(np.nanmedian(slope)))} dB/m")
@@ -323,6 +328,8 @@ def _near_field(row: BudgetRow, m: Measurement, ctx: BudgetContext) -> RowEvalua
     f = m.frequencies
     if ctx.method in ("ecsm", "celda_tem", "cuadros") or ctx.near_field == "no":
         return RowEvaluation(np.zeros(len(f)), "—", "—")
+    if m.placement:  # the SAM: the STA and the AUC at the same place, K cancels
+        return RowEvaluation(np.zeros(len(f)), "se cancela en el SAM (misma geometría)", "—")
     delta = np.abs(af.near_field_correction(f, m.geometry_distance))
     if ctx.near_field == "corregir":
         fraction = float(row.parameter("fraccion_residual", 0.2))

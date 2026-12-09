@@ -149,13 +149,14 @@ def _radiated_common(method: str) -> list[BudgetRow]:
         _row("apuntamiento_elevacion", "Apuntamiento en elevación", "apuntamiento", "k", plano="vertical"),
         _row("polarizacion", "Alineación de la polarización", "polarizacion", "k"),
         _row("centro_fase", "Centro de fase", "centro_fase", "k"),
-        _row("campo_cercano", "Campo cercano", "campo_cercano", "k", fraccion_residual=0.2),
     ]
+    if not sam:  # in the SAM the STA and the AUC are at the same place: the near field cancels (their coupling stays)
+        rows.append(_row("campo_cercano", "Campo cercano", "campo_cercano", "k", fraccion_residual=0.2))
     if sam:
         rows += [
             _row("emplazamiento", "Diferencia de reflexiones del emplazamiento y los soportes (STA / AUC)", value=0.1),
             _row("diseno", "Diferencia de diseño entre la STA y la AUC", value=0.2),
-            _row("acoplamiento", "Diferencia de acoplamiento con la antena emisora", value=0.1),
+            _row("acoplamiento", "Diferencia de acoplamiento y campo cercano entre la STA y la AUC", value=0.1),
         ]
     else:
         rows += [
