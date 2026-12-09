@@ -1,0 +1,163 @@
+# 24 — Calibración de antenas (0.23)
+
+CAL-ELEKTRA calibra antenas **en espacio libre** según **CISPR 16-1-6** (EN 55016-1-6) y **SAE ARP958**, siempre con el VNA. No hay métodos sobre plano de masa con barrido en altura (el SSM de CISPR 16-1-6 8.4 y el anexo B quedan fuera). El factor de antena sale del método de la plantilla de ensayo y su incertidumbre, de un **presupuesto por tipo de antena y método** en el que las incertidumbres de los **medidores de distancia, altura y ángulo** se llevan a dB con la geometría del montaje y el diagrama de las antenas.
+
+Todas las fórmulas de la incertidumbre, con su derivación y ejemplos numéricos, están también en el artefacto «Incertidumbre de antenas».
+
+## 1. Qué se calibra y cómo
+
+| Método | Norma | Antenas | Medidas |
+|---|---|---|---|
+| Tres antenas (TAM) | CISPR 16-1-6 7.4.1 (ec. 31); ARP958 ap. C (ec. C1, 1 m) | bicónicas, LPDA, híbridas, bocinas, dipolos, espirales, omnidireccionales | 2→1, 3→1 y 3→2 |
+| Antena patrón (SAM) | CISPR 16-1-6 7.4.3 (ec. 51) | las mismas | STA y AUC en el mismo sitio |
+| Dos antenas idénticas | ARP958 3.2 y 4.1 (ec. 6 y 7) | las mismas, salvo omnidireccionales | gemela → AUC |
+| ECSM | CISPR 16-1-6 5.1 (ec. 2 a 6); ARP958 5.2 | monopolos (varillas) | V_D y V_L |
+| Celda TEM | CISPR 16-1-6 5.2 (ec. 11 y 12) | cuadros | salida de la celda y cuadro |
+| Dos cuadros coaxiales | ARP958 6 y 7 (ec. 11 a 13) | cuadros | el par |
+
+La antena a calibrar (AUC) es siempre el **EUT** del ensayo. Las demás antenas que el método necesita son **roles del hardware setup**: `antena_tx` (la antena 2 del TAM, la emisora del SAM, el cuadro emisor) y `antena_aux` (la antena 3 del TAM, la antena patrón del SAM, la gemela de dos antenas idénticas).
+
+### 1.1 La medida con el VNA
+
+Los planos PR1 y PR2 se calibran **como en cualquier ensayo de 2 puertos**, en los extremos de los caminos donde se conectan las antenas: TOSM si se unen directamente, UOSM si no (los ejemplos acaban en N macho en los dos lados: UOSM con through desconocido). La unión directa de los cables, la referencia de la pérdida de inserción del emplazamiento, es el through de la calibración. Cada medida es un .s2p con PR1 en el puerto 1 (la antena emisora) y PR2 en el puerto 2.
+
+```
+SIL de un par:   A = −20·lg|S21|                                 (dB)
+Espacio libre:   A(i, j) = F_a(i) + F_a(j) + K(i, j)
+Constante:       K = 20·lg(Z0·c/(η0·f)) − 20·lg e0 = 31,995 − 20·lg f_MHz − 20·lg e0     (dB(m²))
+                 e0 = 1/d                                         (campo lejano)
+                 e0 = (1/d)·|1 − j/(βd) − 1/(βd)²| = (1/d)·√(1 − 1/(βd)² + 1/(βd)⁴)     (campo cercano, CISPR C.31)
+Ganancia:        G = 20·lg f_MHz − 29,774 − F_a                   (dBi, realizada)
+```
+
+Las constantes son las físicas (c, µ0 de CODATA 2018, η0 = µ0·c = 376,73 Ω, Z0 = 50 Ω). Las normas las redondean (39,8 en la constante, 29,77, 9,73, 377 Ω, 150/f): diferencias por debajo de 0,01 dB. La distancia efectiva de ARP958 D.2 es r = 1/e0.
+
+### 1.2 Las ecuaciones de cada método (`antennas/factor.py`)
+
+```
+TAM:         F_a(i) = ½·[A(i,j) + A(i,k) − A(j,k) − K(i,j) − K(i,k) + K(j,k)]     cada par con su K
+ARP958 C1:   AF_1 = 10·lg f_MHz − 24,46 + 0,5·(E_D^max + A_1 + A_2 − A_3),  E_D^max = 16,9 dB  (el TAM con K de 1 m)
+SAM:         F_a(AUC) = F_a(STA) + A_AUC − A_STA  [− (K_AUC − K_STA) si se corrigen centros de fase distintos]
+Idénticas:   F_a = ½·(A − K)    (= ARP958 ec. 6 y 7 con r = 1/e0)
+ECSM:        F_ac = V_D − V_L − L_h,   L_h = 20·lg(h_e + h_b/2),   h_e = (λ/2π)·tan(πh/λ)
+             C_a = 55,6·h/(ln(h/a) − 1) · tan(2πh/λ)/(2πh/λ)  pF    (antena ficticia de la varilla)
+             con la antena ficticia con divisor (G.2.6): F_ac = V_D − V_L
+Celda TEM:   F_H = 20·lg|S21_celda| − 20·lg|S21_cuadro| − 20·lg(η0·b)       dB(S/m)
+Cuadros:     F_H = 20·lg(H/I) + 20·lg|1 − S11| − 20·lg|S21| − 20·lg Z0      dB(S/m)
+             H/I = (n_t·π·d_t²/4)/(2π) · √(1 + (2πf/c)²·R²)/R³,  R² = L² + (d_t/2)² + (d_r/2)²   (ARP958 ec. 12)
+             H/I = n_t·a²/(2·(a² + L²)^{3/2})   (en el eje, RS101 / RE101 a 12 cm o 5 cm, ARP958 6.1)
+B:           dB(pT/µV) = dB(S/m) + 1,98 dB
+```
+
+- En el TAM la antena 1 es la AUC; salen también los factores de las antenas 2 y 3 (en el CSV y en la gráfica).
+- En los cuadros la corriente del emisor sale de S11 en el plano calibrado, I = a1·(1 − S11)/√Z0, en lugar de la sonda de corriente o la resistencia de 1 Ω de ARP958; la tensión del receptor sobre 50 Ω es V = b2·√Z0.
+- Opciones de la plantilla: **campo cercano** (corregir con e0 del dipolo, llevarlo sin corregir a la incertidumbre u omitirlo), **centros de fase** (igual), la **corrección residual de la LPDA a 1 m** de ARP958 D.1 (+0,85 − 0,6·f_MHz/800 dB de 200 MHz a 1 GHz, a las LPDA, híbridas y espirales del TAM y de dos idénticas), **polarización circular → lineal** (+10·lg 2 = 3,01 dB) y, en los cuadros, los resultados en dB(pT/µV).
+- **ARP958 refiere el factor de 1 m al punto de referencia** (la apertura de una bocina, la punta de una espiral): sus plantillas no corrigen los centros de fase. Con la bocina del ejemplo a 1 GHz, su factor de 1 m queda 1 dB por encima del de espacio libre, como dice la norma de las DRH.
+
+### 1.3 Centros de fase (`antennas/phase_centre.py`)
+
+LPDA e híbridas (CISPR 16-1-6 7.5.2): distancias desde la punta de la antena.
+
+```
+d_fase = d + (d_1f − d_1P) + (d_2f − d_2P)                       (ec. 54)
+d_f = (l_f − l_min)·(d_max − d_min)/(l_max − l_min) + d_min,  l_f = 0,9·λ/2        (ec. 55)
+dos tramos: f_d = 0,9·c/(2·l_d); por encima de f_d el tramo corto, por debajo el largo  (ec. 57)
+radomo: d_f = (1/f_max − 1/f)/(1/f_max − 1/f_min)·d_LPDA, desde el elemento de f_max   (ec. 56)
+```
+
+d es la distancia entre las marcas del fabricante (sin marca, el punto medio entre los dipolos más corto y más largo); fuera de la banda de los dipolos el centro de fase se queda en el más corto o en el más largo. Bocinas: la distancia se mide entre las aperturas y el centro de fase queda Δ detrás de cada una (por bandas, en el modelo): d_fase = d + Δ1 + Δ2. `drh_phase_centre` ajusta d_x por mínimos cuadrados con medidas a varias distancias (ec. 58).
+
+## 2. Presupuesto de incertidumbre (`antennas/budget.py`)
+
+Cada fila del presupuesto actúa en la **SIL de cada medida** (`sil`), en la **geometría K de cada par** (`k`) o **directamente en el factor** (`fa`). Su incertidumbre típica en dB es un **valor del laboratorio** (`valor`, con su distribución) o se **calcula** con la medida, las antenas y los medidores.
+
+### 2.1 Combinación según el método
+
+```
+u_c²(F_a) = Σ_filas SIL w²·Σ_medidas u² + Σ_filas K w²·Σ_pares u² + Σ_filas F_a u²,     U = k·u_c (k = 2)
+w = ½  en el TAM (CISPR ec. 34) y en dos antenas idénticas;  w = 1 en el SAM (ec. 52 y 53), el ECSM, la celda TEM y los cuadros
+```
+
+En el TAM, con las tres SIL y las tres K iguales, la ec. 34 da c_A = c_K = √3/2 = 0,866 (ec. 35 y 36). En el SAM la antena emisora no se mueve: en la geometría solo cuenta la colocación de la receptora (la STA y luego la AUC), cada una con su incertidumbre, y el campo cercano se cancela (las dos están en el mismo sitio); las diferencias de diseño, acoplamiento y emplazamiento entre la STA y la AUC son filas del factor.
+
+### 2.2 Los medidores de distancia, altura y ángulo (`antennas/instruments.py`)
+
+No están en el inventario: la plantilla de ensayo guarda, para cada medidor, sus componentes en su unidad (m o °), cada una con su tipo: `expandida` U/k, `normal` s, `rectangular` a/√3, `triangular` a/√6, `en_u` a/√2 y `resolucion` r/(2√3). u = √Σu_i². Por defecto (ejemplo): u_d = 3,6 mm, u_h = 2,9 mm, u_θ = 0,58°.
+
+### 2.3 Derivación a dB
+
+```
+Distancia:      u = |∂K/∂d|·u_d,   ∂K/∂d = (20/ln 10)·[1/d − β·((βd)⁻³ − 2(βd)⁻⁵)/(1 − (βd)⁻² + (βd)⁻⁴)]
+                (8,686/d dB/m en campo lejano: 3,47 dB/m a 2,5 m)
+Altura:         δA = c_h·Δh²,  c_h = (10/ln 10)/d² + (180/(π·d))²·Σ p_i(vertical),  u(Δh) = √2·u_h (SAM: u_h)
+Diagrama:       el campo cae como cos(45°·θ/θ_3), θ_3 = mitad del ancho de haz a −3 dB:  p = (20/ln 10)·½·(π/(4·θ_3))² dB/°²
+Apuntamiento:   δA = Σ p_i·θ_i²  (azimut y elevación: plano H o E según la polarización)
+Polarización:   δA = −20·lg cos ψ ≈ 1,32·10⁻³·ψ² dB (ψ en °),  u(ψ) = √2·u_θ;  0 con una antena circular
+Segundo orden:  δ = Σ a_i·x_i², x_i ~ N(0, u_i²):  u = √((Σ a_i·u_i²)² + 2·Σ a_i²·u_i⁴)   (√3·a·u² con una variable)
+Centro de fase: u = |∂K/∂d|·√Σ(δ_i/√3)²  ⊕  |20·lg(d_fase/d)|/√3 si no se corrige (SAM: la diferencia AUC – STA)
+Campo cercano:  ΔK = −20·lg√(1 − (βd)⁻² + (βd)⁻⁴);  u = q·|ΔK|/√3 corregido (q = 20 %), |ΔK|/√3 sin corregir
+Desadaptación:  M± = 20·lg[1 ± (Γ_S|S11| + Γ_L|S22| + Γ_S·Γ_L·|S11||S22| + Γ_S·Γ_L·|S21|²)],  u = max|M±|/√2
+VNA:            u = U(|S21|)/k del fichero de incertidumbres de la unidad (al nivel de cada medida, con la temperatura)
+Antena patrón:  u = U_STA(f)/k_STA de su certificado
+ECSM:           C_a: max|20·lg(C_a/(C_a ± ε))|/√3;   h_e: 20·lg(1 + x)/√3
+Celda TEM:      |20·lg(b/(b − δb))|/√3
+Cuadros:        |∂20·lg(H/I)/∂L|·u_d;  diámetros: derivadas numéricas × ε/√3;  corriente: 20·lg(1 + u(S11)/|1 − S11|)
+```
+
+Los efectos cuadráticos (altura, apuntamiento, polarización) son siempre pérdidas: su esperanza no se corrige y su varianza es el término de segundo orden de la GUM (5.1.2); el presupuesto toma la media cuadrática del error, las dos juntas. Γ_S y Γ_L son la adaptación efectiva de fuente y de carga del VNA tras la calibración completa (por defecto, pérdidas de retorno de 35 dB); |S11| y |S22| son las reflexiones medidas de las antenas.
+
+### 2.4 Presupuestos por defecto (`antennas/defaults.py`)
+
+Cada método tiene sus filas por defecto, que el laboratorio ajusta en la plantilla de ensayo (los valores de las filas `valor` son magnitudes típicas, no las de un laboratorio):
+
+- **Radiados** (TAM, SAM, idénticas): VNA, desadaptación, conectores, cables, distancia, altura, apuntamiento en azimut y en elevación, polarización, centro de fase (solo LPDA, híbridas y bocinas), campo cercano (no en el SAM), emplazamiento y soportes, acoplamiento, polarización cruzada y repetibilidad; el SAM añade el factor de la STA y las diferencias STA / AUC; dos idénticas, la diferencia entre las antenas; ARP958, la corrección D.1 de las LPDA.
+- **ECSM**: VNA (V_D y V_L), desadaptación, C_a, h_e (4 %), ganancia del amplificador y repetibilidad.
+- **Celda TEM**: VNA, desadaptación, septo b, impedancia de la celda, uniformidad del campo, rechazo del campo eléctrico, posición del cuadro y repetibilidad.
+- **Cuadros**: VNA, corriente (S11), distancia L, diámetros, coaxialidad (cos θ), modelo del campo y repetibilidad.
+
+Anchos de haz típicos cuando el modelo no los da: bicónicas, dipolos y monopolos 80° en E y omnidireccionales en H; LPDA 65° / 110°; híbridas como una bicónica por debajo de 200 MHz y como una LPDA por encima; DRH 60°·(f/1 GHz)^−0,45 (de 12° a 80°); bocinas de ganancia estándar 25°; espirales 70°; cuadros 90° (cos θ). Semiintervalo del centro de fase: LPDA de 50 mm a 200 MHz a 15 mm a 1 GHz (lineal en 1/f; CISPR 16-1-6 7.5.2.2, nota 1), bocinas 50 mm.
+
+Ejemplo (TAM, tres LPDA a 2,5 m, valores por defecto): U = 0,48 dB a 200 MHz, 0,43 dB a 500 MHz y 0,42 dB a 1 GHz; domina el centro de fase a 200 MHz y, por encima, el emplazamiento y la repetibilidad.
+
+## 3. Catálogo
+
+- Categoría `antena`: tipos `biconica`, `log_periodica`, `hibrida`, `bocina`, `bocina_estandar`, `dipolo`, `espiral_logaritmica`, `monopolo`, `cuadro`, `omnidireccional_svswr`; `polarizacion_circular`; `punto_referencia`; los dipolos de una LPDA (`lpda_l_min_m`, `lpda_l_max_m`, `lpda_d_min_m`, `lpda_d_max_m`, `lpda_d_referencia_m`, el elemento de demarcación y el radomo); la varilla (`longitud_varilla_m`, `radio_varilla_m`, `altura_carcasa_m`); el cuadro (`diametro_cuadro_m`, `espiras`); y, por bandas (nivel `ambos`), `ancho_haz_e_deg`, `ancho_haz_h_deg`, `centro_fase_m` (bocinas) e `incertidumbre_centro_fase_m`.
+- El formulario del modelo lleva la tabla **«Diagrama y centro de fase por bandas»** (`gui/coupler_spec.py`, perfil `ANTENNA`) y solo muestra los datos que usa su tipo (los dipolos de una LPDA, la varilla de un monopolo, el cuadro).
+- Una **antena patrón** tiene en `factor_antena` (nivel equipo) el fichero de su certificado, relativo a la biblioteca (`catalogo/factores_antena/…`): CSV `frecuencia_hz;factor_db_m;U_db;k` (también en kHz, MHz o GHz, coma o punto decimal; `antennas/data.py`). El ensayo guarda una copia (`patron/`), con la que se reevalúa.
+- Ejemplos: modelos `antena_biconica`, `antena_log_periodica` (con sus dipolos), `antena_bocina` (DRH con su centro de fase por bandas), `antena_monopolo` (1 m, 3,6 mm), `antena_cuadro` (0,6 m) y `antena_cuadro_emisor` (0,145 m, ARP958 7.3); equipos BIC-01, BIC-02 (STA, con su certificado de ejemplo, datos sintéticos), LPDA-01/02, HORN-01/02 y LOOP-TX-01; EUT LE9701.001 (LPDA), LE9702.001 (bicónica), LE9703.001 (bocina), LE9704.001 (monopolo) y LE9705.001 (cuadro).
+
+## 4. Hardware setups y plantillas de ensayo
+
+- Plantillas de setup: `antena_espacio_libre` (TAM, SAM, idénticas: roles `antena_tx`, `antena_aux`, recinto y soportes opcionales), `monopolo_ecsm`, `cuadro_celda_tem` y `cuadros_coaxiales` (`antena_tx` = cuadro emisor). Setups de ejemplo: `antena_lpda_far`, `antena_biconica_far`, `antena_bocina_far` (ZNB43) y `monopolo_ecsm_bf`, `cuadro_celda_tem_bf`, `cuadros_1m_bf` (E5061B).
+- Algoritmo `vna_antena`; la plantilla de ensayo lleva `antena:` (`antennas/settings.py`, `AntennaSettings`): `norma`, `metodo`, `distancia_m` (vacía: la de la norma —ARP958 1 m; CISPR: bicónicas 10 m, LPDA 2,5 m, bocinas 3 m, SAM 5 m—), `altura_m`, `polarizacion`, `campo_cercano`, `centro_fase` (`corregir`, `incertidumbre`, `omitir`; un `no` sin comillas de YAML se lee como `omitir`), `correccion_lpda`, `circular_a_lineal`, `capacidad_pf`, `divisor`, `altura_carcasa_m`, `septo_m`, `formula_cuadros`, `distancia_cuadros_m`, `unidades_b`, `medidores` y `presupuesto` (vacío: el del método).
+- El editor de plantillas tiene la tarjeta **«Calibración de antena»** (`gui/antenna_settings.py`): norma y método, geometría y opciones, los tres medidores con la tabla de sus componentes y su u, y el presupuesto fila a fila («Por defecto del método» lo rellena para el tipo del EUT).
+- Plantillas de ejemplo: `antena_lpda_tam_cispr`, `antena_biconica_sam_cispr`, `antena_bocina_tam_cispr`, `antena_bocina_identicas_arp958`, `antena_monopolo_ecsm`, `antena_cuadro_celda_tem` y `antena_cuadro_arp958`.
+
+## 5. El ensayo (`procedures/antenna.py`)
+
+1. **Validación** (`prepare_antenna`): el método es de la norma, el tipo del EUT es de los que calibra, el setup tiene las antenas del método, la gemela es del mismo modelo (aviso), la STA tiene su fichero y cubre las frecuencias, el ECSM tiene C_a y la varilla, la celda su septo, los cuadros sus diámetros; ARP958 a otra distancia que 1 m, aviso.
+2. **Calibración** de los planos (TOSM o UOSM) y **verificación** como en un cable.
+3. **Medidas**: una petición por medida con las antenas de cada plano, la distancia, la altura y la polarización (`prompt_text`); el banco simulado da a cada antena su factor (el certificado de una STA, o un modelo de su tipo con una variación propia) y la SIL con el campo cercano y los centros de fase reales (`simulated_network`).
+4. **Incertidumbre** del VNA de cada medida (el algoritmo del laboratorio, como siempre).
+5. **Evaluación** (`evaluate_antenna`): el factor del método, la ganancia, el VSWR de la AUC y el presupuesto. No hay pasa / falla: el veredicto es `SIN_ESPECIFICACIONES` y el certificado dice «CALIBRADA».
+6. **Exportación**: un .s2p por medida (`…_par_2-1.s2p`, `…_sta.s2p`, `…_directa.s2p`…), `…_factor_antena.csv` (el factor de cada antena, U, ganancia y VSWR) y `…_presupuesto.csv` (u_i de cada fila en cada frecuencia, u_c y U). El registro guarda `antena`: los ajustes y el presupuesto usados, las antenas, la copia del certificado de la STA y los resultados.
+
+- Al cargar las **condiciones ambientales** se recalcula la incertidumbre del VNA y, con ella, el factor y el presupuesto (`refresh_antenna_results`); `antenna_results_from_record` los reconstruye desde los ficheros del ensayo.
+- **Importación**: un .s2p por medida, asignados por su nombre (`…_2-1`, `…_sta`, `…_auc`, `…_directa`…).
+- **Ventana del ensayo**: la gráfica del factor de cada antena con la banda de U de la AUC, la ganancia y, debajo, los parámetros S de cada medida; la pestaña «Tabla», el factor a las frecuencias del certificado y el presupuesto a tres frecuencias.
+- **Certificado** (`procedures/antenna_report.py`, `informes/certificado_antena.docx`, creado con `tools/plantilla_certificado_antena.py` desde el del atenuador): requisitos, «Método de calibración» (texto del método, norma, geometría, antenas del laboratorio, antena ficticia o celda, medidores con su u), condiciones, comentarios, figuras del factor, la ganancia y el VSWR, la tabla del factor y la del presupuesto.
+
+## 6. Comprobaciones (`tests/test_antennas.py`, `tests/test_antenna_calibration.py`)
+
+- Constantes: 20·lg 39,8 y 29,77; 9,73 = √(4π·η0/Z0).
+- ARP958 D.2: el factor de 1 m sin el campo cercano queda bajo 7,2 dB a 20 MHz y 3,4 dB a 30 MHz.
+- ARP958 ec. 6 y 7 frente a ½·(A − K): 0,0005 dB (el redondeo de 9,73); C1 frente al TAM general: 0,012 dB (el de 16,9 y 24,46).
+- ARP958 7.3: H = 2,13·10⁻⁴ A/m y AF = 48,5 dB(S/m) a 100 Hz; 6.1: 139,4 dBpT del RS01 a 12 cm; tablas 1 y 2 de los cuadros RE101 y de 4 cm (±0,1 dB del redondeo).
+- CISPR 16-1-6: monopolo de 1 m (h_e = 0,5 m, L_h = −6 dB(m), C_a = 12 pF), carcasa de 0,1 m (0,8 dB), G.7 (2,0 dB) y G.10 (0,34 dB); ec. 55 a 57 de la LPDA; ec. 58 (recupera d_x); 0,01 m a 2,5 m y 3 m; 1° en una DRH de θ_3 = 10° (0,05 dB); 2° de polarización por antena (0,02 dB); pesos √3/2 del TAM y 1 del SAM; la media cuadrática frente a Monte Carlo.
+- En el banco simulado cada método recupera el factor de sus antenas (TAM y SAM con 0,1 dB, la ondulación del emplazamiento simulado), la importación da lo mismo y el recálculo con las condiciones ambientales actualiza U.
+
+## 7. Pendiente
+
+- La plantilla de certificado del laboratorio para antenas: la de `informes/certificado_antena.docx` sale de la del atenuador.
+- Cerrar el servicio de una antena del laboratorio podría escribir su certificado en `factor_antena` del gemelo del inventario.
+- Los valores de las filas del presupuesto son de ejemplo: el laboratorio debe poner los suyos (emplazamiento validado, repetibilidad de tipo A, acoplamiento, adaptación efectiva de su VNA, medidores).

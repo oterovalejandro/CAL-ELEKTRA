@@ -493,6 +493,45 @@ def probe_form_captures(window: MainWindow, library: Library, out: Path) -> None
     model.close()
 
 
+def antenna_captures(window: MainWindow, library: Library, out: Path) -> None:
+    """0.23 (docs/24): the setup of the antennas in free space, the card «Calibración de antena» of a test template
+    (method, meters and budget), the model of an LPDA and of a horn with their beamwidths and phase centre by bands, and
+    the test of an LPDA by the three antenna method: its factor and gain, and the tables of the factor and the budget."""
+    window.show_section("setups")
+    setup = window.open_setup("antena_lpda_far")
+    QApplication.processEvents()
+    setup.diagram.fit()
+    grab(window, out / "110_setup_antenas.png")
+    window.show_section("procedimientos")
+    view = window.procedures_view
+    view.reload(select="antena_lpda_tam_cispr")
+    editor = view.editor
+    editor.refresh_check()
+    scroll = editor.parentWidget().parentWidget()
+    _scroll_to(editor.antenna_card, scroll)
+    grab(window, out / "111_plantilla_antena.png")
+    scroll.ensureWidgetVisible(editor.antenna_card.budget, 40, 40)
+    grab(window, out / "112_plantilla_antena_presupuesto.png")
+    scroll.verticalScrollBar().setValue(0)
+    for name, file in (("antena_log_periodica", "113_modelo_lpda.png"), ("antena_bocina", "114_modelo_bocina.png")):
+        model = ModelDialog(library, library.models[name], parent=window)
+        model.resize(1100, 1000)
+        model.show()
+        _scroll_to(model.coupler_card, model.fields_holder.parentWidget().parentWidget())
+        grab(model, out / file)
+        model.close()
+    record = next(r for r in library.tests() if r.template_id == "antena_lpda_tam_cispr")
+    test = window._add_test_window(TestWindow(library, record=record))
+    test.tabs.setCurrentWidget(test.plots)
+    grab(window, out / "115_antena_graficas.png")
+    test.tabs.setCurrentWidget(test.report_tables)
+    grab(window, out / "116_antena_tablas.png")
+    sam = next(r for r in library.tests() if r.template_id == "antena_biconica_sam_cispr")
+    other = window._add_test_window(TestWindow(library, record=sam))
+    other.tabs.setCurrentWidget(other.plots)
+    grab(window, out / "117_antena_sam.png")
+
+
 def main() -> None:
     out = Path(sys.argv[1] if len(sys.argv) > 1 else "capturas")
     out.mkdir(parents=True, exist_ok=True)
@@ -527,6 +566,8 @@ def main() -> None:
         (client, "Sonda Pearson 110 LE9601.001", "sonda_pearson_110", None),
         (client, "Sonda Bergoz FCT-055-0.5 LE9603.001", "sonda_bergoz_fct", None),
         (client, "JIG NN-FF 1 GHz LE9501.001", "jig_nnff_1ghz", None),
+        (client, "LPDA LE9701.001 (TAM)", "antena_lpda_tam_cispr", None),
+        (client, "Bicónica LE9702.001 (SAM)", "antena_biconica_sam_cispr", None),
     ):
         operators[template] = AutoOperator()
         result = ProcedureRunner(
@@ -801,6 +842,7 @@ def main() -> None:
     attenuator_captures_20(window, library, out)
     probe_captures(window, library, out, operators, client)
     probe_form_captures(window, library, out)
+    antenna_captures(window, library, out)
     coupler_captures(window, library, out)  # the last: it makes the coupler of the example fail
     window.close()
     shutil.rmtree(work.parent, ignore_errors=True)

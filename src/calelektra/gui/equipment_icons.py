@@ -463,6 +463,46 @@ def _omni(d: _Draw) -> None:
         d.arc(24 - r, 24 - r, 2 * r, 2 * r, 145, 70)
 
 
+@_glyph("dipolo", "Dipolo")
+def _dipole(d: _Draw) -> None:
+    d.line((4, 20), (21, 20))
+    d.line((27, 20), (44, 20))
+    d.rect(21, 17, 6, 6, 1)  # the balun
+    d.line((24, 23), (24, 42))
+    d.line((19, 42), (29, 42))
+
+
+@_glyph("bocina_estandar", "Bocina de ganancia estándar")
+def _standard_horn(d: _Draw) -> None:
+    d.rect(4, 20, 6, 8, 1)
+    d.rect(10, 18, 8, 12, 1)
+    d.shape((18, 18), (44, 8), (44, 40), (18, 30))
+
+
+@_glyph("espiral_logaritmica", "Espiral logarítmica cónica")
+def _spiral(d: _Draw) -> None:
+    d.shape((6, 24), (40, 8), (40, 40))
+    for x, half in ((16, 4.5), (24, 8), (32, 11.5)):  # the arms of the spiral around the cone
+        d.line((x, 24 - half), (x + 4, 24 + half + 1.5))
+    d.ellipse(37, 8, 6, 32)
+
+
+@_glyph("monopolo", "Monopolo (varilla)")
+def _monopole(d: _Draw) -> None:
+    d.line((24, 4), (24, 26))
+    d.dot(24, 4, 1.6)
+    d.rect(15, 26, 18, 10, 1.5)  # the matching unit
+    d.line((6, 40), (42, 40))  # the ground plane (counterpoise)
+    d.line((24, 36), (24, 40))
+
+
+@_glyph("cuadro", "Cuadro (lazo)")
+def _loop(d: _Draw) -> None:
+    d.circle(24, 18, 13)
+    d.line((24, 31), (24, 40))
+    d.rect(18, 36, 12, 7, 1)  # its box
+
+
 # — positioners and enclosures —
 
 
@@ -562,7 +602,10 @@ def _oats(d: _Draw) -> None:
 # — choice of a glyph and painting —
 
 _TYPED = {
-    "antena": ({"biconica", "log_periodica", "hibrida", "bocina", "omnidireccional_svswr"}, "log_periodica"),
+    "antena": (
+        {"biconica", "log_periodica", "hibrida", "bocina", "bocina_estandar", "dipolo", "espiral_logaritmica", "monopolo", "cuadro", "omnidireccional_svswr"},
+        "log_periodica",
+    ),
     "posicionador": ({"mastil", "tripode", "mesa_giratoria", "carril"}, "mastil"),
     "carga": ({"carga_50", "cortocircuito", "abierto"}, "carga_50"),
 }

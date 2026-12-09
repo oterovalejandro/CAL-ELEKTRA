@@ -179,7 +179,30 @@ JIG = SpecProfile(
     own_label="Límites propios de este JIG (distintos de los del fabricante)",
     own_note="Se comprueba con ellos en lugar de con los del modelo: su VSWR en el ensayo de una sonda y, en su propio certificado, también la pérdida de inserción.",
 )
-PROFILES = {profile.category: profile for profile in (COUPLER, ATTENUATOR, JIG)}
+ANTENNA = SpecProfile(  # 0.23: what the uncertainty budget needs of an antenna, by bands
+    "antena",
+    None,
+    "Diagrama",
+    "",
+    {
+        "ancho_haz_e_deg": "Haz −3 dB\nplano E (°)",
+        "ancho_haz_h_deg": "Haz −3 dB\nplano H (°)",
+        "centro_fase_m": "Centro de fase\nΔ (m)",
+        "incertidumbre_centro_fase_m": "± posición del\ncentro de fase (m)",
+    },
+    {
+        "ancho_haz_e_deg": "Ancho de haz a −3 dB en el plano E (°): el apuntamiento y la altura se llevan a dB con él",
+        "ancho_haz_h_deg": "Ancho de haz a −3 dB en el plano H (°); vacío o 360, omnidireccional (bicónicas, dipolos)",
+        "centro_fase_m": "Bocinas: distancia del centro de fase detrás de la apertura (m), para la distancia entre centros de fase",
+        "incertidumbre_centro_fase_m": "Semiintervalo de la posición del centro de fase (m, rectangular); vacío, el típico de su tipo",
+    },
+    {"valores": "Valores por bandas"},
+    {"minmax": (), "nominal": ()},
+    default_mode="valores",
+    own_label="Diagrama y centro de fase propios de esta antena (distintos de los del modelo)",
+    own_note="El presupuesto de incertidumbre usa estos valores en lugar de los del modelo.",
+)
+PROFILES = {profile.category: profile for profile in (COUPLER, ATTENUATOR, JIG, ANTENNA)}
 
 
 def profile_of(category_id: str | None) -> SpecProfile | None:

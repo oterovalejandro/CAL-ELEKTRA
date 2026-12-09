@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QFileDialog,
     QFormLayout,
+    QGroupBox,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -48,6 +49,7 @@ from calelektra.core.units import UnitError
 from calelektra.core.touchstone import TouchstoneError, read_touchstone
 from calelektra.gui import style
 from calelektra.gui.cable_widgets import CableNominalCard
+from calelektra.gui.coupler_spec import ANTENNA as ANTENNA_PROFILE
 from calelektra.gui.coupler_spec import ATTENUATOR, COUPLER, TABLE_KEYS, CouplerSpecCard, CouplerSpecTable, SpecProfile, profile_of
 from calelektra.gui.probe_spec import CARD_KEYS as PROBE_CARD_KEYS, ProbeSpecCard
 from calelektra.procedures.cable_specs import cable_specification
@@ -120,6 +122,19 @@ def _scrolling(widget: QWidget) -> QScrollArea:
     area.setWidget(widget)
     return area
 
+
+
+ANTENNA_CATEGORY = "antena"
+SPEC_TABLE_NOTE = (
+    "Una fila por banda: desde el final de la anterior hasta su frecuencia «Hasta» (la última puede no tenerla). "
+    "Una celda vacía: el fabricante no da ese valor en esa banda. Los criterios de aceptación son estos, con la "
+    "tolerancia que añada la plantilla de ensayo; cada equipo puede tener sus tolerancias propias (Inventario o EUT)."
+)
+ANTENNA_TABLE_NOTE = (
+    "Una fila por banda: desde el final de la anterior hasta su frecuencia «Hasta». Lo que usa el presupuesto de "
+    "incertidumbre del factor de antena: los anchos de haz a −3 dB (el apuntamiento y la altura llevados a dB), el centro "
+    "de fase de una bocina detrás de su apertura y el semiintervalo de su posición. Una celda vacía: el típico de su tipo."
+)
 
 class EquipmentDialog(QDialog):
     """New equipment (category → model → own fields) or edition of an existing one."""
@@ -711,11 +726,8 @@ class ModelDialog(QDialog):
         self.specs_card.body.addWidget(self.specs)
         self.fields_layout.addWidget(self.specs_card)
         self.coupler_card = style.Card("Especificación del fabricante por bandas de frecuencia", icon_name="veredicto")
-        coupler_note = QLabel(
-            "Una fila por banda: desde el final de la anterior hasta su frecuencia «Hasta» (la última puede no tenerla). "
-            "Una celda vacía: el fabricante no da ese valor en esa banda. Los criterios de aceptación son estos, con la "
-            "tolerancia que añada la plantilla de ensayo; cada equipo puede tener sus tolerancias propias (Inventario o EUT)."
-        )
+        coupler_note = QLabel(SPEC_TABLE_NOTE)
+        self.coupler_note = coupler_note
         coupler_note.setObjectName("pageSubtitle")
         coupler_note.setWordWrap(True)
         self.coupler_table = CouplerSpecTable()  # rebuilt for the category (a coupler, an attenuator: ``_profile_table``)
@@ -814,6 +826,9 @@ class ModelDialog(QDialog):
         is_probe = bool(category and category.id == PROBE_CATEGORY)
         if profile is not None:
             self._profile_table(profile)
+            antenna = profile is ANTENNA_PROFILE
+            self.coupler_card.set_title("Diagrama y centro de fase por bandas de frecuencia" if antenna else "Especificación del fabricante por bandas de frecuencia")
+            self.coupler_note.setText(ANTENNA_TABLE_NOTE if antenna else SPEC_TABLE_NOTE)
         self.kit_card.setVisible(is_kit)
         # a kit is not the EUT of a test; a coupler, an attenuator or a JIG, by bands; a current probe, its V/I ratio
         self.specs_card.setVisible(not is_kit and profile is None and not is_probe)
@@ -973,6 +988,31 @@ class ModelDialog(QDialog):
             for editor in self.form.editors.values():
                 editor.limit_families(group.connectors)  # the connectors of the family
         self.fields_layout.insertWidget(0, self.form)
+        if category is not None and category.id == ANTENNA_CATEGORY and "tipo" in self.form.editors:  # 0.23: what its type uses
+            self.form.editors["tipo"].changed.connect(self._antenna_sections)
+            self._antenna_sections()
+
+    def _antenna_sections(self) -> None:
+        """An antenna: the dipoles of an LPDA, the rod of a monopole and the loop, only for the types that use them."""
+        if self.form is None or "tipo" not in self.form.editors:
+            return
+        kind = self.form.editors["tipo"].raw()
+        shown = {
+            "Centro de fase": True,
+            "Varilla": kind == "monopolo",
+            "Cuadro": kind == "cuadro",
+        }
+        lpda = kind in ("log_periodica", "hibrida")
+        for box in self.form.findChildren(QGroupBox):
+            if box.title() in shown:
+                box.setVisible(shown[box.title()])
+        for box in self.form.findChildren(QGroupBox):
+            if box.title() == "Centro de fase":
+                layout = box.layout()
+                if isinstance(layout, QFormLayout):
+                    for key, editor in self.form.editors.items():
+                        if key.startswith("lpda_"):
+                            layout.setRowVisible(editor, lpda)
 
     def build(self) -> EquipmentModel:
         model_id = self.id_edit.text().strip()

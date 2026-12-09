@@ -534,6 +534,27 @@ VSWR de los puertos:   el de §5.1, de S11 y de S22 (informativo en la sonda; co
 - **Recálculo:** al cargar las condiciones ambientales (§2.8) se reescribe `<resultado>_sonda.csv` con la nueva U (`resultados.sonda` y `resultados.jig` guardan los valores, sin U: no cambian).
 - **Tablas y figuras:** la pérdida de inserción y el factor del punto medido más cercano a cada frecuencia de la tabla; la U del factor lineal se escribe «+U+ / −U−» y su figura la sombrea entre F − U− y F + U+.
 
+### 5.9 Factor de antena (nuevo en 0.23)
+
+`antennas/budget.py`, `antennas/factor.py`, `procedures/antenna.py`. Todo el detalle en [`24_calibracion_de_antenas.md`](24_calibracion_de_antenas.md) §2 y en el artefacto «Incertidumbre de antenas».
+
+```
+Modelo:        A = −20·lg|S21| (planos calibrados),  A(i,j) = F_a(i) + F_a(j) + K(i,j)
+               K = 31,995 − 20·lg f_MHz − 20·lg e0,  e0 = 1/d o (1/d)·√(1 − (βd)⁻² + (βd)⁻⁴)
+Combinación:   u_c² = Σ_SIL w²·Σ_medidas u² + Σ_K w²·Σ_pares u² + Σ_Fa u²,   U = k·u_c
+               w = ½ (TAM, CISPR 16-1-6 ec. 34; dos idénticas), 1 (SAM ec. 52, ECSM, celda TEM, cuadros)
+               TAM con tres pares iguales: c_A = c_K = √3/2
+Medidores:     u = √Σ u_i²; u_i = U/k, s, a/√3, a/√6, a/√2 o r/(2√3)
+Distancia:     |∂K/∂d|·u_d  (8,686/d dB/m en campo lejano, más el término del campo cercano)
+Cuadráticos:   δ = Σ a_i·x_i²  →  u = √((Σ a_i·u_i²)² + 2·Σ a_i²·u_i⁴)   (altura, apuntamiento, polarización)
+               diagrama cos(45°·θ/θ_3): p = (20/ln 10)·½·(π/(4·θ_3))² dB/°²;  polarización 1,32·10⁻³ dB/°²
+VNA:           U(|S21|)/k de cada medida (§2.7, con la temperatura del ensayo al cargar las condiciones, §2.8)
+```
+
+- **El VNA** es la incertidumbre de cada traza S21 del ensayo (§2.7); al cargar las condiciones ambientales (§2.8) se recalcula y, con ella, el factor y su presupuesto (`refresh_antenna_results`).
+- **La desadaptación** usa las reflexiones medidas de las antenas y la adaptación efectiva del VNA calibrado (CISPR 16-1-6 ec. 13 y 14, M/√2).
+- **Comprobación**: `tests/test_antennas.py` (los ejemplos de CISPR 16-1-6 y de ARP958, la media cuadrática frente a Monte Carlo) y `tests/test_antenna_calibration.py` (el banco simulado recupera el factor de cada antena).
+
 ## 6. Incertidumbre con dependencias: los ficheros de METAS VNA Tools (nuevo en 0.11)
 
 Un `.sdatb` no guarda incertidumbres, sino su presupuesto: la propagación lineal (LinProp) de METAS UncLib.
@@ -774,6 +795,8 @@ Como METAS VNA Tools: las definiciones de los patrones, con sus dependencias de 
 | `gui/plots.py` | Zonas sombreadas y conversiones (§3), retardo de grupo |
 | `procedures/cable_results.py` | Resultados de un cable por sentido y su U (§5) |
 | `procedures/probe.py`, `procedures/jig.py` | Pérdida de inserción y factor de una sonda de corriente, con U asimétrica en lineal; VSWR y thru de un JIG (§5.8) |
+| `antennas/factor.py`, `antennas/phase_centre.py` | Factor de antena de cada método, constante K del par, campo cercano y centros de fase (§5.9) |
+| `antennas/instruments.py`, `antennas/budget.py`, `antennas/defaults.py` | Medidores por componentes, presupuesto de incertidumbre con la derivación a dB y presupuestos por defecto (§5.9) |
 | `core/networks.py` | `group_delay`, `step_delay`, `smoothed` y `transmission_delay` (§5.3) |
 | `sdata/unclib.py` | Números con dependencias, u de las distribuciones, covarianza y `cross_covariance` (§6.1 – 6.2), entradas a partir de una covarianza (§6.3) |
 | `sdata/model.py` | `standard_uncertainty` y `point_covariance` de los parámetros S |
@@ -788,6 +811,7 @@ Como METAS VNA Tools: las definiciones de los patrones, con sus dependencias de 
 | `tests/test_conditions.py` | Pendiente / completa y recálculo, también de Z |
 | `tests/test_cable_certificate.py` | Retardo de grupo, resultados por sentido con su U y sus límites frente al certificado del laboratorio |
 | `tests/test_current_probe.py` | §5.8: factor y su U frente al informe LE1737.000; límites del JIG; recálculo con las condiciones ambientales |
+| `tests/test_antennas.py`, `tests/test_antenna_calibration.py` | §5.9: fórmulas frente a los ejemplos de CISPR 16-1-6 y ARP958, pesos de cada método, media cuadrática frente a Monte Carlo; el ensayo simulado |
 | `tests/test_sdata.py` | §6 con los ficheros de VNA Tools del laboratorio y los ejemplos de METAS |
 | `tests/test_kits.py` | §7 con el `.ckt` del AA180-VNACKN, frente a los ficheros comprobados en VNA Tools |
 | `tests/test_kit_calibration.py` | §7.4 con los valores reales del AA180-VNACKN del laboratorio y la carga de VNA Tools |
