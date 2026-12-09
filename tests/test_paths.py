@@ -102,4 +102,7 @@ def test_dut_connectors_admitted_by_each_setup(library):
         "acoplador_N_18G": "PR1: N 50 Ω hembra; PR2: N 50 Ω hembra",
         "lisn_impedancia_VNA-BF": "PR1: Terminales / bornas (no coaxial)",
     }
-    assert library.references_to("ADP-NN-02") == ["acoplador_N_18G", "acoplador_N_9G", "jig_N_VNA-BF", "sonda_jig_nnff_bnc", "sonda_jig_nnff_sma"]  # equipment of the paths are references too
+    assert library.references_to("ADP-NN-02") == [  # equipment of the paths are references too
+        "acoplador_N_18G", "acoplador_N_9G", "antena_biconica_far", "antena_bocina_far", "antena_lpda_far", "cuadro_celda_tem_bf",
+        "cuadros_1m_bf", "jig_N_VNA-BF", "monopolo_ecsm_bf", "sonda_jig_nnff_bnc", "sonda_jig_nnff_sma",
+    ]  # fmt: skip
