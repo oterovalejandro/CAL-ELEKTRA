@@ -110,6 +110,19 @@ from calelektra.procedures.jig import (
     jig_tolerances,
     jig_traces,
 )
+from calelektra.procedures.antenna import (
+    AntennaPlan,
+    AntennaResults,
+    antenna_file_suffix,
+    antenna_record,
+    evaluate_antenna,
+    prepare_antenna,
+    simulated_network,
+    vna_standard_uncertainty,
+    write_budget_csv,
+    write_factor_csv,
+)
+from calelektra.procedures.antenna import prompt_text as antenna_prompt
 from calelektra.procedures.model import ALGORITHMS, COUPLER_PORTS, PLANES_NEEDED, CableTolerances, ProcedureTemplate, smoothing_lines
 from calelektra.procedures.probe import (
     PROBE_CATEGORY,
@@ -269,6 +282,8 @@ class PlannedMeasurement:
     name: str
     dut_ports: list[str]  # ports of the EUT on P1, P2… then the others (``dut.#1``, ``dut.#2``…)
     expanded: ExpandedSetup | None = None  # the setup with these ports of the EUT
+    transmit: str | None = None  # an antenna test (0.23): the role of the antenna on PR1 («dut»: the EUT)
+    receive: str | None = None  # the role of the antenna on PR2
 
     @property
     def title(self) -> str:
@@ -298,6 +313,7 @@ class RunPlan:
     probe_spec: ProbeSpecification | None = None  # a current probe (0.21)
     jig_spec: JigSpecification | None = None  # a JIG: the EUT of its calibration, or the JIG of the setup of a probe
     jig: Equipment | None = None  # the JIG of the setup of a probe
+    antenna: AntennaPlan | None = None  # an antenna (0.23): its method, the antennas of the setup, the STA…
 
     @property
     def is_attenuator(self) -> bool:
@@ -310,6 +326,10 @@ class RunPlan:
     @property
     def is_jig(self) -> bool:
         return self.dut is not None and self.procedure.algorithm == "vna_2_puertos" and self.dut_category == JIG_CATEGORY
+
+    @property
+    def is_antenna(self) -> bool:
+        return self.procedure.algorithm == "vna_antena"
 
     @property
     def ok(self) -> bool:
@@ -339,6 +359,9 @@ def _planned_measurements(
 ) -> list[PlannedMeasurement]:
     """The measurements of the test and the ports of the EUT on each path."""
     ports = default_dut_ports(library, dut)
+    if procedure.algorithm == "vna_antena" and procedure.antenna is not None:  # one measurement per pair (0.23)
+        own = list(procedure.eut_ports) or ports[:1] or ["RF"]
+        return [PlannedMeasurement(name, own, transmit=transmit, receive=receive) for name, transmit, receive in procedure.antenna.measurements()]
     if procedure.algorithm == "vna_acoplador":
         planned = []
         for first, second in procedure.measured_pairs():
@@ -578,7 +601,7 @@ def prepare_run(
             )
         elif method != "existente" and design.method is None:
             error(f"La plantilla «{template.name}» no calibra los puertos del VNA: {design.reason}")
-        if algorithm in ("vna_2_puertos", "vna_acoplador", "vna_sonda_corriente") and method in ("OSM", "normalizacion"):
+        if algorithm in ("vna_2_puertos", "vna_acoplador", "vna_sonda_corriente", "vna_antena") and method in ("OSM", "normalizacion"):
             error(f"«{method}» no corrige los 4 parámetros S de 2 puertos: use TOSM, UOSM o automático")
         if algorithm == "vna_1_puerto" and method in ("TOSM", "UOSM", "normalizacion"):
             error(f"{method} calibra 2 puertos: use OSM para la medida de 1 puerto")
@@ -779,9 +802,12 @@ def prepare_run(
                     "medidas incluyen el desajuste de impedancias",
                     "ensayo.impedancia",
                 )
+    antenna = None
+    if algorithm == "vna_antena" and procedure.antenna is not None:
+        antenna = prepare_antenna(library, procedure.antenna, effective, dut, frequency_plan.range if frequency_plan else None, error, warning)
     return RunPlan(
         procedure, effective, template, analysis, design, vna, dut, dut_role, frequency_plan, specs, measurements, issues, expanded,
-        coupler_spec, cable_spec, delay, attenuator_spec, dut_category, probe_spec, jig_spec, jig,
+        coupler_spec, cable_spec, delay, attenuator_spec, dut_category, probe_spec, jig_spec, jig, antenna,
     )
 
 
@@ -899,6 +925,7 @@ class RunResult:
     spec_results: list[tuple[str, SpecResult]] = field(default_factory=list)  # (data set, result)
     uncertainty: dict[str, dict[str, TraceUncertainty]] = field(default_factory=dict)  # data set → trace → U
     impedance: dict[str, ImpedanceUncertainty] = field(default_factory=dict)  # data set → U of Z (impedance measurement)
+    antenna: AntennaResults | None = None  # an antenna (0.23): its factor and its budget
 
     @property
     def status(self) -> str:
@@ -1586,14 +1613,22 @@ class ProcedureRunner:
         for index, measurement in enumerate(self.plan.measurements):
             self._check_stop()
             if total > 1:
-                self.listener.progress(index / total, f"Par {measurement.title}")
+                self.listener.progress(index / total, f"{'Medida' if self.plan.is_antenna else 'Par'} {measurement.title}")
             title = "Conectar el DUT" if total == 1 else f"Par {measurement.title} ({index + 1}/{total})"
-            simulate = self._simulated_connection(model, n_ports, category_ports, measurement, ports)
-            text = self._connection_text(measurement)
+            details = self._handling_details()
+            if self.plan.is_antenna and self.plan.antenna is not None:  # the antennas of the pair and their positions
+                title, text, details = antenna_prompt(self.plan.antenna, measurement.name, measurement.transmit, measurement.receive, dut)
+                title = f"{title} ({index + 1}/{total})" if total > 1 else title
+                network = simulated_network(self.library, self.plan.antenna, measurement.name, measurement.transmit, measurement.receive, dut)
+                label = f"{dut.id} {measurement.name}"
+                simulate = lambda vna, n=network, lb=label: vna.connect_network(n, ports, lb)  # noqa: E731
+            else:
+                simulate = self._simulated_connection(model, n_ports, category_ports, measurement, ports)
+                text = self._connection_text(measurement)
             if self.plan.is_probe:
                 title, text = "Colocar la sonda en el JIG", self._probe_text(measurement)
             self._ask(
-                title, text, details=self._handling_details(), image="dut", simulate=simulate, step="medida",
+                title, text, details=details, image="dut", simulate=simulate, step="medida",
                 measurement=measurement.name,
             )
             f, s = self._measure_dut(ports, traces)
@@ -1603,7 +1638,7 @@ class ProcedureRunner:
                 self._log(f"Medida {measurement.title}: {len(f)} puntos")
         text = f"{len(result.frequencies)} puntos, {' '.join(traces)}" if result.frequencies is not None else "sin datos"
         if total > 1:
-            text = f"{total} pares de puertos, " + text
+            text = (f"{total} medidas, " if self.plan.is_antenna else f"{total} pares de puertos, ") + text
         return "ok", f"{text} ({CALIBRATION_STATUS[status]})"
 
     def _handling_details(self) -> list[str]:
@@ -1756,6 +1791,8 @@ class ProcedureRunner:
         result, record = self.result, self.result.record
         if self.procedure.algorithm == "vna_acoplador":
             return self._evaluate_coupler()
+        if self.plan.is_antenna:
+            return self._evaluate_antenna()
         if self.plan.is_attenuator:
             return self._evaluate_attenuator()
         if self.plan.is_probe:
@@ -1857,6 +1894,29 @@ class ProcedureRunner:
         detail = "; ".join(f"{entry['nombre']}: {entry['resultado'] if entry['resultado'] in ('PASA', 'FALLA') else 'no evaluado'}" for entry in entries)
         return ("ok" if record.verdict == "PASA" else "aviso"), f"{VERDICTS[record.verdict].upper()} — {detail or 'sin criterios en las frecuencias del ensayo'}"
 
+    def _evaluate_antenna(self) -> tuple[str, str]:
+        """The antenna factor of the method and its uncertainty budget (``procedures/antenna.py``, ``docs/24``)."""
+        assert self.result is not None and self.plan is not None and self.plan.antenna is not None
+        result, record = self.result, self.result.record
+        assert result.frequencies is not None
+        plan = self.plan.antenna
+        measurements = [(m.name, m.transmit, m.receive) for m in self.plan.measurements]
+        results = evaluate_antenna(
+            self.library, plan, self.plan.dut, measurements, result.frequencies, result.data,
+            vna_standard_uncertainty(result.uncertainty, self._k), self._k,
+        )
+        result.antenna = results
+        record.antenna = antenna_record(plan, results, self.plan.dut)
+        record.verdict = "SIN_ESPECIFICACIONES"  # a calibration of the factor: values with their uncertainty, no pass / fail
+        for note in results.notes:
+            self._log(note)
+        auc = results.summary()["factor"].get("AUC") or {}
+        u = results.summary().get("U") or {}
+        detail = f"{plan.settings.method_name}: F_a de {auc.get('min', float('nan')):.2f} a {auc.get('max', float('nan')):.2f} {results.unit}"
+        if u:
+            detail += f"; U (k = {self._k:g}) hasta {u['max']:.2f} dB"
+        return "ok", detail
+
     def _evaluate_coupler(self) -> tuple[str, str]:
         """Pass / fail of a directional coupler against its specification (``procedures/coupler.py``)."""
         assert self.plan is not None and self.result is not None and self.plan.dut is not None
@@ -1947,13 +2007,16 @@ class ProcedureRunner:
         files: list[Path] = []
         measurements: list[dict] = []
         summary: dict = {}
-        if algorithm in ("vna_2_puertos", "vna_acoplador", "vna_sonda_corriente"):
+        if algorithm in ("vna_2_puertos", "vna_acoplador", "vna_sonda_corriente", "vna_antena"):
             dut_path = None
             for name, s in result.data.items():
-                suffix = "" if name == "DUT" else name
+                suffix = "" if name == "DUT" else antenna_file_suffix(name) if algorithm == "vna_antena" else name
                 uncertainty = result.uncertainty.get(name)
                 path = folder / f"{self._file_stem(suffix)}.s2p"
-                comments = [f"Par de puertos del acoplador: {name.replace('-', ' en P1, ')} en P2; los otros dos en 50 Ω"] if suffix else []
+                if algorithm == "vna_antena":
+                    comments = [f"Medida «{name}» de la calibración de la antena: PR1 en el puerto 1, PR2 en el puerto 2"]
+                else:
+                    comments = [f"Par de puertos del acoplador: {name.replace('-', ' en P1, ')} en P2; los otros dos en 50 Ω"] if suffix else []
                 comments += self._uncertainty_comment(path)
                 write_touchstone(path, Touchstone(2, f, s, comments=self._comments(comments)), export.data_format, export.frequency_unit)
                 files.append(path)
@@ -1976,6 +2039,12 @@ class ProcedureRunner:
                     summary["atenuador"] = attenuator_summary(f, traces, self.plan.attenuator_spec)
                 if self.plan.is_jig:
                     summary["jig"] = jig_summary(f, jig_traces(f, result.data["DUT"], result.uncertainty.get("DUT")), self.plan.jig_spec)
+            elif algorithm == "vna_antena":
+                antenna = result.antenna
+                if antenna is not None:
+                    files.append(write_factor_csv(folder / f"{self._file_stem('factor_antena')}.csv", antenna))
+                    files.append(write_budget_csv(folder / f"{self._file_stem('presupuesto')}.csv", antenna))
+                    summary = {"antena": antenna.summary(), "medidas": [m.name for m in self.plan.measurements]}
             elif algorithm == "vna_sonda_corriente":
                 spec = self.plan.probe_spec
                 traces = probe_traces(f, result.data["DUT"], spec, result.uncertainty.get("DUT"))

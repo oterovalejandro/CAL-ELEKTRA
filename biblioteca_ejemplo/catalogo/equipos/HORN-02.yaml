@@ -1,0 +1,6 @@
+# Bocina 1–18 GHz (segunda bocina del laboratorio: el TAM de bocinas)
+formato: calelektra/equipo@0.3
+id: HORN-02
+modelo: antena_bocina
+estado: en_servicio
+calibracion: { certificado: EJEMPLO-HORN02, fecha: 2026-02-15, proxima: 2028-02-15 }

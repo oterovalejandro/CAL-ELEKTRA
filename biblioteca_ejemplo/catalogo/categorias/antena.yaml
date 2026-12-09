@@ -1,3 +1,13 @@
+# Antena (0.23: calibración de antenas, docs/24_calibracion_de_antenas.md).
+#
+# Cada dato en su sitio:
+#   - modelo: el tipo, el rango, las polarizaciones, el conector y lo que usa el presupuesto de incertidumbre: el
+#     punto de referencia, la geometría de los dipolos de una LPDA o una híbrida (centro de fase, CISPR 16-1-6 7.5.2),
+#     las dimensiones de una varilla (ECSM) o de un cuadro, y por bandas (la tabla de la tarjeta «Diagrama y centro
+#     de fase») los anchos de haz a −3 dB de los planos E y H y el centro de fase de una bocina detrás de su apertura;
+#   - cada antena (unidad del inventario o EUT) puede tener sus propios valores por bandas y, si es una antena
+#     patrón (la STA del SAM), el fichero de su factor de antena con su incertidumbre (su certificado).
+# Sin anchos de haz se usan los típicos de su tipo (antennas/defaults.py).
 formato: calelektra/categoria@0.3
 id: antena
 nombre: Antena
@@ -11,8 +21,115 @@ campos:
   tipo:
     etiqueta: Tipo de antena
     tipo: opcion
-    opciones: [biconica, log_periodica, hibrida, bocina, omnidireccional_svswr]
+    opciones: [biconica, log_periodica, hibrida, bocina, bocina_estandar, dipolo, espiral_logaritmica, monopolo, cuadro, omnidireccional_svswr]
     nivel: modelo
     obligatorio: true
-  polarizaciones: { etiqueta: Polarizaciones, tipo: multiopcion, opciones: [H, V], nivel: modelo, por_defecto: [H, V] }
+    grupo: RF
+  polarizaciones: { etiqueta: Polarizaciones, tipo: multiopcion, opciones: [H, V], nivel: modelo, por_defecto: [H, V], grupo: RF }
+  polarizacion_circular:
+    etiqueta: Polarización circular
+    tipo: booleano
+    nivel: modelo
+    por_defecto: false
+    grupo: RF
+    descripcion: Una espiral logarítmica cónica. El giro no le afecta; para campos lineales su factor sube 3,01 dB.
   conector: { etiqueta: Conector, tipo: conector, nivel: modelo, obligatorio: true, grupo: Conectores }
+  punto_referencia:
+    etiqueta: Punto de referencia
+    tipo: texto
+    nivel: modelo
+    grupo: Centro de fase
+    descripcion: >-
+      Desde donde se mide la distancia: la marca del fabricante, el centro (bicónicas, dipolos, cuadros), la
+      apertura (bocinas) o la punta (espirales).
+  # ── LPDA e híbridas: los dipolos, distancias desde la punta (CISPR 16-1-6 ec. 54 a 57) ──
+  lpda_l_min_m: { etiqueta: Dipolo más corto (l_min), tipo: numero, unidad: m, minimo: 0, nivel: modelo, grupo: Centro de fase }
+  lpda_l_max_m:
+    etiqueta: Dipolo más largo (l_max)
+    tipo: numero
+    unidad: m
+    minimo: 0
+    nivel: modelo
+    grupo: Centro de fase
+    descripcion: En una híbrida, el elemento bicónico.
+  lpda_d_min_m: { etiqueta: Punta → dipolo más corto (d_min), tipo: numero, unidad: m, minimo: 0, nivel: modelo, grupo: Centro de fase }
+  lpda_d_max_m: { etiqueta: Punta → dipolo más largo (d_max), tipo: numero, unidad: m, minimo: 0, nivel: modelo, grupo: Centro de fase }
+  lpda_d_referencia_m:
+    etiqueta: Punta → marca de referencia (d_P)
+    tipo: numero
+    unidad: m
+    minimo: 0
+    nivel: modelo
+    grupo: Centro de fase
+    descripcion: Vacía, el punto medio entre los dipolos más corto y más largo (CISPR 16-1-6 7.5.2.1).
+  lpda_l_demarcacion_m:
+    etiqueta: Elemento de demarcación (l_d)
+    tipo: numero
+    unidad: m
+    minimo: 0
+    nivel: modelo
+    grupo: Centro de fase
+    descripcion: Una LPDA de perfil curvo, en dos tramos (ec. 57); con su distancia desde la punta.
+  lpda_d_demarcacion_m: { etiqueta: Punta → elemento de demarcación, tipo: numero, unidad: m, minimo: 0, nivel: modelo, grupo: Centro de fase }
+  lpda_longitud_activa_m:
+    etiqueta: Longitud activa en el radomo (d_LPDA)
+    tipo: numero
+    unidad: m
+    minimo: 0
+    nivel: modelo
+    grupo: Centro de fase
+    descripcion: Con los dipolos dentro de un radomo (ec. 56), con el rango de frecuencia del modelo.
+  lpda_d_frontal_m: { etiqueta: Punta → elemento de f_max (radomo), tipo: numero, unidad: m, minimo: 0, nivel: modelo, grupo: Centro de fase }
+  # ── por bandas: la tarjeta «Diagrama y centro de fase» ──
+  ancho_haz_e_deg:
+    etiqueta: Ancho de haz a −3 dB, plano E
+    tipo: numero_bandas
+    unidad: °
+    minimo: 0
+    nivel: ambos
+    grupo: Diagrama
+  ancho_haz_h_deg:
+    etiqueta: Ancho de haz a −3 dB, plano H
+    tipo: numero_bandas
+    unidad: °
+    minimo: 0
+    nivel: ambos
+    grupo: Diagrama
+    descripcion: 360 (o vacío en una bicónica o un dipolo), omnidireccional.
+  centro_fase_m:
+    etiqueta: Centro de fase detrás de la apertura (Δ)
+    tipo: numero_bandas
+    unidad: m
+    nivel: ambos
+    grupo: Diagrama
+    descripcion: De una bocina, declarado o medido (CISPR 16-1-6 ec. 58).
+  incertidumbre_centro_fase_m:
+    etiqueta: Semiintervalo de la posición del centro de fase
+    tipo: numero_bandas
+    unidad: m
+    minimo: 0
+    nivel: ambos
+    grupo: Diagrama
+    descripcion: Vacío, el típico de su tipo (LPDA de 50 mm a 200 MHz a 15 mm a 1 GHz; bocinas 50 mm).
+  # ── monopolos (ECSM) y cuadros ──
+  longitud_varilla_m: { etiqueta: Longitud de la varilla (h), tipo: numero, unidad: m, minimo: 0, nivel: modelo, grupo: Varilla }
+  radio_varilla_m: { etiqueta: Radio medio de la varilla (a), tipo: numero, unidad: m, minimo: 0, nivel: modelo, grupo: Varilla }
+  altura_carcasa_m:
+    etiqueta: Altura de la unidad de adaptación (h_b)
+    tipo: numero
+    unidad: m
+    minimo: 0
+    nivel: modelo
+    grupo: Varilla
+    descripcion: Su mitad se suma a la altura efectiva (CISPR 16-1-6 ec. 6) si la plantilla de ensayo lo pide.
+  diametro_cuadro_m: { etiqueta: Diámetro del cuadro, tipo: numero, unidad: m, minimo: 0, nivel: modelo, grupo: Cuadro }
+  espiras: { etiqueta: Número de espiras, tipo: entero, minimo: 1, nivel: modelo, por_defecto: 1, grupo: Cuadro }
+  # ── una antena patrón: su factor de antena calibrado ──
+  factor_antena:
+    etiqueta: Fichero del factor de antena (certificado)
+    tipo: texto
+    nivel: equipo
+    grupo: Calibración
+    descripcion: >-
+      CSV relativo a la biblioteca (catalogo/factores_antena/…) con frecuencia, factor de antena en dB(1/m), su
+      incertidumbre expandida U y k: la antena patrón (STA) del SAM.

@@ -1,0 +1,8 @@
+# Antena de cuadro activa 9 kHz – 30 MHz (ejemplo, referencia ficticia): calibración de antenas (0.23).
+formato: calelektra/eut@0.3
+referencia: LE9705.001
+denominacion: Antena de cuadro activa 9 kHz – 30 MHz
+fabricante: Genérico
+modelo: "Cuadro activo 0,6 m"
+numero_serie: EJEMPLO-9705
+modelo_catalogo: antena_cuadro

@@ -1,0 +1,18 @@
+# Antenas LPDA en espacio libre (TAM a 2,5 m): caminos de cables de medida N con adaptadores N macho – N macho (los planos en N macho, donde se
+# conectan las antenas, N hembra).
+formato: calelektra/setup@0.4
+id: antena_lpda_far
+nombre: Antenas LPDA en espacio libre (TAM a 2,5 m)
+plantilla: antena_espacio_libre
+rango_requerido: [200 MHz, 2 GHz]
+frecuencias:
+  modo: lineal
+  puntos: 181
+caminos:
+  P1: [CAB-PT-N-01, ADP-NN-01]
+  P2: [CAB-PT-N-02, ADP-NN-02]
+asignaciones:
+  vna: VNA-01
+  kit_cal: KIT-N-01
+  antena_tx: LPDA-01
+  antena_aux: LPDA-02

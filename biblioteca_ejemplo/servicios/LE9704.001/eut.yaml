@@ -1,0 +1,8 @@
+# Antena monopolo activa 9 kHz – 30 MHz (ejemplo, referencia ficticia): calibración de antenas (0.23).
+formato: calelektra/eut@0.3
+referencia: LE9704.001
+denominacion: Antena monopolo activa 9 kHz – 30 MHz
+fabricante: Genérico
+modelo: "Monopolo activo 1 m"
+numero_serie: EJEMPLO-9704
+modelo_catalogo: antena_monopolo

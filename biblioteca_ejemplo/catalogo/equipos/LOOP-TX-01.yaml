@@ -1,0 +1,6 @@
+# Cuadro emisor de 0,145 m (calibración de cuadros a 1 m, SAE ARP958 7)
+formato: calelektra/equipo@0.3
+id: LOOP-TX-01
+modelo: antena_cuadro_emisor
+estado: en_servicio
+calibracion: { certificado: EJEMPLO-LOOPTX01, fecha: 2026-03-02, proxima: 2028-03-02 }

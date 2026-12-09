@@ -1,0 +1,40 @@
+# LPDA por el método de las tres antenas (CISPR 16-1-6 9.4.2) → certificado
+formato: calelektra/procedimiento@0.3
+id: antena_lpda_tam_cispr
+nombre: LPDA por el método de las tres antenas (CISPR 16-1-6 9.4.2) → certificado
+version: "1.0"
+estado: borrador
+descripcion: >
+  Tres LPDA a 2,5 m entre sus marcas, polarización vertical a 4 m de altura (o 2,5 m con absorbente en el suelo): factor de antena de las tres con la corrección de sus centros de fase (ec. 54 y 55) y del campo cercano, ganancia e incertidumbre.
+algoritmo: vna_antena
+hardware_setup: antena_lpda_far
+eut: LE9701.001
+antena:
+  norma: cispr_16_1_6
+  metodo: tam
+  distancia_m: 2.5
+  altura_m: 4.0
+  polarizacion: V
+  campo_cercano: corregir
+  centro_fase: corregir
+barrido:
+  potencia_dbm: 0
+  ifbw: 1 kHz
+  promedios: 1
+  suavizado_activo: true
+calibracion:
+  metodo: automatico
+verificacion:
+  activa: true
+  tolerancia_s21_db: 0.1
+  s11_max_db: -30
+informe:
+  procedimiento: ATN-Q-IO-22-170
+  intervalo: Bienal
+  frecuencias: 21
+  sonda_ambiental: TPH-01
+exportacion:
+  formato: RI
+  unidad_frecuencia: HZ
+  nombre_fichero: "{dut}_{fecha}"
+  csv: true

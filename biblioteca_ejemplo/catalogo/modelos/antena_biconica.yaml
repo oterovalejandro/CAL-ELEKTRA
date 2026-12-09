@@ -1,3 +1,5 @@
+# Bicónica de 30 MHz a 300 MHz (genérica): diagrama de dipolo, omnidireccional en el plano H; el punto de
+# referencia es su centro (el balun).
 formato: calelektra/modelo@0.3
 id: antena_biconica
 categoria: antena
@@ -8,3 +10,5 @@ campos:
   tipo: biconica
   polarizaciones: [H, V]
   conector: { familia: N, genero: hembra }
+  punto_referencia: Centro de la antena (eje del balun)
+  ancho_haz_e_deg: 80

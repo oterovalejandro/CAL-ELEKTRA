@@ -1,0 +1,36 @@
+# Cuadro en celda TEM (CISPR 16-1-6 5.2.2) → certificado
+formato: calelektra/procedimiento@0.3
+id: antena_cuadro_celda_tem
+nombre: Cuadro en celda TEM (CISPR 16-1-6 5.2.2) → certificado
+version: "1.0"
+estado: borrador
+descripcion: >
+  Celda TEM con el septo a 0,4575 m de la pared: la salida de la celda y el cuadro en su centro; factor de antena magnético en dB(S/m).
+algoritmo: vna_antena
+hardware_setup: cuadro_celda_tem_bf
+eut: LE9705.001
+antena:
+  norma: cispr_16_1_6
+  metodo: celda_tem
+  septo_m: 0.4575
+barrido:
+  potencia_dbm: -10
+  ifbw: 100 Hz
+  promedios: 1
+  suavizado_activo: true
+calibracion:
+  metodo: automatico
+verificacion:
+  activa: true
+  tolerancia_s21_db: 0.1
+  s11_max_db: -30
+informe:
+  procedimiento: ATN-Q-IO-22-170
+  intervalo: Bienal
+  frecuencias: 21
+  sonda_ambiental: TPH-01
+exportacion:
+  formato: RI
+  unidad_frecuencia: HZ
+  nombre_fichero: "{dut}_{fecha}"
+  csv: true

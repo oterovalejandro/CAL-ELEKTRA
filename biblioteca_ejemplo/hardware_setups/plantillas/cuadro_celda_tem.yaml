@@ -1,0 +1,50 @@
+# Cuadros en una celda TEM (CISPR 16-1-6 5.2.2): P1 alimenta la entrada de la celda; el campo en el centro es
+# E = V/b con V la tensión en la salida de la celda (sobre 50 Ω) y H = E/η0. Dos medidas con la misma potencia:
+# la salida de la celda en P2 y el cuadro en P2 (la celda terminada en 50 Ω).
+formato: calelektra/plantilla_setup@0.4
+id: cuadro_celda_tem
+nombre: Cuadros en celda TEM — VNA
+version: "1.0"
+estado: borrador
+descripcion: >
+  Calibración de los planos y medida de la salida de la celda TEM y del cuadro dentro de ella: factor de antena
+  magnético en dB(S/m) e incertidumbre.
+algoritmos: [vna_antena]
+caminos:
+  P1:
+    etiqueta: Camino de la entrada de la celda
+    categorias: [cable_coaxial, adaptador, path, atenuador]
+  P2:
+    etiqueta: Camino del receptor (salida de la celda o cuadro)
+    categorias: [cable_coaxial, adaptador, path, atenuador]
+roles:
+  vna:
+    categoria: vna
+    etiqueta: VNA
+  kit_cal:
+    categoria: kit_calibracion
+    etiqueta: Kit de calibración
+    cardinalidad: "0..1"
+  dut:
+    categoria: antena
+    etiqueta: Cuadro (AUC)
+    tipos: [cuadro]
+    es_dut: true
+    requiere_datos_s: false
+calibracion_vna:
+  metodos: [TOSM, UOSM]
+  kit: kit_cal
+requisitos:
+  - id: vna_puertos
+    campo: vna.num_puertos
+    operador: ">="
+    valor: 2
+    mensaje: El VNA debe tener al menos 2 puertos de medida
+estados_conexion:
+  calibracion:
+    descripcion: Estándares del kit en los planos PR1 y PR2
+    conexiones: []
+  medida:
+    descripcion: Entrada de la celda en PR1; la salida de la celda en PR2 (su campo) o en 50 Ω con el cuadro en PR2
+    conexiones:
+      - [dut.#1, P2]

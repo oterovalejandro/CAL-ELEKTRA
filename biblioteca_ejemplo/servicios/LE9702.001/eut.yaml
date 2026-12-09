@@ -1,0 +1,8 @@
+# Antena bicónica 30 MHz – 300 MHz (ejemplo, referencia ficticia): calibración de antenas (0.23).
+formato: calelektra/eut@0.3
+referencia: LE9702.001
+denominacion: Antena bicónica 30 MHz – 300 MHz
+fabricante: Genérico
+modelo: "Antena bicónica"
+numero_serie: EJEMPLO-9702
+modelo_catalogo: antena_biconica

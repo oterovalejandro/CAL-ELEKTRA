@@ -1,3 +1,6 @@
+# Log-periódica de 200 MHz a 2 GHz (genérica). Sus dipolos, desde la punta, para el centro de fase
+# (CISPR 16-1-6 ec. 55): el más corto de 0,065 m a 0,02 m de la punta y el más largo de 0,75 m a 0,60 m;
+# la marca del fabricante, a 0,30 m de la punta.
 formato: calelektra/modelo@0.3
 id: antena_log_periodica
 categoria: antena
@@ -8,3 +11,11 @@ campos:
   tipo: log_periodica
   polarizaciones: [H, V]
   conector: { familia: N, genero: hembra }
+  punto_referencia: Marca del fabricante en el mástil (0,30 m de la punta)
+  lpda_l_min_m: 0.065
+  lpda_l_max_m: 0.75
+  lpda_d_min_m: 0.02
+  lpda_d_max_m: 0.60
+  lpda_d_referencia_m: 0.30
+  ancho_haz_e_deg: 65
+  ancho_haz_h_deg: 110

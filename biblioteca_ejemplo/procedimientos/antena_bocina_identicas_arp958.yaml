@@ -1,0 +1,39 @@
+# Bocina con su gemela a 1 m (SAE ARP958 4.1) → certificado
+formato: calelektra/procedimiento@0.3
+id: antena_bocina_identicas_arp958
+nombre: Bocina con su gemela a 1 m (SAE ARP958 4.1) → certificado
+version: "1.0"
+estado: borrador
+descripcion: >
+  Dos bocinas idénticas a 1 m entre sus aperturas: ganancia de 1 m (ec. 6), factor de antena AF1 (ec. 7) con el campo cercano de D.2 e incertidumbre.
+algoritmo: vna_antena
+hardware_setup: antena_bocina_far
+eut: LE9703.001
+antena:
+  norma: arp958
+  metodo: identicas
+  distancia_m: 1.0
+  polarizacion: V
+  campo_cercano: corregir
+  centro_fase: omitir
+barrido:
+  potencia_dbm: 0
+  ifbw: 1 kHz
+  promedios: 1
+  suavizado_activo: true
+calibracion:
+  metodo: automatico
+verificacion:
+  activa: true
+  tolerancia_s21_db: 0.1
+  s11_max_db: -30
+informe:
+  procedimiento: ATN-Q-IO-22-170
+  intervalo: Bienal
+  frecuencias: 21
+  sonda_ambiental: TPH-01
+exportacion:
+  formato: RI
+  unidad_frecuencia: HZ
+  nombre_fichero: "{dut}_{fecha}"
+  csv: true

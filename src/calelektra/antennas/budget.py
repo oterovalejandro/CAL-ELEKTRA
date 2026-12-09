@@ -195,8 +195,8 @@ class BudgetContext:
     pairs: list[Measurement]  # the geometries (TAM: the 3 pairs; SAM: the 2 placements; others: one)
     meters: dict[str, Meter]
     polarization: str = "V"
-    near_field: str = "corregir"  # corregir | incertidumbre | no
-    phase_centre: str = "corregir"  # corregir | incertidumbre | no
+    near_field: str = "corregir"  # corregir | incertidumbre | omitir
+    phase_centre: str = "corregir"  # corregir | incertidumbre | omitir
     antenna: AntennaInfo | None = None  # the antenna whose factor is evaluated
     capacitance_pf: np.ndarray | None = None  # ECSM: C_a
     septum_m: float | None = None  # TEM cell: b
@@ -297,7 +297,7 @@ def _polarization(row: BudgetRow, m: Measurement, ctx: BudgetContext) -> RowEval
 
 def _phase_centre(row: BudgetRow, m: Measurement, ctx: BudgetContext) -> RowEvaluation:
     f = m.frequencies
-    if ctx.phase_centre == "no":
+    if ctx.phase_centre == "omitir":
         return RowEvaluation(np.zeros(len(f)), "sin corrección ni contribución", "—")
     near = ctx.near_field == "corregir"
     d = m.geometry_distance
@@ -326,7 +326,7 @@ def _phase_centre(row: BudgetRow, m: Measurement, ctx: BudgetContext) -> RowEval
 
 def _near_field(row: BudgetRow, m: Measurement, ctx: BudgetContext) -> RowEvaluation:
     f = m.frequencies
-    if ctx.method in ("ecsm", "celda_tem", "cuadros") or ctx.near_field == "no":
+    if ctx.method in ("ecsm", "celda_tem", "cuadros") or ctx.near_field == "omitir":
         return RowEvaluation(np.zeros(len(f)), "—", "—")
     if m.placement:  # the SAM: the STA and the AUC at the same place, K cancels
         return RowEvaluation(np.zeros(len(f)), "se cancela en el SAM (misma geometría)", "—")

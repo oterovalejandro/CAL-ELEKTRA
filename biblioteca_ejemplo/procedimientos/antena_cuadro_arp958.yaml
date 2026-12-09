@@ -1,0 +1,37 @@
+# Cuadro con el cuadro emisor a 1 m (SAE ARP958 7) → certificado
+formato: calelektra/procedimiento@0.3
+id: antena_cuadro_arp958
+nombre: Cuadro con el cuadro emisor a 1 m (SAE ARP958 7) → certificado
+version: "1.0"
+estado: borrador
+descripcion: >
+  El cuadro emisor de 0,145 m coaxial con el cuadro a calibrar a 1 m: campo promediado en el cuadro receptor (ec. 12) y AF = 20·lg(H/V) (ec. 13) en dB(S/m).
+algoritmo: vna_antena
+hardware_setup: cuadros_1m_bf
+eut: LE9705.001
+antena:
+  norma: arp958
+  metodo: cuadros
+  distancia_cuadros_m: 1.0
+  formula_cuadros: promediada
+barrido:
+  potencia_dbm: -10
+  ifbw: 100 Hz
+  promedios: 1
+  suavizado_activo: true
+calibracion:
+  metodo: automatico
+verificacion:
+  activa: true
+  tolerancia_s21_db: 0.1
+  s11_max_db: -30
+informe:
+  procedimiento: ATN-Q-IO-22-170
+  intervalo: Bienal
+  frecuencias: 21
+  sonda_ambiental: TPH-01
+exportacion:
+  formato: RI
+  unidad_frecuencia: HZ
+  nombre_fichero: "{dut}_{fecha}"
+  csv: true

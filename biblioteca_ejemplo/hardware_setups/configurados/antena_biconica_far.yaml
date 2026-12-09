@@ -1,0 +1,18 @@
+# Antenas bicónicas en la FAR (SAM a 5 m): caminos de cables de medida N con adaptadores N macho – N macho (los planos en N macho, donde se
+# conectan las antenas, N hembra).
+formato: calelektra/setup@0.4
+id: antena_biconica_far
+nombre: Antenas bicónicas en la FAR (SAM a 5 m)
+plantilla: antena_espacio_libre
+rango_requerido: [30 MHz, 300 MHz]
+frecuencias:
+  modo: lineal
+  puntos: 136
+caminos:
+  P1: [CAB-PT-N-01, ADP-NN-01]
+  P2: [CAB-PT-N-02, ADP-NN-02]
+asignaciones:
+  vna: VNA-01
+  kit_cal: KIT-N-01
+  antena_tx: BIC-01
+  antena_aux: BIC-02

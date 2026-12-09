@@ -1,0 +1,39 @@
+# Bocina por el método de las tres antenas en la FAR (CISPR 16-1-6 9.5) → certificado
+formato: calelektra/procedimiento@0.3
+id: antena_bocina_tam_cispr
+nombre: Bocina por el método de las tres antenas en la FAR (CISPR 16-1-6 9.5) → certificado
+version: "1.0"
+estado: borrador
+descripcion: >
+  Tres bocinas a 3 m entre sus aperturas en la FAR, con la corrección de sus centros de fase (detrás de la apertura, por bandas): factor de antena, ganancia e incertidumbre.
+algoritmo: vna_antena
+hardware_setup: antena_bocina_far
+eut: LE9703.001
+antena:
+  norma: cispr_16_1_6
+  metodo: tam
+  distancia_m: 3.0
+  polarizacion: V
+  campo_cercano: corregir
+  centro_fase: corregir
+barrido:
+  potencia_dbm: 0
+  ifbw: 1 kHz
+  promedios: 1
+  suavizado_activo: true
+calibracion:
+  metodo: automatico
+verificacion:
+  activa: true
+  tolerancia_s21_db: 0.1
+  s11_max_db: -30
+informe:
+  procedimiento: ATN-Q-IO-22-170
+  intervalo: Bienal
+  frecuencias: 21
+  sonda_ambiental: TPH-01
+exportacion:
+  formato: RI
+  unidad_frecuencia: HZ
+  nombre_fichero: "{dut}_{fecha}"
+  csv: true

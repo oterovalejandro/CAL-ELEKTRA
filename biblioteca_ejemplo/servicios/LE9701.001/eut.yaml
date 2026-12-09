@@ -1,0 +1,8 @@
+# Antena log-periódica 200 MHz – 2 GHz (ejemplo, referencia ficticia): calibración de antenas (0.23).
+formato: calelektra/eut@0.3
+referencia: LE9701.001
+denominacion: Antena log-periódica 200 MHz – 2 GHz
+fabricante: Genérico
+modelo: "Antena log-periódica"
+numero_serie: EJEMPLO-9701
+modelo_catalogo: antena_log_periodica

@@ -1,0 +1,51 @@
+# Monopolos por el método de sustitución por capacidad equivalente (ECSM, CISPR 16-1-6 5.1.2.3.2 y ARP958 5.2).
+# P1 alimenta el conector en T; la antena ficticia (la capacidad C_a de la varilla) une la T con la entrada de la
+# unidad de adaptación del monopolo. Dos medidas con la misma potencia: V_D (P2 en la salida A de la T, la salida de
+# la unidad de adaptación en 50 Ω) y V_L (P2 en la salida de la unidad de adaptación, la T en 50 Ω). F_ac = V_D − V_L − L_h.
+formato: calelektra/plantilla_setup@0.4
+id: monopolo_ecsm
+nombre: Monopolos — ECSM con antena ficticia — VNA
+version: "1.0"
+estado: borrador
+descripcion: >
+  Calibración de los planos y medida de V_D y V_L con la antena ficticia en lugar de la varilla: factor de
+  antena F_ac = V_D − V_L − L_h (altura efectiva) e incertidumbre.
+algoritmos: [vna_antena]
+caminos:
+  P1:
+    etiqueta: Camino de la fuente (conector en T)
+    categorias: [cable_coaxial, adaptador, path, atenuador]
+  P2:
+    etiqueta: Camino del receptor (V_D o V_L)
+    categorias: [cable_coaxial, adaptador, path, atenuador]
+roles:
+  vna:
+    categoria: vna
+    etiqueta: VNA
+  kit_cal:
+    categoria: kit_calibracion
+    etiqueta: Kit de calibración
+    cardinalidad: "0..1"
+  dut:
+    categoria: antena
+    etiqueta: Monopolo (unidad de adaptación)
+    tipos: [monopolo]
+    es_dut: true
+    requiere_datos_s: false
+calibracion_vna:
+  metodos: [TOSM, UOSM]
+  kit: kit_cal
+requisitos:
+  - id: vna_puertos
+    campo: vna.num_puertos
+    operador: ">="
+    valor: 2
+    mensaje: El VNA debe tener al menos 2 puertos de medida
+estados_conexion:
+  calibracion:
+    descripcion: Estándares del kit en los planos PR1 y PR2
+    conexiones: []
+  medida:
+    descripcion: Conector en T en PR1 con la antena ficticia hacia la entrada de la varilla; la salida del monopolo en PR2 (V_L) o en 50 Ω (V_D)
+    conexiones:
+      - [dut.#1, P2]

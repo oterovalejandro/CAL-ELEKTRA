@@ -1,0 +1,84 @@
+# Calibración de antenas en espacio libre (0.23, docs/24_calibracion_de_antenas.md): CISPR 16-1-6 (TAM, SAM) y
+# SAE ARP958 (dos antenas idénticas, tres antenas a 1 m), siempre con VNA. Los caminos de P1 (emisión) y P2
+# (recepción) se calibran como en cualquier ensayo de 2 puertos: TOSM o UOSM en sus planos, que quedan en los
+# conectores de las antenas; la SIL de cada par es A = −20·lg|S21|. Las antenas del laboratorio que el método
+# necesita son roles del setup: «antena_tx» (la antena 2 del TAM, la emisora del SAM) y «antena_aux» (la antena 3
+# del TAM, la patrón —STA— del SAM, la gemela de dos antenas idénticas). La plantilla de ensayo dice la norma, el
+# método, la distancia, la polarización y el presupuesto de incertidumbre; el operador coloca cada par.
+formato: calelektra/plantilla_setup@0.4
+id: antena_espacio_libre
+nombre: Antenas en espacio libre — VNA (TAM, SAM, dos antenas idénticas)
+version: "1.0"
+estado: borrador
+descripcion: >
+  Calibración de los planos de P1 y P2 en los conectores de las antenas y medida de la SIL de cada par de antenas
+  (S → .s2p por medida): factor de antena, ganancia e incertidumbre por el método de la plantilla de ensayo.
+algoritmos: [vna_antena]
+caminos:
+  P1:
+    etiqueta: Camino de emisión
+    categorias: [cable_coaxial, adaptador, path, atenuador]
+    sentido: tx
+  P2:
+    etiqueta: Camino de recepción
+    categorias: [cable_coaxial, adaptador, path, atenuador]
+    sentido: rx
+roles:
+  vna:
+    categoria: vna
+    etiqueta: VNA
+  kit_cal:
+    categoria: kit_calibracion
+    etiqueta: Kit de calibración
+    cardinalidad: "0..1"
+  recinto:
+    categoria: recinto
+    etiqueta: Recinto (FAR o emplazamiento de espacio libre)
+    cardinalidad: "0..1"
+  antena_tx:
+    categoria: antena
+    etiqueta: Antena 2 (TAM) / emisora (SAM)
+    cardinalidad: "0..1"
+    descripcion: Antena del laboratorio en PR1. En el TAM, la antena 2; en el SAM, la emisora.
+  antena_aux:
+    categoria: antena
+    etiqueta: Antena 3 (TAM) / patrón (SAM) / gemela
+    cardinalidad: "0..1"
+    descripcion: En el TAM, la antena 3; en el SAM, la antena patrón (con su factor de antena); con dos antenas idénticas, la gemela del EUT.
+  soporte_tx:
+    categoria: posicionador
+    etiqueta: Soporte de emisión
+    cardinalidad: "0..1"
+  soporte_rx:
+    categoria: posicionador
+    etiqueta: Soporte de recepción
+    cardinalidad: "0..1"
+  dut:
+    categoria: antena
+    etiqueta: Antena a calibrar (AUC)
+    es_dut: true
+    requiere_datos_s: false
+calibracion_vna:
+  metodos: [TOSM, UOSM]
+  kit: kit_cal
+requisitos:
+  - id: vna_puertos
+    campo: vna.num_puertos
+    operador: ">="
+    valor: 2
+    mensaje: El VNA debe tener al menos 2 puertos de medida
+  - id: vna_metodos
+    campo: vna.metodos_calibracion
+    operador: contiene_alguno
+    valor: [TOSM, UOSM]
+    mensaje: El VNA debe poder calibrar 2 puertos (TOSM o UOSM)
+estados_conexion:
+  calibracion:
+    descripcion: Estándares del kit en los planos PR1 y PR2 (los extremos de los cables donde van las antenas)
+    conexiones: []
+  medida:
+    descripcion: Antena emisora en PR1 y antena receptora (la AUC o la del par) en PR2, enfrentadas a la distancia de la plantilla de ensayo
+    conexiones:
+      - [P1, antena_tx.RF]
+      - { entre: [antena_tx.RF, dut.#1], tipo: radiado }
+      - [dut.#1, P2]

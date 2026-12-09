@@ -1,0 +1,36 @@
+# Monopolo por el ECSM (CISPR 16-1-6 5.1.2.3.2) → certificado
+formato: calelektra/procedimiento@0.3
+id: antena_monopolo_ecsm
+nombre: Monopolo por el ECSM (CISPR 16-1-6 5.1.2.3.2) → certificado
+version: "1.0"
+estado: borrador
+descripcion: >
+  Antena ficticia de 12 pF (la capacidad de la varilla de 1 m, ec. 4) en lugar de la varilla: V_D y V_L con el VNA y F_ac = V_D − V_L − L_h, con L_h = 20·lg h_e (−6 dB(m)).
+algoritmo: vna_antena
+hardware_setup: monopolo_ecsm_bf
+eut: LE9704.001
+antena:
+  norma: cispr_16_1_6
+  metodo: ecsm
+  capacidad_pf: 12.0
+barrido:
+  potencia_dbm: -10
+  ifbw: 100 Hz
+  promedios: 1
+  suavizado_activo: true
+calibracion:
+  metodo: automatico
+verificacion:
+  activa: true
+  tolerancia_s21_db: 0.1
+  s11_max_db: -30
+informe:
+  procedimiento: ATN-Q-IO-22-170
+  intervalo: Bienal
+  frecuencias: 21
+  sonda_ambiental: TPH-01
+exportacion:
+  formato: RI
+  unidad_frecuencia: HZ
+  nombre_fichero: "{dut}_{fecha}"
+  csv: true

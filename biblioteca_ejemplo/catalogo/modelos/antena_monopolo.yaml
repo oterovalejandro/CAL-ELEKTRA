@@ -1,0 +1,16 @@
+# Monopolo activo de 9 kHz a 30 MHz con varilla de 1 m (radio medio 3,6 mm): C_a = 12 pF y h_e = 0,5 m
+# (CISPR 16-1-6 5.1.2). Se calibra por el ECSM con una antena ficticia en lugar de la varilla.
+formato: calelektra/modelo@0.3
+id: antena_monopolo
+categoria: antena
+fabricante: Genérico
+modelo: Monopolo activo 1 m
+campos:
+  rango_frecuencia: [9 kHz, 30 MHz]
+  tipo: monopolo
+  polarizaciones: [V]
+  conector: { familia: N, genero: hembra }
+  punto_referencia: Base de la varilla
+  longitud_varilla_m: 1.0
+  radio_varilla_m: 0.0036
+  altura_carcasa_m: 0.1

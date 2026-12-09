@@ -1,3 +1,6 @@
+# Bocina de doble cresta (DRH) de 1 GHz a 18 GHz (genérica). La distancia se mide entre las aperturas; su
+# centro de fase queda detrás de la apertura, más cerca de ella al subir la frecuencia (valores típicos de
+# ejemplo, por bandas, con el semiintervalo de su posición).
 formato: calelektra/modelo@0.3
 id: antena_bocina
 categoria: antena
@@ -8,3 +11,22 @@ campos:
   tipo: bocina
   polarizaciones: [H, V]
   conector: { familia: N, genero: hembra }
+  punto_referencia: Plano de la apertura
+  ancho_haz_e_deg:
+    - { hasta: 2 GHz, valor: 55 }
+    - { hasta: 6 GHz, valor: 40 }
+    - { hasta: 12 GHz, valor: 30 }
+    - { hasta: 18 GHz, valor: 20 }
+  ancho_haz_h_deg:
+    - { hasta: 2 GHz, valor: 60 }
+    - { hasta: 6 GHz, valor: 45 }
+    - { hasta: 12 GHz, valor: 32 }
+    - { hasta: 18 GHz, valor: 22 }
+  centro_fase_m:
+    - { hasta: 2 GHz, valor: 0.15 }
+    - { hasta: 6 GHz, valor: 0.10 }
+    - { hasta: 18 GHz, valor: 0.06 }
+  incertidumbre_centro_fase_m:
+    - { hasta: 2 GHz, valor: 0.05 }
+    - { hasta: 6 GHz, valor: 0.03 }
+    - { hasta: 18 GHz, valor: 0.02 }

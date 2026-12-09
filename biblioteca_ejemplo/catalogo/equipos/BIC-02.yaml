@@ -1,6 +1,8 @@
-# Bicónica receptora
+# Bicónica receptora; antena patrón (STA) del SAM con su factor de antena calibrado
 formato: calelektra/equipo@0.3
 id: BIC-02
 modelo: antena_biconica
 estado: en_servicio
 calibracion: { certificado: EJEMPLO-BIC02, fecha: 2026-01-20, proxima: 2028-01-20 }
+campos:
+  factor_antena: catalogo/factores_antena/BIC-02.csv

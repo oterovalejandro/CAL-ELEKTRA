@@ -78,6 +78,7 @@ class TestRecord(BaseModel):
     attenuator_specification: dict[str, Any] = Field(default_factory=dict, alias="especificacion_atenuador")  # as used (0.19)
     probe_specification: dict[str, Any] = Field(default_factory=dict, alias="especificacion_sonda")  # a current probe (0.21)
     jig_specification: dict[str, Any] = Field(default_factory=dict, alias="especificacion_jig")  # a JIG: its own or the one of a probe test
+    antenna: dict[str, Any] = Field(default_factory=dict, alias="antena")  # an antenna (0.23): settings, antennas and results
     conditions: dict[str, Any] = Field(default_factory=dict, alias="condiciones")  # ambient temperature…
     uncertainty: dict[str, Any] = Field(default_factory=dict, alias="incertidumbre")  # file, k and summary per trace
     results: dict[str, Any] = Field(default_factory=dict, alias="resultados")
@@ -132,6 +133,10 @@ class TestRecord(BaseModel):
     def is_probe(self) -> bool:
         """A test of a current probe in its JIG (0.21)."""
         return self.algorithm == "vna_sonda_corriente"
+
+    @property
+    def is_antenna(self) -> bool:
+        return self.algorithm == "vna_antena"
 
     @property
     def is_jig(self) -> bool:

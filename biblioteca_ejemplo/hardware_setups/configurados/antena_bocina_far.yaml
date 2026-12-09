@@ -1,0 +1,18 @@
+# Bocinas en espacio libre (TAM a 3 m, dos idénticas a 1 m): caminos de cables de medida N con adaptadores N macho – N macho (los planos en N macho, donde se
+# conectan las antenas, N hembra).
+formato: calelektra/setup@0.4
+id: antena_bocina_far
+nombre: Bocinas en espacio libre (TAM a 3 m, dos idénticas a 1 m)
+plantilla: antena_espacio_libre
+rango_requerido: [1 GHz, 18 GHz]
+frecuencias:
+  modo: lineal
+  puntos: 171
+caminos:
+  P1: [CAB-PT-N-01, ADP-NN-01]
+  P2: [CAB-PT-N-02, ADP-NN-02]
+asignaciones:
+  vna: VNA-01
+  kit_cal: KIT-N-01
+  antena_tx: HORN-01
+  antena_aux: HORN-02

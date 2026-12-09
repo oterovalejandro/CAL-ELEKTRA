@@ -1,0 +1,16 @@
+# Monopolos por el ECSM (VNA de baja frecuencia): cables de puerto N con adaptadores N macho – N macho; barrido logarítmico de 9 kHz a 30 MHz.
+formato: calelektra/setup@0.4
+id: monopolo_ecsm_bf
+nombre: Monopolos por el ECSM (VNA de baja frecuencia)
+plantilla: monopolo_ecsm
+rango_requerido: [9 kHz, 30 MHz]
+frecuencias:
+  modo: logaritmico
+  puntos: 201
+caminos:
+  P1: [CAB-PT-BF-01, ADP-NN-01]
+  P2: [CAB-PT-BF-02, ADP-NN-02]
+asignaciones:
+  vna: VNA-BF-01
+  kit_cal: KIT-N-01
+

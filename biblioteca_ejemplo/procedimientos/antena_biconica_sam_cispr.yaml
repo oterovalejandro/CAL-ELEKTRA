@@ -1,0 +1,40 @@
+# Bicónica por el método de la antena patrón en la FAR (CISPR 16-1-6 9.2) → certificado
+formato: calelektra/procedimiento@0.3
+id: antena_biconica_sam_cispr
+nombre: Bicónica por el método de la antena patrón en la FAR (CISPR 16-1-6 9.2) → certificado
+version: "1.0"
+estado: borrador
+descripcion: >
+  La bicónica patrón BIC-02 (su factor de antena certificado) y la AUC en el mismo sitio, a 5 m de la emisora BIC-01 en la FAR: F_a(AUC) = F_a(STA) + A_AUC − A_STA e incertidumbre.
+algoritmo: vna_antena
+hardware_setup: antena_biconica_far
+eut: LE9702.001
+antena:
+  norma: cispr_16_1_6
+  metodo: sam
+  distancia_m: 5.0
+  altura_m: 2.0
+  polarizacion: V
+  campo_cercano: corregir
+  centro_fase: omitir
+barrido:
+  potencia_dbm: 0
+  ifbw: 1 kHz
+  promedios: 1
+  suavizado_activo: true
+calibracion:
+  metodo: automatico
+verificacion:
+  activa: true
+  tolerancia_s21_db: 0.1
+  s11_max_db: -30
+informe:
+  procedimiento: ATN-Q-IO-22-170
+  intervalo: Bienal
+  frecuencias: 21
+  sonda_ambiental: TPH-01
+exportacion:
+  formato: RI
+  unidad_frecuencia: HZ
+  nombre_fichero: "{dut}_{fecha}"
+  csv: true

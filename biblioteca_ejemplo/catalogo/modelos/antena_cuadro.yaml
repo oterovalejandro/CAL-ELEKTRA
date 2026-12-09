@@ -1,0 +1,14 @@
+# Cuadro activo de 9 kHz a 30 MHz, de 0,6 m de diámetro (CISPR 16-1-6 5.2: celda TEM; ARP958 7: dos cuadros a 1 m).
+formato: calelektra/modelo@0.3
+id: antena_cuadro
+categoria: antena
+fabricante: Genérico
+modelo: Cuadro activo 0,6 m
+campos:
+  rango_frecuencia: [9 kHz, 30 MHz]
+  tipo: cuadro
+  polarizaciones: [H, V]
+  conector: { familia: N, genero: hembra }
+  punto_referencia: Centro del cuadro
+  diametro_cuadro_m: 0.6
+  espiras: 1

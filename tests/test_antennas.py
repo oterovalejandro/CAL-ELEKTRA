@@ -231,7 +231,7 @@ def test_tam_budget_weights_are_those_of_cispr_eq_34_to_36():
     assert res.combined_db == pytest.approx(0.5 * math.sqrt(3 * 0.05**2))
     # distance: |∂K/∂d|·u_d of each pair
     rows = [B.BudgetRow(id="d", nombre="d", tipo="distancia", actua_en="k")]
-    res = B.evaluate_budget(rows, B.BudgetContext("tam", f, ms, ms, D.default_meters(), near_field="no"))
+    res = B.evaluate_budget(rows, B.BudgetContext("tam", f, ms, ms, D.default_meters(), near_field="omitir"))
     u_d = D.default_meters()["distancia"].standard
     assert res.combined_db == pytest.approx(math.sqrt(3) / 2 * 20 / (2.5 * math.log(10)) * u_d)
 
@@ -250,7 +250,7 @@ def test_sam_budget_counts_each_measurement_and_the_standard():
     assert res.lines[1].standard_db == pytest.approx([math.sqrt(2) * 0.05])  # c_V = 1, two measurements
     # the placement: only the receiving antenna moves, distance error of each placement
     rows = [B.BudgetRow(id="d", nombre="d", tipo="distancia", actua_en="k")]
-    res = B.evaluate_budget(rows, B.BudgetContext("sam", f, ms, ms, D.default_meters(), near_field="no", antenna=auc))
+    res = B.evaluate_budget(rows, B.BudgetContext("sam", f, ms, ms, D.default_meters(), near_field="omitir", antenna=auc))
     u_d = D.default_meters()["distancia"].standard
     assert res.combined_db == pytest.approx(math.sqrt(2) * 20 / (5.0 * math.log(10)) * u_d)
 

@@ -1,0 +1,58 @@
+# Dos cuadros coaxiales (SAE ARP958 7: a 1 m; 6: RS101 / RE101 a 12 cm): el cuadro emisor en PR1 y el cuadro a
+# calibrar en PR2. La corriente del emisor sale de S11 en el plano (I = a1·(1 − S11)/√Z0) y la tensión del
+# receptor de S21: AF = 20·lg(H/V) en dB(S/m).
+formato: calelektra/plantilla_setup@0.4
+id: cuadros_coaxiales
+nombre: Dos cuadros coaxiales — VNA (ARP958)
+version: "1.0"
+estado: borrador
+descripcion: >
+  Calibración de los planos en los conectores de los cuadros y medida del par: factor de antena magnético con el
+  campo calculado del cuadro emisor (ARP958 ec. 12) e incertidumbre.
+algoritmos: [vna_antena]
+caminos:
+  P1:
+    etiqueta: Camino del cuadro emisor
+    categorias: [cable_coaxial, adaptador, path, atenuador]
+    sentido: tx
+  P2:
+    etiqueta: Camino del cuadro receptor
+    categorias: [cable_coaxial, adaptador, path, atenuador]
+    sentido: rx
+roles:
+  vna:
+    categoria: vna
+    etiqueta: VNA
+  kit_cal:
+    categoria: kit_calibracion
+    etiqueta: Kit de calibración
+    cardinalidad: "0..1"
+  antena_tx:
+    categoria: antena
+    etiqueta: Cuadro emisor
+    tipos: [cuadro]
+  dut:
+    categoria: antena
+    etiqueta: Cuadro a calibrar (AUC)
+    tipos: [cuadro]
+    es_dut: true
+    requiere_datos_s: false
+calibracion_vna:
+  metodos: [TOSM, UOSM]
+  kit: kit_cal
+requisitos:
+  - id: vna_puertos
+    campo: vna.num_puertos
+    operador: ">="
+    valor: 2
+    mensaje: El VNA debe tener al menos 2 puertos de medida
+estados_conexion:
+  calibracion:
+    descripcion: Estándares del kit en los planos PR1 y PR2
+    conexiones: []
+  medida:
+    descripcion: Cuadro emisor en PR1 y cuadro a calibrar en PR2, coaxiales a la distancia de la plantilla de ensayo
+    conexiones:
+      - [P1, antena_tx.RF]
+      - { entre: [antena_tx.RF, dut.#1], tipo: radiado }
+      - [dut.#1, P2]
