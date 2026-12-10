@@ -553,7 +553,9 @@ VNA:           U(|S21|)/k de cada medida (§2.7, con la temperatura del ensayo a
 
 - **El VNA** es la incertidumbre de cada traza S21 del ensayo (§2.7); al cargar las condiciones ambientales (§2.8) se recalcula y, con ella, el factor y su presupuesto (`refresh_antenna_results`).
 - **La desadaptación** usa las reflexiones medidas de las antenas y la adaptación efectiva del VNA calibrado (CISPR 16-1-6 ec. 13 y 14, M/√2).
-- **Comprobación**: `tests/test_antennas.py` (los ejemplos de CISPR 16-1-6 y de ARP958, la media cuadrática frente a Monte Carlo) y `tests/test_antenna_calibration.py` (el banco simulado recupera el factor de cada antena).
+- **El `.afcal`** del resultado (0.23.1) escribe Unc = 2·u_c (k = 2, sea cual sea la k de la plantilla); el de una antena patrón da u = Unc/2 (o Unc/k con una cuarta columna k), que entra en el SAM como `factor_patron`.
+- **Conformidad** con la especificación del fabricante (0.23.1): AF_esp − T − t_A ≤ AF ≤ AF_esp + T + t_A en cada punto, sin sumar U (como en los demás certificados; un punto que pasa con su valor y no con valor ± U da el comentario de la incertidumbre). `docs/24` §6.
+- **Comprobación**: `tests/test_antennas.py` (los ejemplos de CISPR 16-1-6 y de ARP958, la media cuadrática frente a Monte Carlo), `tests/test_antenna_calibration.py` (el banco simulado recupera el factor de cada antena) y `tests/test_antenna_factor_files.py` (los `.afcal` y la especificación).
 
 ## 6. Incertidumbre con dependencias: los ficheros de METAS VNA Tools (nuevo en 0.11)
 

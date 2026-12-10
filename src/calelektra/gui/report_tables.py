@@ -158,7 +158,11 @@ ROW_HEIGHT = 24
 
 
 ANTENNA_TABLES = {
-    "factor": ("factor", "Tabla — Factor de antena de la antena calibrada", (("f", "Frecuencia"), ("af", "F_a"), ("u", "U (dB)"), ("g", "Ganancia (dBi)"), ("vswr", "VSWR"))),
+    "factor": (
+        "factor",
+        "Tabla — Factor de antena de la antena calibrada",
+        (("f", "Frecuencia"), ("af", "F_a"), ("u", "U (dB)"), ("esp", "F_a declarado"), ("lim", "Límites"), ("g", "Ganancia (dBi)"), ("vswr", "VSWR")),
+    ),
     "presupuesto": (
         "presupuesto",
         "Tabla — Presupuesto de incertidumbre del factor de antena",
@@ -298,13 +302,19 @@ class ReportTablesView(QWidget):
         ]
         if record.uncertainty.get("estado") == "pendiente":
             notes.append("Incertidumbre del VNA pendiente: sin la componente de temperatura hasta cargar las condiciones ambientales.")
+        if results.spec is not None:
+            notes.append(f"Límites: el factor declarado por el fabricante {results.spec.tolerance_text()}; resultado {record.verdict or '—'}.")
+        else:
+            notes.append("El modelo no tiene especificación del factor de antena: sin límites.")
         self.note.setText(" ".join(notes))
         table = self.tables["factor"]
         headers = [header for _key, header in self.columns["factor"]]
         headers[1] = f"F_a ({results.unit})"
+        headers[3] = f"F_a declarado ({results.unit})"
         table.setHorizontalHeaderLabels(headers)
         for column, (name, _header) in enumerate(self.columns["factor"]):
-            table.setColumnHidden(column, (name == "g" and results.gain is None) or (name == "vswr" and results.vswr is None))
+            hidden = (name == "g" and results.gain is None) or (name == "vswr" and results.vswr is None) or (name in ("esp", "lim") and results.spec is None)
+            table.setColumnHidden(column, hidden)
         self._fill("factor", tables.rows["factor"])
         budget = self.tables["presupuesto"]
         headers = [header for _key, header in self.columns["presupuesto"]]
@@ -463,10 +473,11 @@ class ReportTablesView(QWidget):
         blocks = []
         for key, table in self.tables.items():
             name = self.names[key]
-            headers = [table.horizontalHeaderItem(column).text().replace("\n", " ") for column in range(table.columnCount())]
+            columns = [column for column in range(table.columnCount()) if not table.isColumnHidden(column)]  # as shown
+            headers = [table.horizontalHeaderItem(column).text().replace("\n", " ") for column in columns]
             lines = [name, "\t".join(headers)]
             for row in range(table.rowCount()):
-                lines.append("\t".join(table.item(row, column).text() for column in range(table.columnCount())))
+                lines.append("\t".join(table.item(row, column).text() if table.item(row, column) else "" for column in columns))
             blocks.append("\n".join(lines))
         return "\n\n".join(blocks)
 

@@ -34,7 +34,7 @@ from calelektra.gui import style
 from calelektra.gui.certificate_dialog import make_certificate
 from calelektra.gui.limitations_dialog import edit_limitations, limitations_problem
 from calelektra.gui.icons import icon
-from calelektra.gui.plots import ResultPlots
+from calelektra.gui.plots import AntennaPlots, ResultPlots
 from calelektra.gui.test_common import (
     is_logarithmic,
     load_conditions,
@@ -150,7 +150,7 @@ class TestDetail(QWidget):
         self.files.clear()
         self.plots.clear()
         self.plot = self.plots.for_algorithm(record.algorithm)
-        self.plots.setMinimumHeight(560 if self.plot is self.plots.coupler else 300)  # two charts
+        self.plots.setMinimumHeight(560 if self.plot in (self.plots.coupler, self.plots.antenna) else 300)  # two charts
         folder = record.folder
         for name in record.files:
             lower = name.lower()
@@ -167,6 +167,13 @@ class TestDetail(QWidget):
                 self.plot.set_uncertainty(label, bands, record_coverage_factor(record))
             show_specifications(self.plot, record)
             show_display_settings(self.plot, record)
+        if record.is_antenna and record.antenna and isinstance(self.plot, AntennaPlots):  # its factor and its gain (0.23)
+            from calelektra.procedures.antenna import antenna_results_from_record
+
+            try:
+                self.plot.set_antenna(antenna_results_from_record(self.library, record), is_logarithmic(record))
+            except (ValueError, OSError, KeyError):
+                self.plot.set_antenna(None)
         self.plot_card.setVisible(bool(self.plot.datasets))
         self.files_card.setVisible(bool(record.files))
 
@@ -184,6 +191,8 @@ class TestDetail(QWidget):
                     f"<ul style='margin-top:2px; margin-bottom:4px'>{details}</ul>"
                 )
             self.specs.setText("".join(rows))
+        elif record.verdict == "SIN_ESPECIFICACIONES" and record.is_antenna:
+            self.specs.setText("El modelo de la antena no tiene especificación del factor de antena: calibrada, sin límites.")
         elif record.verdict == "SIN_ESPECIFICACIONES":
             self.specs.setText("El modelo del EUT no tiene especificaciones S: el ensayo no da veredicto.")
         else:

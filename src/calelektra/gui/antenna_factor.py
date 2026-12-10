@@ -16,7 +16,7 @@ from pathlib import Path
 
 import numpy as np
 import pyqtgraph as pg
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Signal
 from PySide6.QtGui import QGuiApplication, QKeySequence
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -32,7 +32,15 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from calelektra.antennas.data import AFCAL_COLUMNS, AFCAL_SUFFIX, AntennaDataError, AntennaFactorData, afcal_text, parse_antenna_factor, read_antenna_factor
+from calelektra.antennas.data import (
+    AFCAL_COLUMNS,
+    AFCAL_SUFFIX,
+    AntennaDataError,
+    AntennaFactorData,
+    afcal_text,
+    parse_antenna_factor,
+    read_antenna_factor,
+)
 from calelektra.catalog.fields import FieldError
 from calelektra.core.units import UnitError, format_frequency, parse_frequency
 from calelektra.gui import style

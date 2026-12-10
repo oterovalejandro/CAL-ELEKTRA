@@ -1,11 +1,13 @@
 """The tables and the certificate of the calibration of an antenna (0.23, ``docs/24``).
 
 Two tables at the frequencies of the certificate (as the others: 21, equally or logarithmically spaced, the values
-of the nearest measured point): the antenna factor of the AUC with its expanded uncertainty, its realized gain and
-its VSWR; and the uncertainty budget, each source with its input, its derivation, its coefficient and its
-contribution at three frequencies. The charts are in the format of the laboratory (``figures.py``): the factor with
-its uncertainty, the gain and the VSWR. The Word template is ``informes/certificado_antena.docx`` of the library
-(``tools/plantilla_certificado_antena.py``).
+of the nearest measured point): the antenna factor of the AUC with its expanded uncertainty, the factor declared by
+the manufacturer and its limits (0.23.1, with a specification of the model), its realized gain and its VSWR; and the
+uncertainty budget, each source with its input, its derivation, its coefficient and its contribution at three
+frequencies. The charts are in the format of the laboratory (``figures.py``): the factor with its uncertainty (and
+the limits), the gain and the VSWR. The Word template is ``informes/certificado_antena.docx`` of the library
+(``tools/plantilla_certificado_antena.py``): «Método de calibración» and «Criterios de aceptación»; without a
+specification the factor is given without limits and the result is «CALIBRADA».
 """
 
 from __future__ import annotations
@@ -24,8 +26,9 @@ from calelektra.catalog.library import Library
 from calelektra.core.frequency import FrequencyRange
 from calelektra.core.units import format_frequency
 from calelektra.procedures.antenna import AntennaResults, antenna_results_from_record
+from calelektra.procedures.antenna_spec import spec_uncertainty_comment
 from calelektra.procedures.cable_results import report_frequencies
-from calelektra.procedures.figures import BAND, TRACE, _figure, _finish, _mean, save_figure
+from calelektra.procedures.figures import BAND, LIMIT, TRACE, _figure, _finish, _mean, save_figure
 from calelektra.procedures.model import REPORT_TEMPLATES, ReportSettings
 from calelektra.procedures.record import TestRecord
 from calelektra.procedures.report import NONE, Certificate, ReportError, _template_of, comma, common_context
@@ -63,6 +66,9 @@ METHOD_TEXT = {
 
 SHORT_ACTS_ON = {"sil": "SIL (A)", "k": "Geometría (K)", "fa": "F_a"}
 RESULT = "CALIBRADA: factor de antena e incertidumbre en las tablas de resultados"
+CRITERIA_TITLE = "Respecto al factor de antena declarado por el fabricante y su tolerancia:"
+NO_CRITERIA = "El modelo no tiene especificación del factor de antena: se dan sus valores con su incertidumbre, sin límites."
+DECLARED = {"color": "grey", "linewidth": 0.9, "linestyle": "--"}
 
 
 @dataclass
@@ -86,14 +92,22 @@ def _number(value: float, digits: int = 2) -> str:
 
 
 def factor_rows(results: AntennaResults, nominal: list[float]) -> list[dict[str, str]]:
+    """Each frequency: the factor, U, the declared factor and its limits («—» outside the specification), the gain
+    and the VSWR."""
     f = results.frequencies
+    spec = results.spec
+    declared = spec.nominal(f) if spec is not None else np.full(len(f), np.nan)
+    limits = spec.limits(f) if spec is not None else {"af_low": declared, "af_high": declared}
     rows = []
     for value in nominal:
         i = _nearest(f, value)
+        low, high = limits["af_low"][i], limits["af_high"][i]
         row = {
             "f": format_frequency(f[i]),
             "af": _number(results.auc[i]),
             "u": _number(results.expanded[i]),
+            "esp": _number(declared[i]),
+            "lim": f"{_number(low)} a {_number(high)}" if np.isfinite(low) and np.isfinite(high) else NONE,
             "g": _number(results.gain[i]) if results.gain is not None else NONE,
             "vswr": _number(results.vswr[i]) if results.vswr is not None else NONE,
         }
@@ -167,6 +181,12 @@ def factor_figure(results: AntennaResults, scale: str = "linear"):
     u = results.expanded
     if np.isfinite(u).any():
         axes.fill_between(f, y - u, y + u, label=f"u_exp ±{_mean(u):.3f}", **BAND)
+    spec = results.spec
+    if spec is not None and np.isfinite(spec.nominal(f)).any():  # the specification of the manufacturer (0.23.1)
+        limits = spec.limits(f)
+        axes.plot(f, spec.nominal(f), label="Declared AF", **DECLARED)
+        axes.plot(f, limits["af_low"], label="Limit", **LIMIT)
+        axes.plot(f, limits["af_high"], **LIMIT)
     _finish(axes, f"Antenna Factor ({results.unit})")
     figure.tight_layout()
     return figure
@@ -197,7 +217,10 @@ def vswr_figure(results: AntennaResults, scale: str = "linear"):
 
 
 def figure_list(results: AntennaResults) -> list[tuple[str, str]]:
-    figures = [("factor", "Factor de antena de la antena calibrada con su incertidumbre expandida.")]
+    title = "Factor de antena de la antena calibrada con su incertidumbre expandida"
+    if results.spec is not None:
+        title += " y los límites de la especificación del fabricante"
+    figures = [("factor", f"{title}.")]
     if results.gain is not None:
         figures.append(("ganancia", "Ganancia realizada de la antena calibrada."))
     if results.vswr is not None:
@@ -271,8 +294,18 @@ def prepare_antenna_certificate(library: Library, record: TestRecord, reference:
         "medidores de distancia, altura y ángulo llevadas a dB por sus coeficientes de sensibilidad, multiplicada por un factor de "
         f"cobertura k = {tables.k:g}."
     )
+    spec = results.spec
+    if spec is not None:
+        comments.extend(spec.tolerance_comments())
     if context["comentario_limitaciones"]:
         comments.append(context["comentario_limitaciones"])
+    uncertain = spec_uncertainty_comment(results, spec)
+    if uncertain:
+        comments.append(uncertain)
+    if spec is None:
+        warnings.append("El modelo de la antena no tiene especificación del factor de antena: sin límites (CALIBRADA)")
+    elif not np.isfinite(spec.nominal(results.frequencies)).any():
+        warnings.append("La especificación del factor de antena no cubre ninguna frecuencia del ensayo")
     figures = figure_list(results)
     budget_header = {f"f{n}": format_frequency(results.frequencies[_nearest(results.frequencies, value)]) for n, value in enumerate(tables.budget_frequencies, start=1)}
     context.update(
@@ -284,12 +317,16 @@ def prepare_antenna_certificate(library: Library, record: TestRecord, reference:
             "metodo_texto": METHOD_TEXT[s.method],
             "parametros": _parameters(library, record, results),
             "unidad": results.unit,
+            "especificacion": spec is not None,
+            "criterios_titulo": CRITERIA_TITLE if spec is not None else NO_CRITERIA,
+            "criterios": [{"nombre": name, "lineas": lines} for name, lines in spec.criteria_lines() if lines] if spec is not None else [],
             "comentarios": comments,
             "figuras": [{"clave": key, "numero": str(number), "titulo": title, "imagen": ""} for number, (key, title) in enumerate(figures, start=1)],
             "factor": tables.rows["factor"],
             "presupuesto": tables.rows["presupuesto"],
             "fp": budget_header,
-            "resultado_final": RESULT,  # a calibration of the factor: values with their uncertainty, no pass / fail
+            # with a specification, PASA / FALLA (common_context); without one, a calibration of the factor
+            "resultado_final": context["resultado_final"] if spec is not None else RESULT,
         }
     )
     return Certificate(

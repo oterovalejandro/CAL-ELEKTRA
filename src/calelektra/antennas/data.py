@@ -92,7 +92,7 @@ def parse_antenna_factor(text: str) -> AntennaFactorData:
     if any(ch.isalpha() for ch in "".join(header)):
         first = header[0].replace(" ", "")
         for unit, factor in FREQUENCY_SCALES.items():
-            if first.endswith(unit) or first.endswith(f"({unit})") or first.endswith(f"[{unit}]"):
+            if first.endswith((unit, f"({unit})", f"[{unit}]")):
                 scale = factor
         data = reader[1:]
     else:
@@ -124,7 +124,7 @@ def read_antenna_factor(path: Path) -> AntennaFactorData:
 
 
 def _hertz(value: float) -> str:
-    return str(int(round(value))) if abs(value - round(value)) < 1e-6 else f"{value:.9g}"
+    return str(round(value)) if abs(value - round(value)) < 1e-6 else f"{value:.9g}"
 
 
 def afcal_text(f, factor_db, unc_db) -> str:

@@ -947,6 +947,11 @@ class AntennaPlots(QWidget):
         self.s_parameters.clear()
 
     # the measurements: as the chart of S-parameters
+    @property
+    def datasets(self) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+        """The measurements shown (as ``SParameterPlot.datasets``: the view of the tests asks for them)."""
+        return self.s_parameters.datasets
+
     def set_data(self, name: str, frequencies: np.ndarray, s: np.ndarray, log_x: bool | None = None) -> None:
         self.s_parameters.set_data(name, frequencies, s, log_x)
 

@@ -49,6 +49,9 @@ CABLE_CATEGORIES = ("cable_coaxial", "cable")
 TEST_COLUMNS = ["Ensayo", "Plantilla", "Hardware setup", "Inicio", "Estado", "Veredicto"]
 
 
+GROUPLESS_EUT_CATEGORIES = (COUPLER_CATEGORY, "jig", "antena")  # an EUT of these may have no group: its model gives its category
+
+
 class EutDialog(QDialog):
     """New EUT or edition of one: the data of the first page of the report, its group and its own values."""
 
@@ -162,14 +165,15 @@ class EutDialog(QDialog):
             self.reference_note.setText("La escribe el operador; es la carpeta del EUT y el inicio de la referencia de sus documentos")
 
     def _groupless_models(self) -> list:
-        """Models without group of the categories that do not require one (directional couplers)."""
+        """Models without group of the categories that do not require one and that are calibrated as EUT: directional
+        couplers, JIG and antennas (0.23)."""
         return [
             model
             for model in sorted(self.library.models.values(), key=lambda m: m.display_name)
             if (not model.group_id or model.group_id not in self.library.groups)
             and (category := self.library.categories.get(model.category)) is not None
             and not category.group_required
-            and category.id == COUPLER_CATEGORY
+            and category.id in GROUPLESS_EUT_CATEGORIES
         ]
 
     def _category(self):
@@ -226,6 +230,8 @@ class EutDialog(QDialog):
         profile = profile_of(category.id if category is not None else None)  # a coupler or an attenuator: by bands
         coupler = profile is not None
         keys = [key for key in specs if key not in profile.table_keys] if profile else None
+        if category is not None and category.id == "antena":  # 0.23.1: the .afcal are those of its model, not paths to type
+            keys = [key for key in (keys if keys is not None else specs) if key not in ("especificacion_factor_antena", "factor_antena")]
         # its own values: those of the cable first; what its group gives, folded (own nominal values, optional)
         self.form = FieldForm(specs, "eut", values, self.inherited, keys=keys, collapsed=("Hoja de datos", "Más datos de la hoja", "Especificación"))
         self.form.changed.connect(self._update_nominal)
@@ -316,6 +322,10 @@ class EutDialog(QDialog):
             except FieldError as exc:
                 raise FieldError(f"Tolerancias propias: {exc}") from exc
             values = {k: v for k, v in values.items() if k not in self.coupler_spec.profile.table_keys} | {k: v for k, v in own.items() if v is not None}
+        if self.original is not None:  # the .afcal of an antenna written in its YAML: kept (the form does not show them)
+            for key in ("especificacion_factor_antena", "factor_antena"):
+                if self.original.values.get(key) and key not in self.form.editors:
+                    values.setdefault(key, self.original.values[key])
         return values
 
     def export_specifications(self, path: str | Path | None = None) -> Path | None:

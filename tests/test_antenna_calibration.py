@@ -182,7 +182,7 @@ def test_the_certificate(library):
     path, certificate = generate_certificate(library, record)
     text = "\n".join(paragraph.text for paragraph in Document(str(path)).paragraphs)
     assert "Método de calibración" in text and "Tres antenas (TAM)" in text and "CISPR 16-1-6" in text
-    assert "CALIBRADA" in text
+    assert "Criterios de aceptación" in text and "Resultado final: PASA" in text  # against the .afcal of the model (0.23.1)
     tables = Document(str(path)).tables
     factor = next(table for table in tables if table.rows[0].cells[0].text == "Frecuencia" and "Factor de antena" in table.rows[0].cells[1].text)
     assert len(factor.rows) == 1 + len(antenna_tables(library, record).nominal)  # 21 frequencies of 2 digits, without repeats

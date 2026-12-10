@@ -309,6 +309,11 @@ class AntennaSettingsCard(style.Card):
         self.loop_formula = _combo(LOOP_FORMULAS)
         self.loop_distance = _spin(10.0, 3, " m", "1 m", 0.01)
         self.flux = QCheckBox("Resultados en dB(pT/µV) (B en lugar de H)")
+        self.tolerance = _spin(20.0, 2, " dB", "ninguna", 0.1)  # 0.23.1: on that of the specification of the model
+        self.tolerance.setToolTip(
+            "Se suma a la tolerancia que declara el fabricante en la especificación del factor de antena del modelo (.afcal): "
+            "límites AF ± (Unc + esta). Sin especificación del modelo el ensayo no evalúa pasa / falla."
+        )
         self.rows: dict[str, tuple[QLabel, QWidget]] = {}
         for key, label, widget in (
             ("norma", "Norma", self.standard),
@@ -327,6 +332,7 @@ class AntennaSettingsCard(style.Card):
             ("formula", "Campo de los cuadros", self.loop_formula),
             ("distancia_cuadros", "Distancia entre cuadros", self.loop_distance),
             ("flujo", "", self.flux),
+            ("tolerancia", "Tolerancia adicional del factor", self.tolerance),
         ):
             caption = QLabel(label)
             form.addRow(caption, widget)
@@ -350,7 +356,7 @@ class AntennaSettingsCard(style.Card):
         self.method.currentIndexChanged.connect(self._method_changed)
         for widget in (self.polarization, self.near_field, self.phase_centre, self.loop_formula):
             widget.currentIndexChanged.connect(lambda _i: self._edited())
-        for widget in (self.distance, self.height, self.capacitance, self.housing, self.septum, self.loop_distance):
+        for widget in (self.distance, self.height, self.capacitance, self.housing, self.septum, self.loop_distance, self.tolerance):
             widget.valueChanged.connect(lambda _v: self._edited())
         for widget in (self.lpda, self.circular, self.divider, self.flux):
             widget.toggled.connect(lambda _on: self._edited())
@@ -418,6 +424,7 @@ class AntennaSettingsCard(style.Card):
         _select(self.loop_formula, settings.loop_formula)
         self.loop_distance.setValue(settings.loop_distance_m or 0.0)
         self.flux.setChecked(settings.flux_units)
+        self.tolerance.setValue(settings.additional_tolerance_db)
         meters = {**default_meters(), **settings.meters}
         for key, editor in self.meters.items():
             editor.load(meters[key])
@@ -442,6 +449,7 @@ class AntennaSettingsCard(style.Card):
             formula_cuadros=self.loop_formula.currentData(),
             distancia_cuadros_m=self.loop_distance.value() or None,
             unidades_b=self.flux.isChecked(),
+            tolerancia_adicional_db=self.tolerance.value(),
             medidores={key: editor.value() for key, editor in self.meters.items()},
             presupuesto=self.budget.rows(),
         )

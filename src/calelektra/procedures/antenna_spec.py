@@ -1,4 +1,4 @@
-"""The specification of the antenna factor of the AUC (0.23.1, ``docs/24`` §8).
+"""The specification of the antenna factor of the AUC (0.23.1, ``docs/24`` §6).
 
 The manufacturer declares the antenna factor of the model with its tolerance: a ``.afcal`` (``antennas/data.py``:
 Freq(Hz), AF(dB), Unc(dB), separated by tabs) whose Unc is the tolerance ± (``especificacion_factor_antena`` of the
@@ -24,12 +24,25 @@ from typing import Any
 import numpy as np
 
 from calelektra.antennas import factor as af
-from calelektra.antennas.data import AntennaDataError, AntennaFactorData, read_antenna_factor
+from calelektra.antennas.data import (
+    AntennaDataError,
+    AntennaFactorData,
+    read_antenna_factor,
+)
 from calelektra.catalog.library import Library
 from calelektra.catalog.model import Equipment
 from calelektra.core.units import format_frequency
-from calelektra.procedures.conformity import TOLERANCE_SENTENCE, depends_on_uncertainty, uncertainty_comment
-from calelektra.procedures.coupler import Criterion, CouplerTrace, _margin, evaluate_points
+from calelektra.procedures.conformity import (
+    TOLERANCE_SENTENCE,
+    depends_on_uncertainty,
+    uncertainty_comment,
+)
+from calelektra.procedures.coupler import (
+    CouplerTrace,
+    Criterion,
+    _margin,
+    evaluate_points,
+)
 
 SPEC_FIELD = "especificacion_factor_antena"  # of the model: the .afcal of the manufacturer
 CALIBRATED_FIELD = "factor_antena"  # of a unit (a standard antenna): the .afcal of its certificate
@@ -104,8 +117,10 @@ class AntennaFactorSpec:
         where = f"de {format_frequency(span[0])} a {format_frequency(span[1])}" if span and span[0] != span[1] else (f"a {format_frequency(span[0])}" if span else "")
         points = len(self.data.frequencies)
         lines = [
-            f"Factor de antena declarado por el fabricante{f' (modelo «{self.model}»)' if self.model else ''} {where}, "
-            f"{points} punto{'s' if points != 1 else ''} interpolados linealmente en frecuencia, en {self.unit}",
+            (
+                f"Factor de antena declarado por el fabricante{f' (modelo «{self.model}»)' if self.model else ''} {where}, "
+                f"{points} punto{'s' if points != 1 else ''} interpolados linealmente en frecuencia, en {self.unit}"
+            ),
             f"Tolerancia declarada: {self.tolerance_text(additional=False)}",
         ]
         if self.additional_db:
@@ -128,7 +143,7 @@ class AntennaFactorSpec:
             "modelo": self.model,
             "unidad": self.unit,
             "tolerancia_adicional_db": self.additional_db,
-            "puntos": int(len(self.data.frequencies)),
+            "puntos": len(self.data.frequencies),
             "rango_hz": list(self.span) if self.span else None,
             "tolerancia_db": {"min": round(low, 4), "max": round(high, 4)} if np.isfinite(low) else None,
         }

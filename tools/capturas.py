@@ -496,7 +496,8 @@ def probe_form_captures(window: MainWindow, library: Library, out: Path) -> None
 def antenna_captures(window: MainWindow, library: Library, out: Path) -> None:
     """0.23 (docs/24): the setup of the antennas in free space, the card «Calibración de antena» of a test template
     (method, meters and budget), the model of an LPDA and of a horn with their beamwidths and phase centre by bands, and
-    the test of an LPDA by the three antenna method: its factor and gain, and the tables of the factor and the budget."""
+    the test of an LPDA by the three antenna method: its factor and gain, and the tables of the factor and the budget;
+    0.23.1: the .afcal of the specification of a model and of the certificate of a standard antenna in their forms."""
     window.show_section("setups")
     setup = window.open_setup("antena_lpda_far")
     QApplication.processEvents()
@@ -520,6 +521,19 @@ def antenna_captures(window: MainWindow, library: Library, out: Path) -> None:
         _scroll_to(model.coupler_card, model.fields_holder.parentWidget().parentWidget())
         grab(model, out / file)
         model.close()
+    # 0.23.1: the .afcal of the specification of the model and of the certificate of a standard antenna, in their tables
+    model = ModelDialog(library, library.models["antena_log_periodica"], parent=window)
+    model.resize(1100, 1000)
+    model.show()
+    _scroll_to(model.afcal_card, model.fields_holder.parentWidget().parentWidget())
+    grab(model, out / "118_modelo_especificacion_factor.png")
+    model.close()
+    unit = EquipmentDialog(library, library.unit("BIC-02"), parent=window)
+    unit.resize(1100, 1000)
+    unit.show()
+    _scroll_to(unit.afcal_card, unit.fields_holder.parentWidget().parentWidget())
+    grab(unit, out / "119_sta_factor_calibrado.png")
+    unit.close()
     record = next(r for r in library.tests() if r.template_id == "antena_lpda_tam_cispr")
     test = window._add_test_window(TestWindow(library, record=record))
     test.tabs.setCurrentWidget(test.plots)
