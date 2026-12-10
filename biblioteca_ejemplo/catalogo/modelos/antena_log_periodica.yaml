@@ -19,3 +19,4 @@ campos:
   lpda_d_referencia_m: 0.30
   ancho_haz_e_deg: 65
   ancho_haz_h_deg: 110
+  especificacion_factor_antena: catalogo/factores_antena/antena_log_periodica.afcal

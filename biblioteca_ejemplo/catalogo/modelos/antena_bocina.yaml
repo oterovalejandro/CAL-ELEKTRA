@@ -30,3 +30,4 @@ campos:
     - { hasta: 2 GHz, valor: 0.05 }
     - { hasta: 6 GHz, valor: 0.03 }
     - { hasta: 18 GHz, valor: 0.02 }
+  especificacion_factor_antena: catalogo/factores_antena/antena_bocina.afcal

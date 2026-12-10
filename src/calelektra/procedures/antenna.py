@@ -19,7 +19,7 @@ import numpy as np
 
 from calelektra.antennas import factor as af
 from calelektra.antennas.budget import AntennaInfo, BudgetContext, BudgetResult, BudgetRow, Measurement, evaluate_budget
-from calelektra.antennas.data import AntennaDataError, AntennaFactorData, read_antenna_factor
+from calelektra.antennas.data import AFCAL_COVERAGE, AntennaDataError, AntennaFactorData, read_antenna_factor, write_afcal
 from calelektra.antennas.defaults import ANTENNA_TYPES, METHOD_TYPES, PHASE_CENTRE_TYPES, typical_beamwidths, typical_phase_uncertainty
 from calelektra.antennas.phase_centre import LpdaGeometry
 from calelektra.antennas.settings import AUXILIARY_ROLE, EUT, TAM_NAMES, TRANSMIT_ROLE, AntennaSettings
@@ -27,6 +27,7 @@ from calelektra.catalog.library import Library
 from calelektra.catalog.model import Equipment
 from calelektra.core.bands import BandValues
 from calelektra.core.units import format_frequency
+from calelektra.procedures.antenna_spec import AntennaFactorSpec, evaluate_antenna_spec, load_spec, resolve_spec, result_unit
 
 CIRCULAR_TYPES = ("espiral_logaritmica",)
 LPDA_TYPES = ("log_periodica", "hibrida")
@@ -141,6 +142,7 @@ class AntennaPlan:
     capacitance_pf: float | None = None  # ECSM: C_a
     rod_height_m: float | None = None  # ECSM: h
     loops: dict[str, Any] = field(default_factory=dict)  # two loops: transmit_diameter, receive_diameter, distance, turns
+    spec: AntennaFactorSpec | None = None  # the antenna factor declared by the manufacturer of the AUC (0.23.1)
 
     @property
     def method(self) -> str:
@@ -226,6 +228,15 @@ def prepare_antenna(
                 error(f"Falta el diámetro {label} (campo «diametro_cuadro_m» de su modelo)", "ensayo.antena")
     if settings.standard == "arp958" and settings.radiated and abs(settings.distance(kind) - 1.0) > 1e-6:
         warning(f"ARP958 calibra a 1 m y la plantilla dice {settings.distance(kind):g} m", "ensayo.antena")
+    if dut is not None:  # the specification of the manufacturer: the criteria of acceptance (0.23.1)
+        try:
+            plan.spec = resolve_spec(library, dut, settings.additional_tolerance_db, result_unit(method, settings.flux_units))
+        except AntennaDataError as exc:
+            error(f"La especificación del factor de antena de «{dut.id}»: {exc}", "ensayo.antena")
+        if plan.spec is not None and frequency_range is not None and not plan.spec.data.covers(frequency_range.start, frequency_range.stop):
+            span = plan.spec.span
+            declared = f"de {format_frequency(span[0])} a {format_frequency(span[1])}" if span else "sin puntos"
+            warning(f"La especificación del factor de antena de «{dut.id}» ({declared}) no cubre {frequency_range}: fuera de ella no se evalúa", "ensayo.antena")
     return plan
 
 
@@ -398,10 +409,20 @@ class AntennaResults:
     vswr: np.ndarray | None  # of the AUC
     unit: str = "dB(1/m)"
     notes: list[str] = field(default_factory=list)
+    spec: AntennaFactorSpec | None = None  # the specification of the manufacturer (0.23.1)
 
     @property
     def auc(self) -> np.ndarray:
         return self.factors["AUC"]
+
+    @property
+    def expanded_k2(self) -> np.ndarray:
+        """U with k = 2: the Unc of a .afcal (whatever the k of the template)."""
+        return self.budget.combined_db * AFCAL_COVERAGE
+
+    def evaluation(self) -> list[dict]:
+        """The factor of the AUC against the specification (empty without one)."""
+        return evaluate_antenna_spec(self, self.spec) if self.spec is not None else []
 
     @property
     def expanded(self) -> np.ndarray:
@@ -431,6 +452,10 @@ class AntennaResults:
             data["vswr"] = extremes(self.vswr)
         if self.notes:
             data["notas"] = list(self.notes)
+        if self.spec is not None:
+            nominal = self.spec.nominal(f)
+            with np.errstate(invalid="ignore"):
+                data["desviacion_especificacion"] = extremes(self.auc - nominal)
         data["presupuesto"] = budget_summary(self.budget)
         return data
 
@@ -587,7 +612,7 @@ def evaluate_antenna(
     if auc is not None:
         rho = np.abs(auc.s22)
         vswr = (1 + rho) / (1 - np.clip(rho, None, 0.999999))
-    return AntennaResults(f, s, factors, labels, budget, gain, vswr, unit, notes)
+    return AntennaResults(f, s, factors, labels, budget, gain, vswr, unit, notes, plan.spec)
 
 
 # ── files ──────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -614,6 +639,11 @@ def write_factor_csv(path: Path, results: AntennaResults) -> Path:
         lines.append(";".join(row))
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return path
+
+
+def write_factor_afcal(path: Path, results: AntennaResults) -> Path:
+    """The factor of the AUC as a .afcal: Freq(Hz), AF(dB) and Unc(dB) = U with k = 2 (``antennas/data.py``)."""
+    return write_afcal(path, results.frequencies, results.auc, results.expanded_k2)
 
 
 def write_budget_csv(path: Path, results: AntennaResults) -> Path:
@@ -650,6 +680,8 @@ def antenna_record(plan: AntennaPlan, results: AntennaResults, eut: Equipment | 
     }
     if plan.standard is not None:
         data["patron"] = {"comentarios": list(plan.standard.comments)}
+    if plan.spec is not None:  # the engine adds the copy kept with the test
+        data["especificacion"] = plan.spec.to_record()
     if plan.capacitance_pf is not None:
         data["capacidad_pf"] = round(plan.capacitance_pf, 3)
     if plan.rod_height_m is not None:
@@ -679,6 +711,10 @@ def antenna_results_from_record(library: Library, record) -> AntennaResults:
     standard = (entry.get("patron") or {}).get("fichero")
     if standard:
         plan.standard = read_antenna_factor(folder / standard)
+    spec = entry.get("especificacion") or {}
+    if spec.get("fichero") and (folder / spec["fichero"]).is_file():  # the copy kept with the test (0.23.1)
+        unit = spec.get("unidad") or "dB(1/m)"
+        plan.spec = load_spec(folder / spec["fichero"], spec.get("modelo"), float(spec.get("tolerancia_adicional_db") or 0.0), unit)
     plan.capacitance_pf = entry.get("capacidad_pf")
     plan.rod_height_m = entry.get("longitud_varilla_m")
     plan.loops = dict(entry.get("cuadros") or {})
@@ -709,12 +745,20 @@ def refresh_antenna_results(library: Library, record) -> str:
     for name in record.files:
         if name.endswith("_factor_antena.csv"):
             write_factor_csv(folder / name, results)
+        elif name.endswith("_factor_antena.afcal"):
+            write_factor_afcal(folder / name, results)
         elif name.endswith("_presupuesto.csv"):
             write_budget_csv(folder / name, results)
     summary = results.summary()
     record.antenna["resultados"] = summary
     if isinstance(record.results, dict) and "antena" in record.results:
         record.results["antena"] = summary
+    if results.spec is not None:  # the margins do not change with the uncertainty, the record keeps them anyway
+        from calelektra.procedures.coupler import coupler_verdict
+
+        entries = results.evaluation()
+        record.spec_results = entries
+        record.verdict = coupler_verdict(entries) if entries else "SIN_ESPECIFICACIONES"
     u = summary.get("U") or {}
     return f"U (k = {results.budget.coverage:g}) del factor de antena hasta {u.get('max', float('nan')):.2f} dB" if u else "factor de antena recalculado"
 
@@ -748,5 +792,6 @@ __all__ = [
     "true_factor",
     "vna_standard_uncertainty",
     "write_budget_csv",
+    "write_factor_afcal",
     "write_factor_csv",
 ]

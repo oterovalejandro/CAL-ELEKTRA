@@ -52,6 +52,11 @@ from calelektra.gui.cable_widgets import CableNominalCard
 from calelektra.gui.coupler_spec import ANTENNA as ANTENNA_PROFILE
 from calelektra.gui.coupler_spec import ATTENUATOR, COUPLER, TABLE_KEYS, CouplerSpecCard, CouplerSpecTable, SpecProfile, profile_of
 from calelektra.gui.probe_spec import CARD_KEYS as PROBE_CARD_KEYS, ProbeSpecCard
+from calelektra.antennas.data import AntennaDataError
+from calelektra.gui.antenna_factor import CALIBRATED, SPECIFICATION, AntennaFactorEditor
+from calelektra.procedures.antenna_spec import CALIBRATED_FIELD as ANTENNA_FACTOR_FIELD
+from calelektra.procedures.antenna_spec import SPEC_FIELD as ANTENNA_SPEC_FIELD
+from calelektra.procedures.antenna_spec import SPEC_FOLDER as ANTENNA_FACTOR_FOLDER
 from calelektra.procedures.cable_specs import cable_specification
 from calelektra.procedures.probe import PROBE_CATEGORY
 from calelektra.gui.field_form import FieldForm
@@ -130,6 +135,22 @@ SPEC_TABLE_NOTE = (
     "Una celda vacía: el fabricante no da ese valor en esa banda. Los criterios de aceptación son estos, con la "
     "tolerancia que añada la plantilla de ensayo; cada equipo puede tener sus tolerancias propias (Inventario o EUT)."
 )
+def antenna_unit(kind) -> str:
+    """The unit of the factor of an antenna of type ``kind``: dB(S/m) of a loop, dB(1/m) of the others."""
+    return "dB(S/m)" if kind == "cuadro" else "dB(1/m)"
+
+
+def load_antenna_factor(editor: AntennaFactorEditor, library: Library, reference) -> None:
+    """The .afcal of a field (relative to the library) in its editor; an error in its state if it cannot be read."""
+    editor.load_data(None)
+    if not reference:
+        return
+    try:
+        editor.load_file(library.root / str(reference))
+    except AntennaDataError as exc:
+        editor.state.setText(f"<span style='color:#c0392b'>No se puede leer «{reference}»: {exc}</span>")
+
+
 ANTENNA_TABLE_NOTE = (
     "Una fila por banda: desde el final de la anterior hasta su frecuencia «Hasta». Lo que usa el presupuesto de "
     "incertidumbre del factor de antena: los anchos de haz a −3 dB (el apuntamiento y la altura llevados a dB), el centro "
@@ -422,6 +443,12 @@ class EquipmentDialog(QDialog):
             self.coupler_card.setParent(None)
             self.coupler_card.deleteLater()
             self.coupler_card = None
+        typed: list[tuple[str, str, str]] = []
+        if getattr(self, "afcal_card", None) is not None:
+            typed = self.afcal_editor.rows()  # what the user already typed survives a change of model
+            self.afcal_card.setParent(None)
+            self.afcal_card.deleteLater()
+            self.afcal_card = None
         category = self.library.categories.get(self.category.currentData())
         model = self.library.models.get(self.model.currentData())
         if category is None:
@@ -430,8 +457,20 @@ class EquipmentDialog(QDialog):
         inherited = resolve(category.fields, model.values if model else {}, None, group.values if group else None)
         profile = profile_of(category.id)  # a coupler or an attenuator: its specification by bands
         keys = [key for key in category.fields if key not in profile.table_keys] if profile else None
+        antenna = category.id == ANTENNA_CATEGORY
+        if antenna:  # its calibrated factor goes in its table (0.23.1)
+            keys = [key for key in (keys if keys is not None else category.fields) if key not in (ANTENNA_FACTOR_FIELD, ANTENNA_SPEC_FIELD)]
         self.form = FieldForm(category.fields, "equipo", values, inherited, keys=keys)
         self.fields_layout.addWidget(self.form)
+        if antenna:
+            self.afcal_card = style.Card("Factor de antena calibrado (certificado)", icon_name="certificado")
+            kind = inherited["tipo"].value if "tipo" in inherited else None
+            self.afcal_editor = AntennaFactorEditor(CALIBRATED, antenna_unit(kind))
+            if values.get(ANTENNA_FACTOR_FIELD) or not typed:
+                load_antenna_factor(self.afcal_editor, self.library, values.get(ANTENNA_FACTOR_FIELD))
+            else:
+                self.afcal_editor.set_rows(typed)
+            self.afcal_card.body.addWidget(self.afcal_editor)
         if profile:  # the RF parameters of its model and, if wanted, its own tolerances
             self.coupler_card = style.Card("Parámetros RF y tolerancias", icon_name="veredicto")
             self.coupler_spec = CouplerSpecCard({key: category.fields[key] for key in profile.table_keys if key in category.fields}, profile=profile)
@@ -439,6 +478,8 @@ class EquipmentDialog(QDialog):
             self.coupler_spec.load(model_specification(model, group, profile.table_keys), values, range_start(span.value) if span else None)
             self.coupler_card.body.addWidget(self.coupler_spec)
             self.fields_layout.addWidget(self.coupler_card)
+        if getattr(self, "afcal_card", None) is not None:
+            self.fields_layout.addWidget(self.afcal_card)
         if category.id == CABLE_CATEGORY:  # with its length, its nominal values
             self.nominal_card = style.Card("Valores nominales con esta longitud", icon_name="veredicto")
             self.nominal = CableNominalCard()
@@ -565,6 +606,14 @@ class EquipmentDialog(QDialog):
             except FieldError as exc:
                 raise FieldError(f"Tolerancias propias: {exc}") from exc
             values = {k: v for k, v in values.items() if k not in self.coupler_spec.profile.table_keys} | {k: v for k, v in own.items() if v is not None}
+        if getattr(self, "afcal_card", None) is not None:  # its calibrated factor: catalogo/factores_antena/<equipo>.afcal
+            try:
+                calibrated = self.afcal_editor.values()
+            except FieldError as exc:
+                raise FieldError(f"Factor de antena calibrado: {exc}") from exc
+            values.pop(ANTENNA_FACTOR_FIELD, None)
+            if calibrated is not None:
+                values[ANTENNA_FACTOR_FIELD] = f"{ANTENNA_FACTOR_FOLDER}/{equipment_id}.afcal"
         calibration = None
         if any(edit.text().strip() for edit in (self.certificate, self.laboratory, self.issued, self.due)):
             calibration = Calibration(
@@ -619,6 +668,8 @@ class EquipmentDialog(QDialog):
     def _save(self) -> None:
         try:
             equipment = self.build()
+            if equipment.values.get(ANTENNA_FACTOR_FIELD) and getattr(self, "afcal_card", None) is not None:
+                self.afcal_editor.save_afcal(self.library.root / equipment.values[ANTENNA_FACTOR_FIELD])
             self.library.save_equipment(equipment)
         except (FieldError, LibraryError, ValueError, OSError) as exc:
             QMessageBox.warning(self, self.windowTitle(), str(exc))
@@ -748,6 +799,10 @@ class ModelDialog(QDialog):
         self.probe_spec = ProbeSpecCard()
         self.probe_card.body.addWidget(self.probe_spec)
         self.fields_layout.addWidget(self.probe_card)
+        self.afcal_card = style.Card("Especificación del factor de antena (fabricante)", icon_name="veredicto")  # an antenna (0.23.1)
+        self.afcal_editor = AntennaFactorEditor(SPECIFICATION)
+        self.afcal_card.body.addWidget(self.afcal_editor)
+        self.fields_layout.addWidget(self.afcal_card)
         self.kit_file: str | None = model.kit_file if model else None
         self.kit_card = style.Card("Patrones del kit", icon_name="catalogo")
         kit_note = QLabel(
@@ -834,6 +889,7 @@ class ModelDialog(QDialog):
         self.specs_card.setVisible(not is_kit and profile is None and not is_probe)
         self.coupler_card.setVisible(profile is not None)
         self.probe_card.setVisible(is_probe)
+        self.afcal_card.setVisible(bool(category and category.id == ANTENNA_CATEGORY))
         self.import_button.setVisible(profile in (COUPLER, ATTENUATOR))  # the files of the laboratory: couplers and attenuators
         for widget in (self.variant, self.status):  # a coupler, an attenuator, a JIG or a probe: its model, without variants nor states
             self.identity_form.setRowVisible(widget, profile is None and not is_probe)
@@ -973,6 +1029,10 @@ class ModelDialog(QDialog):
             self.coupler_table.specs = {key: specs[key] for key in table_keys if key in specs}
             if any(values.get(key) is not None for key in table_keys):  # loading a model (a change of group keeps the table)
                 self.coupler_table.load({key: values.get(key) for key in table_keys})
+        if category is not None and category.id == ANTENNA_CATEGORY:  # the specification of the factor in its table (0.23.1)
+            keys = [key for key in (keys if keys is not None else specs) if key not in (ANTENNA_SPEC_FIELD, ANTENNA_FACTOR_FIELD)]
+            if ANTENNA_SPEC_FIELD in values:  # loading a model (a change of group keeps the table)
+                load_antenna_factor(self.afcal_editor, self.library, values.get(ANTENNA_SPEC_FIELD))
         if category is not None and category.id == PROBE_CATEGORY:  # the V/I ratio goes in its card (0.22)
             keys = [key for key in (keys if keys is not None else specs) if key not in PROBE_CARD_KEYS]
             if any(values.get(key) is not None for key in PROBE_CARD_KEYS):
@@ -997,6 +1057,7 @@ class ModelDialog(QDialog):
         if self.form is None or "tipo" not in self.form.editors:
             return
         kind = self.form.editors["tipo"].raw()
+        self.afcal_editor.set_unit(antenna_unit(kind))
         shown = {
             "Centro de fase": True,
             "Varilla": kind == "monopolo",
@@ -1057,6 +1118,14 @@ class ModelDialog(QDialog):
             except FieldError as exc:
                 raise FieldError(f"Especificación del fabricante: {exc}") from exc
             values = {k: v for k, v in values.items() if k not in profile.table_keys} | {k: v for k, v in bands.items() if v is not None}
+        if category_id == ANTENNA_CATEGORY:  # the .afcal of the manufacturer: catalogo/factores_antena/<modelo>.afcal (0.23.1)
+            try:
+                declared = self.afcal_editor.values()
+            except FieldError as exc:
+                raise FieldError(f"Especificación del factor de antena: {exc}") from exc
+            values.pop(ANTENNA_SPEC_FIELD, None)
+            if declared is not None:
+                values[ANTENNA_SPEC_FIELD] = f"{ANTENNA_FACTOR_FOLDER}/{model_id}.afcal"
         if category_id == PROBE_CATEGORY:  # its V/I ratio: a fixed value or a formula of f (0.22)
             ratio = self.probe_spec.values()
             values = {k: v for k, v in values.items() if k not in PROBE_CARD_KEYS} | {k: v for k, v in ratio.items() if v is not None}
@@ -1147,6 +1216,8 @@ class ModelDialog(QDialog):
     def _save(self) -> None:
         try:
             model = self.build()
+            if model.values.get(ANTENNA_SPEC_FIELD) and model.category == ANTENNA_CATEGORY:
+                self.afcal_editor.save_afcal(self.library.root / model.values[ANTENNA_SPEC_FIELD])
             self.library.save_model(model)
         except (FieldError, LibraryError, ValueError, OSError) as exc:
             QMessageBox.warning(self, self.windowTitle(), str(exc))

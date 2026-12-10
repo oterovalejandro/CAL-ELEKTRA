@@ -12,3 +12,4 @@ campos:
   conector: { familia: N, genero: hembra }
   punto_referencia: Centro de la antena (eje del balun)
   ancho_haz_e_deg: 80
+  especificacion_factor_antena: catalogo/factores_antena/antena_biconica.afcal

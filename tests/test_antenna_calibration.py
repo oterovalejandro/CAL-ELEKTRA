@@ -10,6 +10,7 @@ from docx import Document
 from PySide6.QtWidgets import QApplication
 
 from calelektra.antennas import factor as F
+from calelektra.antennas.data import read_antenna_factor
 from calelektra.antennas.settings import AntennaSettings
 from calelektra.core.issues import Severity
 from calelektra.gui.antenna_settings import AntennaSettingsCard
@@ -57,7 +58,8 @@ def test_the_category_models_and_the_standard_antenna(library):
     geometry = lpda_geometry(library, library.unit("LPDA-01"))
     assert geometry is not None and geometry.reference_distance == pytest.approx(0.30)
     assert library.field(library.unit("HORN-01"), "centro_fase_m").at(np.array([1.5e9, 10e9])) == pytest.approx([0.15, 0.06])
-    assert library.field(library.unit("BIC-02"), "factor_antena") == "catalogo/factores_antena/BIC-02.csv"
+    assert library.field(library.unit("BIC-02"), "factor_antena") == "catalogo/factores_antena/BIC-02.afcal"
+    assert library.field(library.unit("LPDA-01"), "especificacion_factor_antena") == "catalogo/factores_antena/antena_log_periodica.afcal"
     assert profile_of("antena") is ANTENNA
 
 
@@ -92,7 +94,9 @@ def test_wrong_settings_are_errors(library):
 def test_the_radiated_methods_recover_the_factor_of_the_simulated_bench(library, template):
     result = run(library, template)
     record = result.record
-    assert record.status == "completado" and record.verdict == "SIN_ESPECIFICACIONES"
+    assert record.status == "completado" and record.verdict == "PASA"  # against the .afcal of its model (0.23.1)
+    assert [entry["clave"] for entry in record.spec_results] == ["factor_antena"]
+    assert record.antenna["especificacion"]["fichero"].startswith("especificaciones/") and record.antenna["especificacion"]["fichero"].endswith(".afcal")
     antenna = result.antenna
     true = true_factor(library, library.unit(record.dut_id), antenna.frequencies)
     assert np.max(np.abs(antenna.auc - true)) < 0.1  # the bench adds a ripple of the site of 0,05 dB
@@ -103,6 +107,11 @@ def test_the_radiated_methods_recover_the_factor_of_the_simulated_bench(library,
         assert np.max(np.abs(antenna.factors["2"] - true_factor(library, library.unit(record.antenna["antenas"]["antena_tx"]), antenna.frequencies))) < 0.1
     files = set(record.files)
     assert any(name.endswith("_factor_antena.csv") for name in files) and any(name.endswith("_presupuesto.csv") for name in files)
+    afcal = next(name for name in files if name.endswith("_factor_antena.afcal"))
+    data = read_antenna_factor(record.folder / afcal)  # Freq(Hz), AF(dB), Unc(dB) = U with k = 2
+    assert (record.folder / afcal).read_text(encoding="utf-8").splitlines()[0] == "Freq(Hz)\tAF(dB)\tUnc(dB)"
+    assert np.allclose(data.frequencies, antenna.frequencies) and np.allclose(data.factor_db, antenna.auc, atol=6e-4)
+    assert np.allclose(data.expanded_db, 2 * antenna.budget.combined_db, atol=6e-4)
     assert len([m for m in record.measurements if m["fichero"].endswith(".s2p")]) == len(TEMPLATES[template])
     assert record.antenna["resultados"]["metodo"] == record.antenna["ajustes"]["metodo"]
 
@@ -160,8 +169,8 @@ def test_import_and_ambient_conditions(library):
 def test_the_standard_antenna_certificate_is_kept_with_the_test(library):
     result = run(library, "antena_biconica_sam_cispr")
     record = result.record
-    assert record.antenna["patron"]["fichero"] == "patron/BIC-02.csv"
-    (library.root / "catalogo" / "factores_antena" / "BIC-02.csv").write_text("frecuencia_hz;factor_db_m;U_db;k\n1e7;0;1;2\n", encoding="utf-8")
+    assert record.antenna["patron"]["fichero"] == "patron/BIC-02.afcal"
+    (library.root / "catalogo" / "factores_antena" / "BIC-02.afcal").write_text("Freq(Hz)\tAF(dB)\tUnc(dB)\n10000000\t0\t1\n", encoding="utf-8")
     again = antenna_results_from_record(library, record)  # the copy of the test, not the file changed later
     assert np.allclose(again.auc, result.antenna.auc)
 

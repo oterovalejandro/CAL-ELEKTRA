@@ -976,13 +976,31 @@ class AntennaPlots(QWidget):
             label = results.labels.get(name, name)
             traces.append(ChartTrace(label, f, values, band, ANTENNA_COLORS[index % len(ANTENNA_COLORS)], f"Factor de antena: {label}"))
         heading = f"Factor de antena — {results.settings.method_name} ({results.settings.standard_name})"
-        self.factor.draw(heading, results.unit, traces, [], log_x)
+        self.factor.draw(heading, results.unit, traces, self.spec_lines(results), log_x)
         if results.gain is not None:
             band = (results.gain - u, results.gain + u) if np.isfinite(u).any() else None
             self.gain.draw("Ganancia realizada de la AUC", "dBi", [ChartTrace("AUC", f, results.gain, band, ANTENNA_COLORS[0], "G = 20·lg f − 29,77 − F_a")], [], log_x)
             self.gain.setVisible(True)
         else:
             self.gain.setVisible(False)
+
+
+    @staticmethod
+    def spec_lines(results) -> list[ChartLine]:
+        """The specification of the manufacturer (0.23.1): the declared factor and its limits, dashed."""
+        spec = getattr(results, "spec", None)
+        if spec is None:
+            return []
+        f = results.frequencies
+        nominal = spec.nominal(f)
+        if not np.isfinite(nominal).any():
+            return []
+        limits = spec.limits(f)
+        return [
+            ChartLine("Espec. factor declarado", f, nominal, "#6b7280"),
+            ChartLine(f"Espec. límites ({spec.tolerance_text()})", f, limits["af_low"], SPEC_COLOR),
+            ChartLine(None, f, limits["af_high"], SPEC_COLOR),
+        ]
 
 
 class ResultPlots(QStackedWidget):

@@ -5,8 +5,10 @@
 #     punto de referencia, la geometría de los dipolos de una LPDA o una híbrida (centro de fase, CISPR 16-1-6 7.5.2),
 #     las dimensiones de una varilla (ECSM) o de un cuadro, y por bandas (la tabla de la tarjeta «Diagrama y centro
 #     de fase») los anchos de haz a −3 dB de los planos E y H y el centro de fase de una bocina detrás de su apertura;
+#   - la especificación del factor de antena del fabricante (un .afcal con su tolerancia en Unc): los criterios de
+#     aceptación (0.23.1);
 #   - cada antena (unidad del inventario o EUT) puede tener sus propios valores por bandas y, si es una antena
-#     patrón (la STA del SAM), el fichero de su factor de antena con su incertidumbre (su certificado).
+#     patrón (la STA del SAM), su factor de antena calibrado (un .afcal con su U, k = 2: su certificado).
 # Sin anchos de haz se usan los típicos de su tipo (antennas/defaults.py).
 formato: calelektra/categoria@0.3
 id: antena
@@ -124,12 +126,21 @@ campos:
     descripcion: Su mitad se suma a la altura efectiva (CISPR 16-1-6 ec. 6) si la plantilla de ensayo lo pide.
   diametro_cuadro_m: { etiqueta: Diámetro del cuadro, tipo: numero, unidad: m, minimo: 0, nivel: modelo, grupo: Cuadro }
   espiras: { etiqueta: Número de espiras, tipo: entero, minimo: 1, nivel: modelo, por_defecto: 1, grupo: Cuadro }
-  # ── una antena patrón: su factor de antena calibrado ──
+  # ── el factor de antena: ficheros .afcal (Freq(Hz), AF(dB), Unc(dB), separados por tabuladores) ──
+  especificacion_factor_antena:
+    etiqueta: Especificación del factor de antena (.afcal)
+    tipo: texto
+    nivel: modelo
+    grupo: Especificación
+    descripcion: >-
+      El factor de antena que declara el fabricante, con su tolerancia ± en la columna Unc: los criterios de
+      aceptación de la calibración (con la tolerancia adicional de la plantilla de ensayo). Se edita en la tarjeta
+      «Especificación del factor de antena» y se guarda en catalogo/factores_antena/<modelo>.afcal.
   factor_antena:
-    etiqueta: Fichero del factor de antena (certificado)
+    etiqueta: Factor de antena calibrado (.afcal)
     tipo: texto
     nivel: equipo
     grupo: Calibración
     descripcion: >-
-      CSV relativo a la biblioteca (catalogo/factores_antena/…) con frecuencia, factor de antena en dB(1/m), su
-      incertidumbre expandida U y k: la antena patrón (STA) del SAM.
+      El de su certificado, con la incertidumbre expandida (k = 2) en la columna Unc: el de una antena patrón (STA)
+      del SAM. Se edita en la tarjeta «Factor de antena calibrado» y se guarda en catalogo/factores_antena/<equipo>.afcal.

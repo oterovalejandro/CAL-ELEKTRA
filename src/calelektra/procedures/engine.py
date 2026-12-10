@@ -120,6 +120,7 @@ from calelektra.procedures.antenna import (
     simulated_network,
     vna_standard_uncertainty,
     write_budget_csv,
+    write_factor_afcal,
     write_factor_csv,
 )
 from calelektra.procedures.antenna import prompt_text as antenna_prompt
@@ -1913,7 +1914,6 @@ class ProcedureRunner:
             record.antenna.setdefault("patron", {})["fichero"] = kept
             if kept not in record.files:
                 record.files.append(kept)
-        record.verdict = "SIN_ESPECIFICACIONES"  # a calibration of the factor: values with their uncertainty, no pass / fail
         for note in results.notes:
             self._log(note)
         auc = results.summary()["factor"].get("AUC") or {}
@@ -1921,7 +1921,19 @@ class ProcedureRunner:
         detail = f"{plan.settings.method_name}: F_a de {auc.get('min', float('nan')):.2f} a {auc.get('max', float('nan')):.2f} {results.unit}"
         if u:
             detail += f"; U (k = {self._k:g}) hasta {u['max']:.2f} dB"
-        return "ok", detail
+        spec = plan.spec
+        if spec is None:  # a calibration of the factor: values with their uncertainty, no pass / fail
+            record.verdict = "SIN_ESPECIFICACIONES"
+            return "ok", detail
+        kept = self._keep_file(spec.path, "especificaciones")  # the specification as used, with the test (0.23.1)
+        record.antenna["especificacion"] = spec.to_record(kept)
+        entries = results.evaluation()
+        record.spec_results = entries
+        for entry in entries:
+            self._log(f"{entry['nombre']}: {entry['resultado']}", "info" if entry["resultado"] == "PASA" else "aviso")
+        record.verdict = coupler_verdict(entries) if entries else "SIN_ESPECIFICACIONES"
+        outcome = "; ".join(f"{entry['nombre']}: {entry['resultado'] if entry['resultado'] in ('PASA', 'FALLA') else 'no evaluado'}" for entry in entries)
+        return ("ok" if record.verdict == "PASA" else "aviso"), f"{VERDICTS[record.verdict].upper()} — {outcome or 'sin especificación en las frecuencias del ensayo'}; {detail}"
 
     def _evaluate_coupler(self) -> tuple[str, str]:
         """Pass / fail of a directional coupler against its specification (``procedures/coupler.py``)."""
@@ -2048,6 +2060,7 @@ class ProcedureRunner:
             elif algorithm == "vna_antena":
                 antenna = result.antenna
                 if antenna is not None:
+                    files.append(write_factor_afcal(folder / f"{self._file_stem('factor_antena')}.afcal", antenna))  # 0.23.1
                     files.append(write_factor_csv(folder / f"{self._file_stem('factor_antena')}.csv", antenna))
                     files.append(write_budget_csv(folder / f"{self._file_stem('presupuesto')}.csv", antenna))
                     summary = {"antena": antenna.summary(), "medidas": [m.name for m in self.plan.measurements]}

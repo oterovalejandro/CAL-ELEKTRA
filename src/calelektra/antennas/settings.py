@@ -91,6 +91,7 @@ class AntennaSettings(BaseModel):
     loop_formula: Literal["promediada", "eje"] = Field(default="promediada", alias="formula_cuadros")
     loop_distance_m: float | None = Field(default=None, alias="distancia_cuadros_m", gt=0)  # between the centres
     flux_units: bool = Field(default=False, alias="unidades_b")  # loops: dB(pT/µV) instead of dB(S/m)
+    additional_tolerance_db: float = Field(default=0.0, alias="tolerancia_adicional_db", ge=0)  # on that of the manufacturer (0.23.1)
     meters: dict[str, Meter] = Field(default_factory=default_meters, alias="medidores")
     budget: list[BudgetRow] = Field(default_factory=list, alias="presupuesto")  # empty: that of the method by default
 

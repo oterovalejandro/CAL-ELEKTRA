@@ -12,3 +12,4 @@ campos:
   punto_referencia: Centro del cuadro
   diametro_cuadro_m: 0.6
   espiras: 1
+  especificacion_factor_antena: catalogo/factores_antena/antena_cuadro.afcal

@@ -14,3 +14,4 @@ campos:
   longitud_varilla_m: 1.0
   radio_varilla_m: 0.0036
   altura_carcasa_m: 0.1
+  especificacion_factor_antena: catalogo/factores_antena/antena_monopolo.afcal
