@@ -151,7 +151,7 @@ def compute_uncertainty(
             on_measurement(name, traces[name])
         measurement: dict[str, Any] = {"medida": name, "trazas": {p: t.summary() for p, t in traces[name].items()}}
         reflection = traces[name].get("S11")
-        if template.algorithm == "vna_1_puerto" and reflection is not None:
+        if reflection is not None and (template.algorithm == "vna_1_puerto" or _lisn_impedance(template.algorithm, name)):
             impedance[name] = impedance_uncertainty(s[:, 0, 0], reflection.magnitude_db, reflection.phase_deg, "dB", Z0)
             measurement["impedancia"] = impedance[name].summary()
         measurements.append(measurement)
@@ -187,6 +187,16 @@ def compute_uncertainty(
         detail += " — calibración por normalización de transmisión"
     status = "aviso" if state == PENDING or missing or warnings or notes else "ok"
     return UncertaintyRun(entry, traces, status, detail, problems, impedance)
+
+
+def _lisn_impedance(algorithm: str, name: str) -> bool:
+    """A measurement of the impedance of a line of a LISN (0.24): «L1 Z», «N Z cc»."""
+    if algorithm != "vna_lisn":
+        return False
+    from calelektra.lisn.settings import measurement_of
+
+    found = measurement_of(name)
+    return found is not None and found.kind == "impedancia"
 
 
 def designation_of(entry: dict) -> str:
@@ -310,5 +320,9 @@ def load_ambient_conditions(library: Library, record: TestRecord, workbook: str 
             from calelektra.procedures.antenna import refresh_antenna_results
 
             message += f".\n{refresh_antenna_results(library, record)}"
+        if record.is_lisn and record.lisn:  # a LISN (0.24): its quantities and their evaluation with the new uncertainty
+            from calelektra.procedures.lisn import refresh_lisn_results
+
+            message += f".\n{refresh_lisn_results(library, record)}"
     library.save_test(record)
     return message

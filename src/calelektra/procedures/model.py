@@ -21,6 +21,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_serializer, field_validator, model_validator
 
 from calelektra.antennas.settings import AntennaSettings
+from calelektra.lisn.settings import LisnSettings
 from calelektra.catalog.model import LEGACY_COUPLER_PORTS
 from calelektra.core.fields import FrequencyRangeField
 from calelektra.core.units import format_frequency, parse_frequency
@@ -32,6 +33,7 @@ ALGORITHMS = {
     "vna_acoplador": "Acoplador direccional — 4 puertos — Reflexión y transmisión (parámetros S → .s2p por par)",
     "vna_sonda_corriente": "Sonda de corriente en su JIG — 2 puertos — Pérdida de inserción y factor V/I (parámetros S → .s2p)",
     "vna_antena": "Antena — factor de antena en espacio libre: TAM, SAM, dos idénticas, ECSM, celda TEM o cuadros (parámetros S → .s2p por medida)",
+    "vna_lisn": "LISN — línea a línea respecto a tierra: impedancia (módulo y fase), factor de división de tensión y aislamiento (parámetros S → .s1p / .s2p por medida)",
 }
 CALIBRATION_METHODS = {
     "automatico": "Automático según el setup (TOSM si los planos se pueden unir; si no, UOSM; OSM en 1 puerto; normalización si el setup es de transmisión)",
@@ -48,8 +50,15 @@ TRACES = {
     "vna_acoplador": ("S11", "S21", "S12", "S22"),
     "vna_sonda_corriente": ("S11", "S21", "S12", "S22"),
     "vna_antena": ("S11", "S21", "S12", "S22"),
+    "vna_lisn": ("S11", "S21", "S12", "S22"),  # with one path, only S11
 }
-PLANES_NEEDED = {"vna_2_puertos": 2, "vna_transmision": 2, "vna_1_puerto": 1, "vna_acoplador": 2, "vna_sonda_corriente": 2, "vna_antena": 2}
+PLANES_NEEDED = {"vna_2_puertos": 2, "vna_transmision": 2, "vna_1_puerto": 1, "vna_acoplador": 2, "vna_sonda_corriente": 2, "vna_antena": 2, "vna_lisn": 2}
+# the algorithms that also admit a setup with fewer paths: a LISN with one (its impedance only; an ECSS LISN, 0.24)
+PLANES_ALLOWED = {"vna_lisn": (1, 2)}
+
+
+def planes_allowed(algorithm: str) -> tuple[int, ...]:
+    return PLANES_ALLOWED.get(algorithm, (PLANES_NEEDED[algorithm],))
 COUPLER_PORTS = ("In", "Out", "Coupl. Fwd", "Coupl. Rev")  # directional coupler: input, output, coupled forward and reverse
 # as the laboratory: main line, coupling Fwd, coupling Rev and isolation (coupling + directivity, at Coupl. Rev)
 DEFAULT_COUPLER_PAIRS = (("In", "Out"), ("In", "Coupl. Fwd"), ("Out", "Coupl. Rev"), ("In", "Coupl. Rev"))
@@ -88,7 +97,7 @@ SMOOTHING_LINES: dict[str, dict[str, str]] = {
 DEFAULT_SMOOTHING_LINES = {"dut": "Medida del DUT"}
 SMOOTHING_COLUMNS: dict[str, tuple[str, ...]] = {
     "vna_2_puertos": ("rl", "tl"), "vna_transmision": ("tl",), "vna_1_puerto": ("rl",), "vna_acoplador": ("rl", "tl"),
-    "vna_sonda_corriente": ("rl", "tl"), "vna_antena": ("rl", "tl"),
+    "vna_sonda_corriente": ("rl", "tl"), "vna_antena": ("rl", "tl"), "vna_lisn": ("rl", "tl"),
 }  # fmt: skip
 
 
@@ -245,6 +254,7 @@ REPORT_TEMPLATES = {  # the Word template of the library for each algorithm with
     "vna_acoplador": "informes/certificado_acoplador.docx",
     "vna_sonda_corriente": "informes/certificado_sonda_corriente.docx",
     "vna_antena": "informes/certificado_antena.docx",
+    "vna_lisn": "informes/certificado_lisn.docx",
 }
 ATTENUATOR_REPORT_TEMPLATE = "informes/certificado_atenuador.docx"  # a 2-port test of an attenuator (0.19)
 JIG_REPORT_TEMPLATE = "informes/certificado_jig.docx"  # a 2-port test of a JIG of calibration (0.21)
@@ -294,7 +304,9 @@ class ProcedureTemplate(BaseModel):
     version: str = "1.0"
     status: str | None = Field(default=None, alias="estado")
     description: str | None = Field(default=None, alias="descripcion")
-    algorithm: Literal["vna_2_puertos", "vna_transmision", "vna_1_puerto", "vna_acoplador", "vna_sonda_corriente", "vna_antena"] = Field(alias="algoritmo")
+    algorithm: Literal["vna_2_puertos", "vna_transmision", "vna_1_puerto", "vna_acoplador", "vna_sonda_corriente", "vna_antena", "vna_lisn"] = Field(
+        alias="algoritmo"
+    )
     group_id: str | None = Field(default=None, alias="grupo")  # the group of its EUT (catalogo/grupos/)
     # frequencies of the test: those of the hardware setup, reduced to this range (never widened)
     test_range: FrequencyRangeField | None = Field(default=None, alias="rango_ensayo")
@@ -309,6 +321,8 @@ class ProcedureTemplate(BaseModel):
     jig_criteria: dict[str, Any] = Field(default_factory=dict, alias="criterios_jig")
     # the calibration of an antenna (0.23): standard, method, geometry, meters of distance, height and angle, budget
     antenna: AntennaSettings | None = Field(default=None, alias="antena")
+    # the calibration of a LISN (0.24): lines, mains terminal, voltage division factor, isolation and tolerances
+    lisn: LisnSettings | None = Field(default=None, alias="lisn")
     # preferred hardware setup (the one chosen by default among those compatible) and EUT by default
     setup_id: str | None = Field(default=None, alias="hardware_setup")
     eut_id: str | None = Field(default=None, alias="eut")
@@ -339,6 +353,8 @@ class ProcedureTemplate(BaseModel):
         self.sweep.adopt_legacy(self.algorithm)  # the smoothing per trace of before 0.18, per line
         if self.algorithm == "vna_antena" and self.antenna is None:
             self.antenna = AntennaSettings()
+        if self.algorithm == "vna_lisn" and self.lisn is None:
+            self.lisn = LisnSettings()
         return self
 
     @field_validator("version", mode="before")
@@ -383,4 +399,6 @@ class ProcedureTemplate(BaseModel):
             data.pop("informe", None)
         if self.antenna is not None:
             data["antena"] = self.antenna.to_yaml_dict()
+        if self.lisn is not None:
+            data["lisn"] = self.lisn.to_yaml_dict()
         return data

@@ -79,6 +79,7 @@ class TestRecord(BaseModel):
     probe_specification: dict[str, Any] = Field(default_factory=dict, alias="especificacion_sonda")  # a current probe (0.21)
     jig_specification: dict[str, Any] = Field(default_factory=dict, alias="especificacion_jig")  # a JIG: its own or the one of a probe test
     antenna: dict[str, Any] = Field(default_factory=dict, alias="antena")  # an antenna (0.23): settings, antennas and results
+    lisn: dict[str, Any] = Field(default_factory=dict, alias="lisn")  # a LISN (0.24): settings, lines, measurements and specification
     conditions: dict[str, Any] = Field(default_factory=dict, alias="condiciones")  # ambient temperature…
     uncertainty: dict[str, Any] = Field(default_factory=dict, alias="incertidumbre")  # file, k and summary per trace
     results: dict[str, Any] = Field(default_factory=dict, alias="resultados")
@@ -137,6 +138,11 @@ class TestRecord(BaseModel):
     @property
     def is_antenna(self) -> bool:
         return self.algorithm == "vna_antena"
+
+    @property
+    def is_lisn(self) -> bool:
+        """A calibration of a LISN line by line (0.24)."""
+        return self.algorithm == "vna_lisn"
 
     @property
     def is_jig(self) -> bool:

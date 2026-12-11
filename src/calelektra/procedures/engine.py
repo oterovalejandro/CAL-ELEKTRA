@@ -124,7 +124,19 @@ from calelektra.procedures.antenna import (
     write_factor_csv,
 )
 from calelektra.procedures.antenna import prompt_text as antenna_prompt
-from calelektra.procedures.model import ALGORITHMS, COUPLER_PORTS, PLANES_NEEDED, CableTolerances, ProcedureTemplate, smoothing_lines
+from calelektra.lisn.settings import LisnMeasurement
+from calelektra.procedures.lisn import (
+    LisnPlan,
+    LisnResults,
+    evaluate_lisn,
+    lisn_record,
+    lisn_results,
+    prepare_lisn,
+    write_lisn_csvs,
+)
+from calelektra.procedures.lisn import prompt_text as lisn_prompt
+from calelektra.procedures.lisn import simulated_network as simulated_lisn
+from calelektra.procedures.model import ALGORITHMS, COUPLER_PORTS, PLANES_NEEDED, CableTolerances, ProcedureTemplate, planes_allowed, smoothing_lines
 from calelektra.procedures.probe import (
     PROBE_CATEGORY,
     SPEC_FIELDS as PROBE_FIELDS,
@@ -285,6 +297,7 @@ class PlannedMeasurement:
     expanded: ExpandedSetup | None = None  # the setup with these ports of the EUT
     transmit: str | None = None  # an antenna test (0.23): the role of the antenna on PR1 («dut»: the EUT)
     receive: str | None = None  # the role of the antenna on PR2
+    lisn: LisnMeasurement | None = None  # a LISN (0.24): the line and what is measured on it
 
     @property
     def title(self) -> str:
@@ -315,6 +328,7 @@ class RunPlan:
     jig_spec: JigSpecification | None = None  # a JIG: the EUT of its calibration, or the JIG of the setup of a probe
     jig: Equipment | None = None  # the JIG of the setup of a probe
     antenna: AntennaPlan | None = None  # an antenna (0.23): its method, the antennas of the setup, the STA…
+    lisn: LisnPlan | None = None  # a LISN (0.24): its lines, its measurements and its specification
 
     @property
     def is_attenuator(self) -> bool:
@@ -331,6 +345,10 @@ class RunPlan:
     @property
     def is_antenna(self) -> bool:
         return self.procedure.algorithm == "vna_antena"
+
+    @property
+    def is_lisn(self) -> bool:
+        return self.procedure.algorithm == "vna_lisn"
 
     @property
     def ok(self) -> bool:
@@ -356,9 +374,9 @@ class RunPlan:
 
 
 def _planned_measurements(
-    library: Library, procedure: ProcedureTemplate, dut: Equipment | None, error: Callable[[str, str], None]
+    library: Library, procedure: ProcedureTemplate, dut: Equipment | None, error: Callable[[str, str], None], paths: int | None = None
 ) -> list[PlannedMeasurement]:
-    """The measurements of the test and the ports of the EUT on each path."""
+    """The measurements of the test and the ports of the EUT on each path (``paths``: of the setup template)."""
     ports = default_dut_ports(library, dut)
     if procedure.algorithm == "vna_antena" and procedure.antenna is not None:  # one measurement per pair (0.23)
         own = list(procedure.eut_ports) or ports[:1] or ["RF"]
@@ -375,6 +393,8 @@ def _planned_measurements(
             error("La plantilla de ensayo no tiene pares de puertos que medir", "ensayo.pares")
         return planned
     needed = 1 if procedure.algorithm == "vna_sonda_corriente" else PLANES_NEEDED[procedure.algorithm]  # a probe: its output
+    if procedure.algorithm == "vna_lisn":  # a LISN (0.24): EUT and RX with two paths, only EUT with one
+        needed = min(paths or 2, 2)
     chosen = list(procedure.eut_ports) or ports[:needed]
     if dut is not None and ports:
         unknown = [port for port in chosen if port not in ports]
@@ -547,7 +567,7 @@ def prepare_run(
     dut = library.unit(eut_id) if eut_id else None
     if isinstance(eut, Equipment) and dut is None:
         dut = eut
-    measurements = _planned_measurements(library, procedure, dut, error)
+    measurements = _planned_measurements(library, procedure, dut, error, len(template.paths) if template is not None else None)
     first_ports = measurements[0].dut_ports if measurements else None
     analysis = analyze_setup(effective, library, today, dut_ports=first_ports) if template is not None else None
     expanded = analysis.expanded if analysis is not None else None
@@ -594,10 +614,10 @@ def prepare_run(
         design = design_calibration(expanded.template, expanded.setup, library, method_override=override)
         if override:
             issues.extend(Issue(s, "calibracion.vna", m) for s, m in design.checks if s in (Severity.ERROR, Severity.WARNING))
-        planes_needed = PLANES_NEEDED[algorithm]
-        if len(design.planes) != planes_needed:
+        allowed = planes_allowed(algorithm)
+        if len(design.planes) not in allowed:
             error(
-                f"El algoritmo «{ALGORITHMS[algorithm]}» necesita {planes_needed} camino(s) con su plano de referencia "
+                f"El algoritmo «{ALGORITHMS[algorithm]}» necesita {' o '.join(str(n) for n in allowed)} camino(s) con su plano de referencia "
                 f"y la plantilla «{template.name}» del setup define {len(design.planes)}"
             )
         elif method != "existente" and design.method is None:
@@ -606,6 +626,10 @@ def prepare_run(
             error(f"«{method}» no corrige los 4 parámetros S de 2 puertos: use TOSM, UOSM o automático")
         if algorithm == "vna_1_puerto" and method in ("TOSM", "UOSM", "normalizacion"):
             error(f"{method} calibra 2 puertos: use OSM para la medida de 1 puerto")
+        if algorithm == "vna_lisn" and len(design.planes) == 2 and method in ("OSM", "normalizacion"):
+            error(f"«{method}» no corrige los 4 parámetros S de 2 puertos: use TOSM, UOSM o automático")
+        if algorithm == "vna_lisn" and len(design.planes) == 1 and method in ("TOSM", "UOSM", "normalizacion"):
+            error(f"{method} calibra 2 puertos y el setup tiene un camino: use OSM o automático")
         if algorithm == "vna_transmision" and method in ("OSM", "TOSM", "UOSM"):
             error(f"El ensayo de transmisión se calibra con normalización (through entre los planos), no con {method}")
 
@@ -679,7 +703,7 @@ def prepare_run(
         if coupler_spec.empty:
             warning(f"«{dut.id}» no tiene especificación de acoplador (modelo, grupo ni plantilla): el ensayo no dará veredicto", "ensayo.especificacion")
             coupler_spec = None
-    elif dut is not None:
+    elif dut is not None and algorithm != "vna_lisn":  # a LISN: its impedance curve (procedures/lisn_spec.py)
         for spec, path in library.specifications_of(dut):
             try:
                 data = read_touchstone(path)
@@ -806,9 +830,17 @@ def prepare_run(
     antenna = None
     if algorithm == "vna_antena" and procedure.antenna is not None:
         antenna = prepare_antenna(library, procedure.antenna, effective, dut, frequency_plan.range if frequency_plan else None, error, warning)
+    lisn = None
+    if algorithm == "vna_lisn" and procedure.lisn is not None:  # a LISN (0.24): each line, with respect to ground
+        if dut is not None and dut_category != "lisn":
+            error(f"«{dut.id}» no es una LISN: el ensayo de LISN es de redes artificiales", "ensayo.eut")
+        planes = len(design.planes) if design is not None else (len(template.paths) if template is not None else 1)
+        lisn = prepare_lisn(library, procedure.lisn, effective, dut, planes, error, warning)
+        base = measurements[0] if measurements else PlannedMeasurement("DUT", [])
+        measurements = [PlannedMeasurement(m.name, list(base.dut_ports), base.expanded, lisn=m) for m in lisn.measurements]
     return RunPlan(
         procedure, effective, template, analysis, design, vna, dut, dut_role, frequency_plan, specs, measurements, issues, expanded,
-        coupler_spec, cable_spec, delay, attenuator_spec, dut_category, probe_spec, jig_spec, jig, antenna,
+        coupler_spec, cable_spec, delay, attenuator_spec, dut_category, probe_spec, jig_spec, jig, antenna, lisn,
     )
 
 
@@ -927,6 +959,7 @@ class RunResult:
     uncertainty: dict[str, dict[str, TraceUncertainty]] = field(default_factory=dict)  # data set → trace → U
     impedance: dict[str, ImpedanceUncertainty] = field(default_factory=dict)  # data set → U of Z (impedance measurement)
     antenna: AntennaResults | None = None  # an antenna (0.23): its factor and its budget
+    lisn: LisnResults | None = None  # a LISN (0.24): the impedance, the division factor and the isolation of each line
 
     @property
     def status(self) -> str:
@@ -1614,22 +1647,33 @@ class ProcedureRunner:
         for index, measurement in enumerate(self.plan.measurements):
             self._check_stop()
             if total > 1:
-                self.listener.progress(index / total, f"{'Medida' if self.plan.is_antenna else 'Par'} {measurement.title}")
+                self.listener.progress(index / total, f"{'Medida' if self.plan.is_antenna or self.plan.is_lisn else 'Par'} {measurement.title}")
             title = "Conectar el DUT" if total == 1 else f"Par {measurement.title} ({index + 1}/{total})"
             details = self._handling_details()
+            image = "dut"
             if self.plan.is_antenna and self.plan.antenna is not None:  # the antennas of the pair and their positions
                 title, text, details = antenna_prompt(self.plan.antenna, measurement.name, measurement.transmit, measurement.receive, dut)
                 title = f"{title} ({index + 1}/{total})" if total > 1 else title
                 network = simulated_network(self.library, self.plan.antenna, measurement.name, measurement.transmit, measurement.receive, dut)
                 label = f"{dut.id} {measurement.name}"
                 simulate = lambda vna, n=network, lb=label: vna.connect_network(n, ports, lb)  # noqa: E731
+            elif self.plan.is_lisn and self.plan.lisn is not None and measurement.lisn is not None:  # a line of a LISN (0.24)
+                title, text, details = lisn_prompt(self.plan.lisn, measurement.lisn, dut)
+                title = f"{title} ({index + 1}/{total})" if total > 1 else title
+                network = simulated_lisn(self.plan.lisn, measurement.lisn, dut)
+                label = f"{dut.id} {measurement.name}"
+                image = "lisn"
+                if len(ports) == 1:
+                    simulate = lambda vna, n=network, lb=label: vna.connect_one_port(lambda f: n(f)[:, 0, 0], ports[0], lb)  # noqa: E731
+                else:
+                    simulate = lambda vna, n=network, lb=label: vna.connect_network(n, ports, lb)  # noqa: E731
             else:
                 simulate = self._simulated_connection(model, n_ports, category_ports, measurement, ports)
                 text = self._connection_text(measurement)
             if self.plan.is_probe:
                 title, text = "Colocar la sonda en el JIG", self._probe_text(measurement)
             self._ask(
-                title, text, details=details, image="dut", simulate=simulate, step="medida",
+                title, text, details=details, image=image, simulate=simulate, step="medida",
                 measurement=measurement.name,
             )
             f, s = self._measure_dut(ports, traces)
@@ -1637,9 +1681,10 @@ class ProcedureRunner:
             self.listener.data(measurement.name, f, s)
             if total > 1:
                 self._log(f"Medida {measurement.title}: {len(f)} puntos")
-        text = f"{len(result.frequencies)} puntos, {' '.join(traces)}" if result.frequencies is not None else "sin datos"
+        measured = [t for t in traces if int(t[1]) <= len(ports) and int(t[2]) <= len(ports)]  # with one port, S11
+        text = f"{len(result.frequencies)} puntos, {' '.join(measured)}" if result.frequencies is not None else "sin datos"
         if total > 1:
-            text = (f"{total} medidas, " if self.plan.is_antenna else f"{total} pares de puertos, ") + text
+            text = (f"{total} medidas, " if self.plan.is_antenna or self.plan.is_lisn else f"{total} pares de puertos, ") + text
         return "ok", f"{text} ({CALIBRATION_STATUS[status]})"
 
     def _handling_details(self) -> list[str]:
@@ -1794,6 +1839,8 @@ class ProcedureRunner:
             return self._evaluate_coupler()
         if self.plan.is_antenna:
             return self._evaluate_antenna()
+        if self.plan.is_lisn:
+            return self._evaluate_lisn()
         if self.plan.is_attenuator:
             return self._evaluate_attenuator()
         if self.plan.is_probe:
@@ -1934,6 +1981,29 @@ class ProcedureRunner:
         record.verdict = coupler_verdict(entries) if entries else "SIN_ESPECIFICACIONES"
         outcome = "; ".join(f"{entry['nombre']}: {entry['resultado'] if entry['resultado'] in ('PASA', 'FALLA') else 'no evaluado'}" for entry in entries)
         return ("ok" if record.verdict == "PASA" else "aviso"), f"{VERDICTS[record.verdict].upper()} — {outcome or 'sin especificación en las frecuencias del ensayo'}; {detail}"
+
+    def _evaluate_lisn(self) -> tuple[str, str]:
+        """The impedance, the division factor and the isolation of each line of a LISN (``procedures/lisn.py``, ``docs/25``)."""
+        assert self.result is not None and self.plan is not None and self.plan.lisn is not None
+        result, record = self.result, self.result.record
+        assert result.frequencies is not None
+        plan = self.plan.lisn
+        results = lisn_results(result.frequencies, result.data, plan.measurements, plan.spec, plan.division_method, result.uncertainty, self._k)
+        result.lisn = results
+        kept = self._keep_file(plan.spec.path, "especificaciones") if plan.spec.path is not None and plan.spec.curve is not None else None
+        record.lisn = lisn_record(plan, kept)  # the specification as used, with the test
+        for note in results.notes:
+            self._log(note, "aviso")
+        entries = evaluate_lisn(results)
+        record.spec_results = entries
+        for entry in entries:
+            self._log(f"{entry['nombre']}: {entry['resultado']}", "info" if entry["resultado"] == "PASA" else "aviso")
+        record.verdict = coupler_verdict(entries) if entries else "SIN_ESPECIFICACIONES"
+        lines = ", ".join(plan.lines)
+        if not entries:
+            return "ok", f"Líneas {lines}: impedancia{', factor de división' if plan.division else ''}{' y aislamiento' if plan.isolation else ''} caracterizados (sin tolerancias)"
+        detail = "; ".join(f"{entry['nombre']}: {entry['resultado'] if entry['resultado'] in ('PASA', 'FALLA') else 'no evaluado'}" for entry in entries)
+        return ("ok" if record.verdict == "PASA" else "aviso"), f"{VERDICTS[record.verdict].upper()} — líneas {lines}: {detail}"
 
     def _evaluate_coupler(self) -> tuple[str, str]:
         """Pass / fail of a directional coupler against its specification (``procedures/coupler.py``)."""
@@ -2091,6 +2161,25 @@ class ProcedureRunner:
                     files.append(write_elektra_coupler_csv(folder / f"{self._file_stem('elektra')}.csv", f, traces, spec))
                 summary = coupler_summary(f, traces, spec)
                 summary["pares"] = [m.title for m in self.plan.measurements]
+        elif algorithm == "vna_lisn":  # a LISN (0.24): a Touchstone file per measurement and the CSV of each quantity
+            planned = {m.name: m for m in self.plan.measurements}
+            for name, s in result.data.items():
+                measurement = planned.get(name)
+                suffix = measurement.lisn.suffix if measurement is not None and measurement.lisn is not None else name
+                n = s.shape[1]
+                path = folder / f"{self._file_stem(suffix)}.s{n}p"
+                title = measurement.lisn.title if measurement is not None and measurement.lisn is not None else name
+                comments = [f"LISN: {title}" + ("; PR1 en el puerto 1, PR2 en el puerto 2" if n == 2 else "; PR1 en el puerto 1")]
+                comments += self._uncertainty_comment(path)
+                write_touchstone(path, Touchstone(n, f, s, comments=self._comments(comments)), export.data_format, export.frequency_unit)
+                files.append(path)
+                uncertainty = result.uncertainty.get(name)
+                if uncertainty:
+                    files.append(self._write_uncertainty(name, path, f, uncertainty, result.impedance.get(name)))
+                measurements.append(self._measurement_entry(name, path, "touchstone"))
+            if result.lisn is not None:
+                files += write_lisn_csvs(folder, self._file_stem(), result.lisn)
+                summary = {"lisn": result.lisn.summary(), "medidas": [m.name for m in self.plan.measurements]}
         elif algorithm == "vna_transmision":
             s = result.data["DUT"]
             uncertainty = result.uncertainty.get("DUT")
