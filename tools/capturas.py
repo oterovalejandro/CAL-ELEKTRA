@@ -37,6 +37,7 @@ from calelektra.gui.limitations_dialog import LimitationsDialog
 from calelektra.gui.main_window import MainWindow
 from calelektra.gui.plots import SParameterDialog
 from calelektra.gui.services_view import EutDialog
+from calelektra.procedures.antenna_spec import antenna_calibrations
 from calelektra.gui.sparam_viewer import SParamViewer
 from calelektra.gui.style import apply_theme
 from calelektra.gui.test_window import LaunchTestDialog, PromptDialog, TestWindow
@@ -497,7 +498,8 @@ def antenna_captures(window: MainWindow, library: Library, out: Path) -> None:
     """0.23 (docs/24): the setup of the antennas in free space, the card «Calibración de antena» of a test template
     (method, meters and budget), the model of an LPDA and of a horn with their beamwidths and phase centre by bands, and
     the test of an LPDA by the three antenna method: its factor and gain, and the tables of the factor and the budget;
-    0.23.1: the .afcal of the specification of a model and of the certificate of a standard antenna in their forms."""
+    0.23.1: the .afcal of the specification of a model and of the certificate of a standard antenna in their forms;
+    0.23.2: the group of a type of antenna, the own criteria of an EUT and the one port of an antenna."""
     window.show_section("setups")
     setup = window.open_setup("antena_lpda_far")
     QApplication.processEvents()
@@ -534,6 +536,29 @@ def antenna_captures(window: MainWindow, library: Library, out: Path) -> None:
     _scroll_to(unit.afcal_card, unit.fields_holder.parentWidget().parentWidget())
     grab(unit, out / "119_sta_factor_calibrado.png")
     unit.close()
+    # 0.23.2: the group of a type of antenna (without manufacturer), the own criteria of an EUT from its initial
+    # calibration and the one port of the antenna with its specification of the factor in the editor of templates
+    group = GroupDialog(library, library.groups["antenas_log_periodica"], parent=window)
+    group.resize(940, 640)
+    group.show()
+    grab(group, out / "120_grupo_antenas.png")
+    group.close()
+    eut = EutDialog(library, library.unit("LE9701.001"), parent=window)
+    eut.resize(1000, 1000)
+    eut.show()
+    found = antenna_calibrations(library, "LE9701.001")
+    if found:
+        eut.use_calibration(*found[-1], 1.0)  # the oldest: the initial calibration, ± 1 dB
+    _scroll_to(eut.afcal_card, eut.fields_holder.parentWidget().parentWidget())
+    grab(eut, out / "121_eut_especificacion_propia.png")
+    eut.close()
+    window.show_section("procedimientos")
+    view.reload(select="antena_lpda_tam_cispr")
+    editor = view.editor
+    scroll = editor.parentWidget().parentWidget()
+    _scroll_to(editor.antenna_port, scroll)
+    grab(window, out / "122_plantilla_antena_puerto.png")
+    scroll.verticalScrollBar().setValue(0)
     record = next(r for r in library.tests() if r.template_id == "antena_lpda_tam_cispr")
     test = window._add_test_window(TestWindow(library, record=record))
     test.tabs.setCurrentWidget(test.plots)

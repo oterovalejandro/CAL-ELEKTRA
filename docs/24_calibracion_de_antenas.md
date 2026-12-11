@@ -121,9 +121,11 @@ Ejemplo (TAM, tres LPDA a 2,5 m, valores por defecto): U = 0,48 dB a 200 MHz, 0,
 
 ## 3. Catálogo
 
+- **Grupos por tipo de antena** (0.23.2): las antenas se agrupan por su tipo, no por fabricante. La categoría lleva `requiere_grupo: true`, `criterios_grupo: [tipo de antena]`, `campos_grupo: [tipo]` y `fabricante_en_grupo: false` (`Category.group_manufacturer`): el grupo da el tipo (campo `tipo` de nivel `grupo`) y no tiene fabricante (su diálogo no lo pide); el fabricante es de cada modelo. El formulario del modelo no pregunta el tipo: lo muestra en «Del grupo …» y con él decide qué datos enseña. Grupos de ejemplo `antenas_<tipo>` (`group_id_for`, nombres en `GROUP_NAMES` de `antennas/defaults.py`): `antenas_biconica`, `antenas_log_periodica`, `antenas_bocina`, `antenas_monopolo`, `antenas_cuadro` y `antenas_omnidireccional_svswr`; los EUT y las plantillas de ensayo de antenas son del grupo de su modelo.
+- **Bibliotecas de 0.23 o 0.23.1**: al cargarlas, aviso `categoria.anterior` (`antenna_category_outdated`). `python tools/migrar_antenas.py <biblioteca>` (`migrate_antenna_groups` de `catalog/migration.py`) copia la categoría del ejemplo, crea un grupo `antenas_<tipo>` por cada tipo de sus modelos, pasa el tipo de cada modelo a su grupo, pone en el grupo de su modelo los EUT y las plantillas de ensayo de antenas y copia la plantilla del certificado de 0.23.2; antes, copia cada fichero que cambia en `copia_antes_de_0.23.2/`. Un modelo sin tipo reconocido o una plantilla cuyo EUT no tiene grupo se dicen en la salida (se eligen en el programa).
 - Categoría `antena`: tipos `biconica`, `log_periodica`, `hibrida`, `bocina`, `bocina_estandar`, `dipolo`, `espiral_logaritmica`, `monopolo`, `cuadro`, `omnidireccional_svswr`; `polarizacion_circular`; `punto_referencia`; los dipolos de una LPDA (`lpda_l_min_m`, `lpda_l_max_m`, `lpda_d_min_m`, `lpda_d_max_m`, `lpda_d_referencia_m`, el elemento de demarcación y el radomo); la varilla (`longitud_varilla_m`, `radio_varilla_m`, `altura_carcasa_m`); el cuadro (`diametro_cuadro_m`, `espiras`); y, por bandas (nivel `ambos`), `ancho_haz_e_deg`, `ancho_haz_h_deg`, `centro_fase_m` (bocinas) e `incertidumbre_centro_fase_m`.
 - El formulario del modelo lleva la tabla **«Diagrama y centro de fase por bandas»** (`gui/coupler_spec.py`, perfil `ANTENNA`) y solo muestra los datos que usa su tipo (los dipolos de una LPDA, la varilla de un monopolo, el cuadro).
-- El modelo lleva la **especificación del factor de antena** del fabricante (`especificacion_factor_antena`, un `.afcal` con su tolerancia en Unc; §6) en la tarjeta «Especificación del factor de antena (fabricante)».
+- El modelo lleva la **especificación del factor de antena** del fabricante (`especificacion_factor_antena`, un `.afcal` con su tolerancia en Unc; §6) en la tarjeta «Especificación del factor de antena (fabricante)»; cada **EUT** puede tener la suya, que manda (0.23.2, §6.1).
 - Una **antena patrón** tiene en `factor_antena` (nivel equipo) el `.afcal` de su certificado (Unc = U, k = 2; §6), en la tarjeta «Factor de antena calibrado (certificado)» de su unidad. El ensayo guarda una copia (`patron/`), con la que se reevalúa.
 - Ejemplos: modelos `antena_biconica`, `antena_log_periodica` (con sus dipolos), `antena_bocina` (DRH con su centro de fase por bandas), `antena_monopolo` (1 m, 3,6 mm), `antena_cuadro` (0,6 m) y `antena_cuadro_emisor` (0,145 m, ARP958 7.3), los cinco primeros con su especificación de ejemplo en `catalogo/factores_antena/<modelo>.afcal` (±1,5 dB; el monopolo y el cuadro ±1 dB); equipos BIC-01, BIC-02 (STA, con su certificado de ejemplo `BIC-02.afcal`, datos sintéticos), LPDA-01/02, HORN-01/02 y LOOP-TX-01; EUT LE9701.001 (LPDA), LE9702.001 (bicónica), LE9703.001 (bocina), LE9704.001 (monopolo) y LE9705.001 (cuadro).
 
@@ -131,7 +133,8 @@ Ejemplo (TAM, tres LPDA a 2,5 m, valores por defecto): U = 0,48 dB a 200 MHz, 0,
 
 - Plantillas de setup: `antena_espacio_libre` (TAM, SAM, idénticas: roles `antena_tx`, `antena_aux`, recinto y soportes opcionales), `monopolo_ecsm`, `cuadro_celda_tem` y `cuadros_coaxiales` (`antena_tx` = cuadro emisor). Setups de ejemplo: `antena_lpda_far`, `antena_biconica_far`, `antena_bocina_far` (ZNB43) y `monopolo_ecsm_bf`, `cuadro_celda_tem_bf`, `cuadros_1m_bf` (E5061B).
 - Algoritmo `vna_antena`; la plantilla de ensayo lleva `antena:` (`antennas/settings.py`, `AntennaSettings`): `norma`, `metodo`, `distancia_m` (vacía: la de la norma —ARP958 1 m; CISPR: bicónicas 10 m, LPDA 2,5 m, bocinas 3 m, SAM 5 m—), `altura_m`, `polarizacion`, `campo_cercano`, `centro_fase` (`corregir`, `incertidumbre`, `omitir`; un `no` sin comillas de YAML se lee como `omitir`), `correccion_lpda`, `circular_a_lineal`, `capacidad_pf`, `divisor`, `altura_carcasa_m`, `septo_m`, `formula_cuadros`, `distancia_cuadros_m`, `unidades_b`, `tolerancia_adicional_db` (0.23.1: se suma a la tolerancia de la especificación del modelo, §6), `medidores` y `presupuesto` (vacío: el del método).
-- El editor de plantillas tiene la tarjeta **«Calibración de antena»** (`gui/antenna_settings.py`): norma y método, geometría y opciones, los tres medidores con la tabla de sus componentes y su u, y el presupuesto fila a fila («Por defecto del método» lo rellena para el tipo del EUT).
+- El editor de plantillas tiene la tarjeta **«Calibración de antena»** (`gui/antenna_settings.py`): norma y método, geometría y opciones, los tres medidores con la tabla de sus componentes y su u, el presupuesto fila a fila («Por defecto del método» lo rellena para el tipo del EUT) y la tolerancia adicional del factor.
+- Una antena tiene **un solo puerto** (0.23.2): el editor de plantillas no muestra los puertos del EUT en PR1 y PR2 sino «Puerto de la antena: RF (un solo puerto)», que va en PR2, como receptora, en las medidas en que interviene la AUC (la plantilla no guarda `puertos_eut`); el resumen del ensayo dice en qué medidas. En lugar de «Especificaciones S del modelo», el editor muestra la **especificación del factor de antena** que se aplicará (la propia del EUT o la de su modelo, sus puntos, su rango y su tolerancia, o que no hay y la antena queda «CALIBRADA»).
 - Plantillas de ejemplo: `antena_lpda_tam_cispr`, `antena_biconica_sam_cispr`, `antena_bocina_tam_cispr`, `antena_bocina_identicas_arp958`, `antena_monopolo_ecsm`, `antena_cuadro_celda_tem` y `antena_cuadro_arp958`.
 
 ## 5. El ensayo (`procedures/antenna.py`)
@@ -140,7 +143,7 @@ Ejemplo (TAM, tres LPDA a 2,5 m, valores por defecto): U = 0,48 dB a 200 MHz, 0,
 2. **Calibración** de los planos (TOSM o UOSM) y **verificación** como en un cable.
 3. **Medidas**: una petición por medida con las antenas de cada plano, la distancia, la altura y la polarización (`prompt_text`); el banco simulado da a cada antena su factor (el certificado de una STA, o un modelo de su tipo con una variación propia) y la SIL con el campo cercano y los centros de fase reales (`simulated_network`).
 4. **Incertidumbre** del VNA de cada medida (el algoritmo del laboratorio, como siempre).
-5. **Evaluación** (`evaluate_antenna`): el factor del método, la ganancia, el VSWR de la AUC y el presupuesto; con la especificación del modelo, pasa / falla del factor de la AUC (§6: `PASA` o `FALLA`, la entrada `factor_antena` de `evaluacion`). Sin especificación el veredicto es `SIN_ESPECIFICACIONES` y el certificado dice «CALIBRADA».
+5. **Evaluación** (`evaluate_antenna`): el factor del método, la ganancia, el VSWR de la AUC y el presupuesto; con la especificación de la AUC (la propia del EUT o la de su modelo), pasa / falla de su factor (§6: `PASA` o `FALLA`, la entrada `factor_antena` de `evaluacion`). Sin especificación el veredicto es `SIN_ESPECIFICACIONES` y el certificado dice «CALIBRADA».
 6. **Exportación**: un .s2p por medida (`…_par_2-1.s2p`, `…_sta.s2p`, `…_directa.s2p`…), `…_factor_antena.afcal` (el factor de la AUC con U, k = 2; §6), `…_factor_antena.csv` (el factor de cada antena, U, ganancia y VSWR) y `…_presupuesto.csv` (u_i de cada fila en cada frecuencia, u_c y U). El registro guarda `antena`: los ajustes y el presupuesto usados, las antenas, la copia del certificado de la STA, la de la especificación (`especificaciones/`) y los resultados.
 
 - Al cargar las **condiciones ambientales** se recalcula la incertidumbre del VNA y, con ella, el factor, el presupuesto y el `.afcal` (`refresh_antenna_results`); `antenna_results_from_record` los reconstruye desde los ficheros del ensayo (con la copia de la especificación, no con la del catálogo, que puede haber cambiado).
@@ -150,9 +153,9 @@ Ejemplo (TAM, tres LPDA a 2,5 m, valores por defecto): U = 0,48 dB a 200 MHz, 0,
 
 ![La pestaña «Tabla»: el factor a las frecuencias del certificado con el declarado y los límites, y el presupuesto a tres frecuencias](capturas/v23/116_antena_tablas.png)
 
-- **Certificado** (`procedures/antenna_report.py`, `informes/certificado_antena.docx`, creado con `tools/plantilla_certificado_antena.py` desde el del atenuador): requisitos, «Método de calibración» (texto del método, norma, geometría, antenas del laboratorio, antena ficticia o celda, medidores con su u), «Criterios de aceptación» (§6), condiciones, comentarios, figuras del factor (con los límites), la ganancia y el VSWR, la tabla del factor y la del presupuesto, y el resultado final.
+- **Certificado** (`procedures/antenna_report.py`, `informes/certificado_antena.docx`, creado con `tools/plantilla_certificado_antena.py` desde el del atenuador): requisitos, «Método de calibración» (texto del método, norma, geometría, antenas del laboratorio, antena ficticia o celda, medidores con su u), «Criterios de aceptación» (§6), condiciones, comentarios, figuras del factor (con los límites), la ganancia y el VSWR, la tabla del factor y el resultado final. **Sin el presupuesto de incertidumbre** (0.23.2): queda en el registro primario (`antena.resultados.presupuesto`, `…_presupuesto.csv`) y en la pestaña «Tabla» del programa; un comentario dice que la U sale del presupuesto del método con los medidores llevados a dB.
 
-## 6. Ficheros `.afcal` y especificación del fabricante (0.23.1)
+## 6. Ficheros `.afcal` y especificación del factor de antena (0.23.1 y 0.23.2)
 
 **Formato** (`antennas/data.py`): un CSV separado por tabuladores con tres columnas y su cabecera:
 
@@ -171,6 +174,7 @@ Freq(Hz)	AF(dB)	Unc(dB)
 | Fichero | Campo | Unc | Formulario |
 |---|---|---|---|
 | `catalogo/factores_antena/<modelo>.afcal` | `especificacion_factor_antena` del modelo | tolerancia ± del fabricante | «Especificación del factor de antena (fabricante)» del modelo |
+| `servicios/<LE>/especificacion_factor_antena.afcal` | `especificacion_factor_antena` del EUT (0.23.2) | tolerancia ± de sus criterios propios | «Especificación del factor de antena (criterios de aceptación)» del EUT |
 | `catalogo/factores_antena/<equipo>.afcal` | `factor_antena` de la unidad | U (k = 2) de su certificado | «Factor de antena calibrado (certificado)» de la unidad |
 | `<ensayo>/<stem>_factor_antena.afcal` | resultado del ensayo | U (k = 2) = 2·u_c | — |
 
@@ -178,9 +182,20 @@ Freq(Hz)	AF(dB)	Unc(dB)
 
 ![El factor de antena calibrado de la antena patrón BIC-02 en su unidad: la tabla con U (k = 2) y su gráfica](capturas/v23/119_sta_factor_calibrado.png)
 
-**Formulario** (`gui/antenna_factor.py`, `AntennaFactorEditor`): una tabla Frecuencia | AF | Unc (la frecuencia como «30 MHz» o en Hz, con `FrequencyDelegate`), «Añadir fila», «Quitar filas», «Importar .afcal…», «Exportar .afcal…», pegar filas de una hoja de cálculo (Ctrl+V, con o sin cabecera), el estado (puntos, rango, extremos o el error de la fila) y la gráfica AF ± Unc. Al guardar, el diálogo escribe la tabla en `catalogo/factores_antena/<modelo o equipo>.afcal` y pone su ruta en el campo, que no se muestra como texto; sin filas, el campo se quita. El factor de un cuadro se muestra en dB(S/m).
+**Formulario** (`gui/antenna_factor.py`, `AntennaFactorEditor`): una tabla Frecuencia | AF | Unc (la frecuencia como «30 MHz» o en Hz, con `FrequencyDelegate`), «Añadir fila», «Quitar filas», «Tolerancia común…» (la misma tolerancia en todas las filas), «Importar .afcal…», «Exportar .afcal…», pegar filas de una hoja de cálculo (Ctrl+V, con o sin cabecera), el «Origen» de la especificación (`referencia_especificacion_factor`: lo escribe el certificado), el estado (puntos, rango, extremos o el error de la fila) y la gráfica AF ± Unc. Al guardar, el diálogo escribe la tabla en `catalogo/factores_antena/<modelo o equipo>.afcal` y pone su ruta en el campo, que no se muestra como texto; sin filas, el campo se quita. El factor de un cuadro se muestra en dB(S/m).
 
-**Criterio** (`procedures/antenna_spec.py`): con la especificación del modelo de la AUC y la tolerancia adicional t_A de la plantilla de ensayo, en cada frecuencia del ensayo dentro del fichero
+### 6.1 La especificación propia de un EUT (0.23.2)
+
+A veces el criterio de aceptación es la **calibración inicial** de la antena, no la hoja del fabricante. Cada EUT puede tener su propia especificación del factor de antena (`especificacion_factor_antena` es de nivel `ambos`), que **manda sobre la del modelo**:
+
+- El diálogo del EUT (Servicios) tiene la tarjeta **«Especificación del factor de antena (criterios de aceptación)»**: dice qué especificación se usa sin una propia (la del modelo, o ninguna), la tabla y el «Origen», y el botón **«Desde una calibración del EUT…»**: elige uno de sus ensayos de antena con su `.afcal` (`antenna_calibrations`; por defecto el más antiguo, la calibración inicial) y una tolerancia común: el factor medido pasa a ser el de referencia (`spec_from_calibration`) y el origen, «Calibración del dd/mm/aaaa (LE…_AAAA_MM)» (`calibration_reference`). Después se puede cambiar fila a fila.
+- Al guardar, la tabla va a `servicios/<LE>/especificacion_factor_antena.afcal` (`eut_spec_reference`) y su ruta y su origen al `eut.yaml`; vaciarla quita el campo y vuelve a usarse la del modelo.
+- `resolve_spec` sabe de dónde viene cada una (`origin`: `eut`, `equipo`, `modelo` o `grupo`; `owner`, `reference`): con la propia, el certificado dice «Respecto al factor de antena de referencia del EUT «LE…» y su tolerancia:», «Factor de antena de referencia del EUT «LE…» (Calibración del …) de … a …» y «Tolerancia: ± … dB», la columna de la tabla es «Factor de referencia» y la leyenda de la figura «Reference AF». El registro guarda `origen`, `propietario` y `referencia` con la copia (`spec_from_record`).
+- Al recalcular con las condiciones ambientales solo se reescribe el `.afcal` del resultado (`result_afcal_name`: en la carpeta del ensayo), no la copia de la especificación (`especificaciones/especificacion_factor_antena.afcal` también acaba en `_factor_antena.afcal`).
+
+### 6.2 El criterio
+
+**Criterio** (`procedures/antenna_spec.py`): con la especificación de la AUC (la suya o la de su modelo) y la tolerancia adicional t_A de la plantilla de ensayo, en cada frecuencia del ensayo dentro del fichero
 
 ```
 AF_esp(f) − T(f) − t_A  ≤  AF(f)  ≤  AF_esp(f) + T(f) + t_A
@@ -191,9 +206,9 @@ AF_esp(f) − T(f) − t_A  ≤  AF(f)  ≤  AF_esp(f) + T(f) + t_A
 - La especificación de un cuadro está en dB(S/m); con una plantilla en dB(pT/µV) se convierte (+1,98 dB).
 - El ensayo guarda la especificación usada (`especificaciones/<modelo>.afcal`; `antena.especificacion`: fichero, modelo, unidad, tolerancia adicional, puntos, rango y tolerancias) y reevalúa con esa copia.
 
-**Certificado**: «Criterios de aceptación» tras «Método de calibración» (el modelo, los puntos y el rango declarados, la tolerancia, la adicional y los límites); la tabla del factor añade «Factor declarado» y «Límites» (`{%p if especificacion %}`; sin especificación, la tabla de 0.23); la figura del factor, el factor declarado (gris, discontinuo) y los límites («Limit»); un comentario por la tolerancia adicional y el de la incertidumbre; «Resultado final: PASA / FALLA» (sin especificación, «CALIBRADA»).
+**Certificado**: «Criterios de aceptación» tras «Método de calibración» (de dónde sale —el fabricante y su modelo o el EUT y su origen—, los puntos y el rango, la tolerancia, la adicional y los límites); la tabla del factor añade «Factor declarado» o «Factor de referencia» (`{{ columna_especificacion }}`) y «Límites» (`{%p if especificacion %}`; sin especificación, la tabla de 0.23); la figura del factor, el factor declarado (gris, discontinuo) y los límites («Limit»); un comentario por la tolerancia adicional y el de la incertidumbre; «Resultado final: PASA / FALLA» (sin especificación, «CALIBRADA»).
 
-## 7. Comprobaciones (`tests/test_antennas.py`, `tests/test_antenna_calibration.py`, `tests/test_antenna_factor_files.py`)
+## 7. Comprobaciones (`tests/test_antennas.py`, `tests/test_antenna_calibration.py`, `tests/test_antenna_factor_files.py`, `tests/test_antenna_groups_eut.py`)
 
 - Constantes: 20·lg 39,8 y 29,77; 9,73 = √(4π·η0/Z0).
 - ARP958 D.2: el factor de 1 m sin el campo cercano queda bajo 7,2 dB a 20 MHz y 3,4 dB a 30 MHz.
@@ -202,6 +217,8 @@ AF_esp(f) − T(f) − t_A  ≤  AF(f)  ≤  AF_esp(f) + T(f) + t_A
 - CISPR 16-1-6: monopolo de 1 m (h_e = 0,5 m, L_h = −6 dB(m), C_a = 12 pF), carcasa de 0,1 m (0,8 dB), G.7 (2,0 dB) y G.10 (0,34 dB); ec. 55 a 57 de la LPDA; ec. 58 (recupera d_x); 0,01 m a 2,5 m y 3 m; 1° en una DRH de θ_3 = 10° (0,05 dB); 2° de polarización por antena (0,02 dB); pesos √3/2 del TAM y 1 del SAM; la media cuadrática frente a Monte Carlo.
 - En el banco simulado cada método recupera el factor de sus antenas (TAM y SAM con 0,1 dB, la ondulación del emplazamiento simulado), la importación da lo mismo y el recálculo con las condiciones ambientales actualiza U.
 - `.afcal`: escritura y lectura idénticas, lectura tolerante y errores; límites, puntos fuera del fichero, PASA / FALLA con y sin la tolerancia adicional, el comentario de la incertidumbre y la conversión de un cuadro a dB(pT/µV); el ensayo guarda su copia y la usa aunque cambie la del catálogo; el certificado con y sin especificación; los formularios del modelo y de la unidad escriben su `.afcal`.
+
+- 0.23.2: los modelos, los EUT y las plantillas de antenas en el grupo de su tipo; el diálogo del grupo sin fabricante y el del modelo sin el tipo; la especificación propia del EUT desde su calibración inicial (que manda, se puede quitar y no se reescribe al recalcular) y el certificado con ella; el editor de plantillas con un puerto y la especificación del factor; el certificado sin el presupuesto; la migración de una biblioteca de 0.23.1.
 
 ## 8. Pendiente
 
