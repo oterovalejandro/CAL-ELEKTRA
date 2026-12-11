@@ -94,6 +94,7 @@ class Category(CatalogItem):
     group_required: bool = Field(default=False, alias="requiere_grupo")  # every model is of a group
     group_criteria: StrList = Field(default_factory=list, alias="criterios_grupo")  # what its groups go by (empty: any)
     group_fields: list[str] | None = Field(default=None, alias="campos_grupo")  # the fields its groups give (None: those allowed)
+    group_manufacturer: bool = Field(default=True, alias="fabricante_en_grupo")  # its groups have a manufacturer (antennas: no, 0.23.2)
     obsolete_fields: StrList = Field(default_factory=list, alias="campos_obsoletos")  # read and dropped
     ports: list[PortDef] | PortTemplate = Field(default_factory=list, alias="puertos")
     fields: dict[str, FieldSpec] = Field(default_factory=dict, validation_alias=AliasChoices("campos", "fields"), serialization_alias="campos")

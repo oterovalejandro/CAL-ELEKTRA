@@ -1,10 +1,12 @@
 """The form of an antenna factor (0.23.1): a table Frecuencia | AF | Unc that reads and writes ``.afcal`` files
 (``antennas/data.py``: a CSV separated by tabs with Freq(Hz), AF(dB) and Unc(dB)).
 
-Two uses: the specification of the manufacturer in the model of an antenna (``especificacion_factor_antena``: Unc is
-the tolerance ±, the criteria of acceptance of its calibrations) and the calibrated factor of a standard antenna in
-its unit (``factor_antena``: Unc is the expanded uncertainty U with k = 2 of its certificate). The dialogs save the
-table in ``catalogo/factores_antena/<modelo o equipo>.afcal`` (``save_afcal``).
+Two uses: the specification of the criteria (``especificacion_factor_antena``: Unc is the tolerance ±), that of the
+manufacturer in the model of an antenna or (0.23.2) an own one of an EUT, for example the factor of its initial
+calibration with a tolerance, with where it comes from (``referencia_especificacion_factor``, the field «Origen»);
+and the calibrated factor of a standard antenna in its unit (``factor_antena``: Unc is the expanded uncertainty U with
+k = 2 of its certificate). The dialogs save the table in ``catalogo/factores_antena/<modelo o equipo>.afcal`` or, an
+EUT, in ``servicios/<LE>/especificacion_factor_antena.afcal`` (``save_afcal``).
 
 The frequency column accepts «30 MHz» or a number in Hz (k, M, G complete the unit, ``FrequencyDelegate``); rows can
 be pasted from a spreadsheet or a .afcal (Ctrl+V: columns separated by tabs, «;» or «,», with or without the header).
@@ -21,9 +23,12 @@ from PySide6.QtGui import QGuiApplication, QKeySequence
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QFileDialog,
+    QFormLayout,
     QHBoxLayout,
     QHeaderView,
+    QInputDialog,
     QLabel,
+    QLineEdit,
     QMessageBox,
     QPushButton,
     QTableWidget,
@@ -59,8 +64,9 @@ NOTES = {
     SPECIFICATION: (
         "El factor de antena que declara el fabricante y su tolerancia: los criterios de aceptación al calibrar una antena de "
         "este modelo (el factor medido debe quedar dentro de AF ± tolerancia, más la tolerancia adicional de la plantilla de "
-        "ensayo). Entre los puntos se interpola linealmente; fuera de ellos no se evalúa. Se guarda como fichero .afcal "
-        "(Freq(Hz), AF(dB) y Unc(dB) separados por tabuladores); se puede importar un .afcal o pegar filas de una hoja de cálculo."
+        "ensayo); un EUT puede tener los suyos, que mandan. Entre los puntos se interpola linealmente; fuera de ellos no se "
+        "evalúa. Se guarda como fichero .afcal (Freq(Hz), AF(dB) y Unc(dB) separados por tabuladores); se puede importar un "
+        ".afcal o pegar filas de una hoja de cálculo."
     ),
     CALIBRATED: (
         "El factor de antena de su certificado con su incertidumbre expandida (k = 2): el de una antena patrón (STA) del método "
@@ -89,17 +95,27 @@ class AntennaFactorEditor(QWidget):
 
     changed = Signal()
 
-    def __init__(self, mode: str = SPECIFICATION, unit: str = "dB(1/m)", parent: QWidget | None = None):
+    def __init__(self, mode: str = SPECIFICATION, unit: str = "dB(1/m)", parent: QWidget | None = None, note: str | None = None):
         super().__init__(parent)
         self.mode = mode
         self.unit = unit
         self._loading = False
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        self.note = QLabel(NOTES[mode])
+        self.note = QLabel(note or NOTES[mode])
         self.note.setObjectName("pageSubtitle")
         self.note.setWordWrap(True)
         layout.addWidget(self.note)
+        self.origin = QLineEdit()  # where the criteria come from (0.23.2): the certificate writes it
+        self.origin.setPlaceholderText("p. ej. hoja de datos del fabricante, rev. B; o la calibración inicial (LE9701.001_2025_03)")
+        self.origin.setToolTip("De dónde sale la especificación: el certificado lo escribe en los criterios de aceptación")
+        self.origin.textEdited.connect(lambda _text: self.changed.emit())
+        origin_form = QFormLayout()
+        origin_form.addRow("Origen", self.origin)
+        if mode == SPECIFICATION:
+            layout.addLayout(origin_form)
+        else:
+            self.origin.hide()
         buttons = QHBoxLayout()
         self.add_button = QPushButton(icon("nuevo", style.PRIMARY.name()), "Añadir fila")
         self.add_button.clicked.connect(lambda: self.add_row())
@@ -110,7 +126,11 @@ class AntennaFactorEditor(QWidget):
         self.import_button.clicked.connect(lambda: self.import_file())
         self.export_button = QPushButton(icon("exportar", style.PRIMARY.name()), "Exportar .afcal…")
         self.export_button.clicked.connect(lambda: self.export_file())
-        for button in (self.add_button, self.remove_button):
+        self.common_button = QPushButton(icon("editar", style.PRIMARY.name()), "Tolerancia común…")
+        self.common_button.setToolTip("La misma tolerancia ± en todas las filas (p. ej. tras importar el factor de una calibración)")
+        self.common_button.clicked.connect(self._ask_common_unc)
+        self.common_button.setVisible(mode == SPECIFICATION)
+        for button in (self.add_button, self.remove_button, self.common_button):
             buttons.addWidget(button)
         buttons.addStretch(1)
         buttons.addWidget(self.import_button)
@@ -156,6 +176,31 @@ class AntennaFactorEditor(QWidget):
                 self.add_row(_frequency(float(f)), _cell(float(af)), _cell(float(unc)))
         self._loading = False
         self._refresh()
+
+    def load_values(self, frequencies, factor_db, unc_db) -> None:
+        """The table with these points (Hz, dB, dB)."""
+        self.set_rows([(_frequency(float(f)), _cell(float(a)), _cell(float(u))) for f, a, u in zip(frequencies, factor_db, unc_db)])
+
+    def set_common_unc(self, value: float) -> None:
+        """The same Unc (the tolerance ±) in every row."""
+        self._loading = True
+        for row in range(self.table.rowCount()):
+            self.table.setItem(row, 2, QTableWidgetItem(_cell(float(value))))
+        self._loading = False
+        self._refresh()
+        self.changed.emit()
+
+    def _ask_common_unc(self) -> None:
+        value, ok = QInputDialog.getDouble(self, "Tolerancia común", "Tolerancia ± (dB) de todas las filas:", 1.0, 0.0, 100.0, 2)
+        if ok:
+            self.set_common_unc(value)
+
+    def reference(self) -> str | None:
+        """The text of «Origen» (None if it is empty)."""
+        return self.origin.text().strip() or None
+
+    def set_reference(self, text: str | None) -> None:
+        self.origin.setText(str(text or ""))
 
     def set_rows(self, rows: list[tuple[str, str, str]]) -> None:
         """The table with these rows (texts as typed)."""

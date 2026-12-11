@@ -1,12 +1,13 @@
 # Antena (0.23: calibración de antenas, docs/24_calibracion_de_antenas.md).
 #
 # Cada dato en su sitio:
-#   - modelo: el tipo, el rango, las polarizaciones, el conector y lo que usa el presupuesto de incertidumbre: el
+#   - grupo (0.23.2): el tipo de antena; las antenas se agrupan por tipo y el grupo no tiene fabricante;
+#   - modelo: el fabricante, el rango, las polarizaciones, el conector y lo que usa el presupuesto de incertidumbre: el
 #     punto de referencia, la geometría de los dipolos de una LPDA o una híbrida (centro de fase, CISPR 16-1-6 7.5.2),
 #     las dimensiones de una varilla (ECSM) o de un cuadro, y por bandas (la tabla de la tarjeta «Diagrama y centro
 #     de fase») los anchos de haz a −3 dB de los planos E y H y el centro de fase de una bocina detrás de su apertura;
 #   - la especificación del factor de antena del fabricante (un .afcal con su tolerancia en Unc): los criterios de
-#     aceptación (0.23.1);
+#     aceptación (0.23.1); un EUT puede tener la suya, que manda (0.23.2: p. ej. respecto a su calibración inicial);
 #   - cada antena (unidad del inventario o EUT) puede tener sus propios valores por bandas y, si es una antena
 #     patrón (la STA del SAM), su factor de antena calibrado (un .afcal con su U, k = 2: su certificado).
 # Sin anchos de haz se usan los típicos de su tipo (antennas/defaults.py).
@@ -16,6 +17,10 @@ nombre: Antena
 clase: pasivo
 rf: true
 requiere_calibracion: true
+requiere_grupo: true             # 0.23.2: toda antena va en el grupo de su tipo
+criterios_grupo: [tipo de antena]
+campos_grupo: [tipo]             # el grupo da el tipo; el fabricante es de cada modelo
+fabricante_en_grupo: false
 puertos:
   - { nombre: RF, conector: conector }
 campos:
@@ -24,9 +29,10 @@ campos:
     etiqueta: Tipo de antena
     tipo: opcion
     opciones: [biconica, log_periodica, hibrida, bocina, bocina_estandar, dipolo, espiral_logaritmica, monopolo, cuadro, omnidireccional_svswr]
-    nivel: modelo
+    nivel: grupo
     obligatorio: true
-    grupo: RF
+    grupo: Identificación
+    descripcion: El de su grupo (las antenas se agrupan por tipo); lo usan los métodos, el presupuesto y los anchos de haz típicos.
   polarizaciones: { etiqueta: Polarizaciones, tipo: multiopcion, opciones: [H, V], nivel: modelo, por_defecto: [H, V], grupo: RF }
   polarizacion_circular:
     etiqueta: Polarización circular
@@ -130,12 +136,22 @@ campos:
   especificacion_factor_antena:
     etiqueta: Especificación del factor de antena (.afcal)
     tipo: texto
-    nivel: modelo
+    nivel: ambos
     grupo: Especificación
     descripcion: >-
-      El factor de antena que declara el fabricante, con su tolerancia ± en la columna Unc: los criterios de
-      aceptación de la calibración (con la tolerancia adicional de la plantilla de ensayo). Se edita en la tarjeta
-      «Especificación del factor de antena» y se guarda en catalogo/factores_antena/<modelo>.afcal.
+      El factor de antena de los criterios de aceptación, con su tolerancia ± en la columna Unc (con la tolerancia
+      adicional de la plantilla de ensayo): el que declara el fabricante en el modelo
+      (catalogo/factores_antena/<modelo>.afcal) o uno propio del EUT, que manda (0.23.2: p. ej. el factor de su
+      calibración inicial con una tolerancia; servicios/<LE>/especificacion_factor_antena.afcal). Se edita en la
+      tarjeta «Especificación del factor de antena» del modelo o del EUT.
+  referencia_especificacion_factor:
+    etiqueta: Origen de la especificación del factor
+    tipo: texto
+    nivel: ambos
+    grupo: Especificación
+    descripcion: >-
+      De dónde sale la especificación (el certificado lo escribe en los criterios): la hoja de datos del fabricante,
+      o la calibración inicial del EUT («calibración del 10/03/2025 (LE9701.001_2025_03)»).
   factor_antena:
     etiqueta: Factor de antena calibrado (.afcal)
     tipo: texto

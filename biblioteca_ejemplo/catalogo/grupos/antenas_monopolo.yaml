@@ -1,0 +1,10 @@
+# Monopolos (varilla): las antenas se agrupan por su tipo (0.23.2, docs/24); el fabricante es de cada modelo.
+formato: calelektra/grupo@0.3
+id: antenas_monopolo
+nombre: Monopolos (varilla)
+categoria: antena
+criterio: tipo de antena
+descripcion: >-
+  Monopolos de varilla activos o pasivos, de 9 kHz a 30 MHz: se calibran por el ECSM.
+campos:
+  tipo: monopolo

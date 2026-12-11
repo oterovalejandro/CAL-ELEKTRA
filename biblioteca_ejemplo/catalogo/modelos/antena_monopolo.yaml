@@ -3,11 +3,11 @@
 formato: calelektra/modelo@0.3
 id: antena_monopolo
 categoria: antena
+grupo: antenas_monopolo
 fabricante: Genérico
 modelo: Monopolo activo 1 m
 campos:
   rango_frecuencia: [9 kHz, 30 MHz]
-  tipo: monopolo
   polarizaciones: [V]
   conector: { familia: N, genero: hembra }
   punto_referencia: Base de la varilla

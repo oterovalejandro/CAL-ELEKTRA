@@ -186,9 +186,8 @@ def test_the_certificate(library):
     tables = Document(str(path)).tables
     factor = next(table for table in tables if table.rows[0].cells[0].text == "Frecuencia" and "Factor de antena" in table.rows[0].cells[1].text)
     assert len(factor.rows) == 1 + len(antenna_tables(library, record).nominal)  # 21 frequencies of 2 digits, without repeats
-    budget = next(table for table in tables if table.rows[0].cells[0].text == "Fuente de incertidumbre")
-    assert any("Distancia" in row.cells[0].text for row in budget.rows)
-    assert "Incertidumbre expandida U (k = 2)" in budget.rows[-1].cells[0].text
+    assert not any(table.rows[0].cells[0].text == "Fuente de incertidumbre" for table in tables)  # 0.23.2: no budget
+    assert "tabla de presupuesto" not in text and "presupuesto de incertidumbre del método (en el registro primario)" in text
     assert set(certificate.figure_titles) == {"factor", "ganancia", "vswr"}
 
 

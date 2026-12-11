@@ -7,6 +7,7 @@ estado: borrador
 descripcion: >
   El cuadro emisor de 0,145 m coaxial con el cuadro a calibrar a 1 m: campo promediado en el cuadro receptor (ec. 12) y AF = 20·lg(H/V) (ec. 13) en dB(S/m).
 algoritmo: vna_antena
+grupo: antenas_cuadro
 hardware_setup: cuadros_1m_bf
 eut: LE9705.001
 antena:

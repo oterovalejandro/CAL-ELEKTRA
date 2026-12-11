@@ -202,6 +202,7 @@ class Library:
         self._apply_category_changes()
         self._check_coupler_category()
         self._check_probe_category()
+        self._check_antenna_category()
         self._cross_check()
 
     def _check_coupler_category(self) -> None:
@@ -241,6 +242,21 @@ class Library:
                 "categoria.anterior",
                 f"La categoría «{category.name}» de la biblioteca es antigua: {why}. Actualícela con "
                 "«python tools/migrar_acopladores.py <biblioteca>» (docs/20 §9).",
+                category.source_path,
+            )
+
+    def _check_antenna_category(self) -> None:
+        """A category ``antena`` of before 0.23.2 (its models not grouped by type): how to bring it up to date."""
+        from calelektra.catalog.migration import antenna_category_outdated
+
+        category = self.categories.get("antena")
+        why = antenna_category_outdated(category)
+        if why:
+            self._issue(
+                Severity.WARNING,
+                "categoria.anterior",
+                f"La categoría «{category.name}» de la biblioteca es antigua: {why}. Actualícela con "
+                "«python tools/migrar_antenas.py <biblioteca>» (docs/24 §3).",
                 category.source_path,
             )
 

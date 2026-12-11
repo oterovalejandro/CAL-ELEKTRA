@@ -670,3 +670,125 @@ def _probe_fields_0_22(fields: dict[str, Any], obsolete: set[str]) -> list[str]:
     if gone:
         changes.append(f"sin {', '.join(gone)} (fuera de la hoja de datos)")
     return changes
+
+
+# ── antennas grouped by type (0.23.2) ───────────────────────────────────────
+ANTENNA_UPDATE_BACKUP = "copia_antes_de_0.23.2"
+ANTENNA_REPORT = "informes/certificado_antena.docx"
+ANTENNA_REPORT_MARKER = "columna_especificacion"  # the template of 0.23.2: the column of the criteria, without the budget
+
+
+def antenna_category_outdated(category: Any) -> str | None:
+    """Why the category ``antena`` of a library is older than the program (None if it is current)."""
+    if category is None:
+        return None
+    if not getattr(category, "group_required", False) or "tipo" not in (getattr(category, "group_fields", None) or []):
+        return "sus modelos no se agrupan por tipo de antena (es anterior a 0.23.2)"
+    return None
+
+
+def migrate_antenna_groups(root: str | Path, example: str | Path | None = None) -> list[str]:
+    """Bring the antennas of a library of 0.23 or 0.23.1 to 0.23.2 (``docs/24`` §3): the category «antena» of the
+    example (grouped by type, without the manufacturer in the group), a group per type of antenna of its models
+    («antenas_<tipo>»), each model in the group of its type (its type goes to the group), the EUT and the test templates
+    of antennas in the group of their model and the template of the certificate of the example (without the budget).
+    What it changes is copied before to ``copia_antes_de_0.23.2/``; nothing twice."""
+    from calelektra.antennas.defaults import ANTENNA_TYPES, GROUP_NAMES, group_id_for
+
+    root = Path(root)
+    if example is None:
+        from calelektra.gui.app import EXAMPLE_LIBRARY
+
+        example = EXAMPLE_LIBRARY
+    example = Path(example)
+    done: list[str] = []
+
+    def update(path: Path) -> None:  # a file of before 0.23.2, before changing it
+        target = root / ANTENNA_UPDATE_BACKUP / path.relative_to(root)
+        if not target.exists():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(path, target)
+
+    category = root / "catalogo" / "categorias" / "antena.yaml"
+    source = example / "catalogo" / "categorias" / "antena.yaml"
+    if not category.is_file():
+        category.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, category)
+        done.append(f"{category.relative_to(root)}: categoría «Antena» de 0.23.2")
+    else:
+        data = _load(category)
+        if not data.get("requiere_grupo") or "tipo" not in (data.get("campos_grupo") or []):
+            update(category)
+            shutil.copy2(source, category)
+            done.append(f"{category.relative_to(root)}: categoría «Antena» de 0.23.2 (agrupada por tipo de antena, el grupo sin fabricante)")
+    groups_folder = root / "catalogo" / "grupos"
+    group_kinds = {path.stem: (_load(path).get("campos") or {}).get("tipo") for path in groups_folder.glob("*.yaml") if _load(path).get("categoria") == "antena"}
+    model_groups: dict[str, str] = {}
+    for path in sorted((root / "catalogo" / "modelos").glob("*.yaml")):
+        data = _load(path)
+        if data.get("categoria") != "antena" or not data.get("id"):
+            continue
+        if data.get("grupo"):
+            model_groups[str(data["id"])] = str(data["grupo"])
+            continue
+        fields = data.get("campos") if isinstance(data.get("campos"), dict) else {}
+        kind = fields.get("tipo")
+        if kind not in ANTENNA_TYPES:
+            done.append(f"{path.relative_to(root)}: sin tipo de antena reconocido; elija su grupo en el catálogo")
+            continue
+        group_id = group_id_for(kind)
+        if group_id not in group_kinds:
+            group_path = groups_folder / f"{group_id}.yaml"
+            group_path.parent.mkdir(parents=True, exist_ok=True)
+            group = {
+                "formato": "calelektra/grupo@0.3",
+                "id": group_id,
+                "nombre": GROUP_NAMES.get(kind, ANTENNA_TYPES[kind]),
+                "categoria": "antena",
+                "criterio": "tipo de antena",
+                "campos": {"tipo": kind},
+            }
+            dump_yaml(group, group_path, header="Creado en la migración a 0.23.2: las antenas se agrupan por su tipo")
+            group_kinds[group_id] = kind
+            done.append(f"{group_path.relative_to(root)}: grupo «{group['nombre']}»")
+        update(path)
+        fields.pop("tipo", None)
+        data["grupo"] = group_id
+        dump_yaml(data, path, header="Migrado a 0.23.2: las antenas se agrupan por su tipo (el grupo lo da)")
+        model_groups[str(data["id"])] = group_id
+        done.append(f"{path.relative_to(root)}: en el grupo «{group_id}»")
+    eut_groups: dict[str, str] = {}
+    for path in sorted((root / "servicios").glob("*/eut.yaml")):
+        data = _load(path)
+        model = str(data.get("modelo_catalogo") or "")
+        if model not in model_groups:
+            continue
+        reference = str(data.get("referencia") or path.parent.name)
+        if data.get("grupo"):
+            eut_groups[reference] = str(data["grupo"])
+            continue
+        update(path)
+        data["grupo"] = model_groups[model]
+        dump_yaml(data, path, header="Migrado a 0.23.2: el EUT en el grupo de su tipo de antena")
+        eut_groups[reference] = model_groups[model]
+        done.append(f"{path.relative_to(root)}: en el grupo «{model_groups[model]}»")
+    for path in sorted((root / "procedimientos").glob("*.yaml")):
+        data = _load(path)
+        if data.get("algoritmo") != "vna_antena" or data.get("grupo"):
+            continue
+        group_id = eut_groups.get(str(data.get("eut") or ""))
+        if group_id is None:
+            done.append(f"{path.relative_to(root)}: sin grupo (su EUT no tiene); elíjalo en el editor de plantillas")
+            continue
+        update(path)
+        data["grupo"] = group_id
+        dump_yaml(data, path, header="Migrado a 0.23.2: la plantilla de ensayo, del grupo del tipo de su antena")
+        done.append(f"{path.relative_to(root)}: del grupo «{group_id}»")
+    report = root / ANTENNA_REPORT
+    if (example / ANTENNA_REPORT).is_file() and (not report.is_file() or not _docx_contains(report, ANTENNA_REPORT_MARKER)):
+        if report.is_file():
+            update(report)
+        report.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(example / ANTENNA_REPORT, report)
+        done.append(f"{report.relative_to(root)}: plantilla del certificado de 0.23.2 (criterios del EUT o del modelo, sin el presupuesto)")
+    return done

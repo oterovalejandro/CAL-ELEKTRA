@@ -17,8 +17,8 @@ título y la línea de debajo), quita la tabla del desfase de grupo y escribe ``
 * la tabla del factor de antena: frecuencia, factor ({{ unidad }}), incertidumbre expandida, factor declarado,
   límites, ganancia y VSWR; sin especificación (``{%p if especificacion %}`` … ``{%p else %}`` … ``{%p endif %}``,
   un solo título y un solo número), la misma tabla sin las columnas del factor declarado y los límites;
-* la tabla del presupuesto de incertidumbre: cada fuente, dónde actúa, su entrada, su coeficiente y su
-  contribución a tres frecuencias (``fp.f1``…), con u_c y U al final;
+* sin la tabla del presupuesto de incertidumbre (0.23.2: queda en el registro del ensayo, su CSV y la pestaña
+  «Tabla» del programa; la del atenuador «Rev» se quita con su título);
 * el resultado final: PASA / FALLA con especificación, «CALIBRADA» sin ella (lo decide el programa).
 """
 
@@ -39,7 +39,7 @@ FACTOR_HEADERS = [
     "Frecuencia",
     "Factor de antena ({{ unidad }})",
     "Incertidumbre expandida (dB)",
-    "Factor declarado ({{ unidad }})",
+    "{{ columna_especificacion }} ({{ unidad }})",
     "Límites ({{ unidad }})",
     "Ganancia realizada (dBi)",
     "VSWR",
@@ -47,11 +47,7 @@ FACTOR_HEADERS = [
 FACTOR_CELLS = ["{{ r.f }}", "{{ r.af }}", "{{ r.u }}", "{{ r.esp }}", "{{ r.lim }}", "{{ r.g }}", "{{ r.vswr }}"]
 FACTOR_WIDTHS = [14, 14, 14, 14, 19, 14, 11]
 WITHOUT_SPECIFICATION = [0, 1, 2, 5, 6]  # frecuencia, factor, U, ganancia y VSWR
-BUDGET_HEADERS = ["Fuente de incertidumbre", "Actúa en", "Entrada", "Coef.", "u_i (dB) a {{ fp.f1 }}", "u_i (dB) a {{ fp.f2 }}", "u_i (dB) a {{ fp.f3 }}"]
-BUDGET_CELLS = ["{{ r.fuente }}", "{{ r.actua }}", "{{ r.entrada }}", "{{ r.c }}", "{{ r.u1 }}", "{{ r.u2 }}", "{{ r.u3 }}"]
-BUDGET_WIDTHS = [25, 13, 25, 7, 10, 10, 10]
 FACTOR_TITLE = "Factor de antena de la antena calibrada"
-BUDGET_TITLE = "Presupuesto de incertidumbre del factor de antena"
 
 
 def _requirements(document) -> None:
@@ -94,29 +90,29 @@ def _caption_title(paragraph, title: str) -> None:
     runs[-1].text = "."
 
 
+def _without_budget(document) -> None:
+    """The second table of the attenuator (Rev) and its caption go: the certificate has no budget (0.23.2)."""
+    caption = next(p for p in document.paragraphs if "Resultado de la calibración Rev" in p.text)
+    table = document.tables[3]
+    caption._p.getparent().remove(caption._p)
+    table._tbl.getparent().remove(table._tbl)
+
+
 def build(library: Path) -> Path:
     document = Document(str(library / "informes" / "certificado_atenuador.docx"))
     _without_delay(document)
+    _without_budget(document)
     _requirements(document)
     _method_and_criteria(document)
-    factor, budget = document.tables[2], document.tables[3]
+    factor = document.tables[2]
     _widths(factor, FACTOR_WIDTHS)
     cell_texts(factor, 0, FACTOR_HEADERS)
     _rows(factor, FACTOR_CELLS, "factor")
     _table_font(factor)
     bottom_border(factor)
-    _widths(budget, BUDGET_WIDTHS)
-    cell_texts(budget, 0, BUDGET_HEADERS)
-    _rows(budget, BUDGET_CELLS, "presupuesto")
-    _table_font(budget, 8.0)
-    bottom_border(budget)
-    captions = {}
-    for paragraph in document.paragraphs:
-        for direction, title in (("Fwd", FACTOR_TITLE), ("Rev", BUDGET_TITLE)):
-            if f"Resultado de la calibración {direction}" in paragraph.text:
-                _caption_title(paragraph, title)
-                captions[direction] = paragraph
-    _alternative(captions["Fwd"], factor, "especificacion", WITHOUT_SPECIFICATION)  # without the declared factor and the limits
+    caption = next(p for p in document.paragraphs if "Resultado de la calibración Fwd" in p.text)
+    _caption_title(caption, FACTOR_TITLE)
+    _alternative(caption, factor, "especificacion", WITHOUT_SPECIFICATION)  # without the declared factor and the limits
     target = library / "informes" / "certificado_antena.docx"
     document.save(str(target))
     return target

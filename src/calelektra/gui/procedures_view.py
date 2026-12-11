@@ -206,6 +206,9 @@ class ProcedureEditor(QWidget):
             ports_layout.addWidget(QLabel(f"PR{index + 1}:"))
             ports_layout.addWidget(combo, 1)
         eut_form.addRow("Puertos del EUT", self.ports_row)
+        self.antenna_port = QLabel()  # an antenna (0.23.2): one port, on PR2 in the measurements of the AUC
+        self.antenna_port.setWordWrap(True)
+        eut_form.addRow("Puerto de la antena", self.antenna_port)
         self.pairs = QListWidget()
         self.pairs.setMaximumHeight(118)
         self.pairs.setToolTip("Pares de puertos del acoplador que se miden: el primero en PR1, el segundo en PR2; los otros dos en las cargas de 50 Ω del kit")
@@ -225,11 +228,15 @@ class ProcedureEditor(QWidget):
         specs_title = QLabel("Especificaciones S del modelo del EUT (pasa / falla)")
         specs_title.setObjectName("cardTitle")
         self.specs_title = specs_title
+        self.antenna_spec_info = QLabel()  # an antenna (0.23.2): its specification of the factor, not S2P files
+        self.antenna_spec_info.setWordWrap(True)
+        self.antenna_spec_info.setTextFormat(Qt.TextFormat.RichText)
         self.specs = SpecEditor(resolver=lambda reference: self._eut_spec_path(reference), read_only=True)
         self.specs.setMinimumHeight(120)
         self.edit_specs = QPushButton(icon("editar", style.PRIMARY.name()), "Editar las especificaciones del modelo…")
         self.edit_specs.clicked.connect(self._edit_model)
         eut_card.body.addWidget(specs_title)
+        eut_card.body.addWidget(self.antenna_spec_info)
         eut_card.body.addWidget(self.specs)
         eut_card.body.addWidget(self.edit_specs, 0, Qt.AlignmentFlag.AlignLeft)
         # cable by formula: K1, K2 and the VSWR of the connectors come from the model; the tolerances from the template
@@ -648,10 +655,18 @@ class ProcedureEditor(QWidget):
         """Ports of the EUT on each plane (not for a coupler: it is measured by pairs)."""
         algorithm = self.algorithm.currentData()
         coupler = algorithm == "vna_acoplador"
+        antenna = algorithm == "vna_antena"  # one port: not one per plane (0.23.2)
         needed = PLANES_NEEDED[algorithm]
-        self.eut_form.setRowVisible(self.ports_row, not coupler)
+        self.eut_form.setRowVisible(self.ports_row, not coupler and not antenna)
         self.eut_form.setRowVisible(self.pairs, coupler)
+        self.eut_form.setRowVisible(self.antenna_port, antenna)
         ports = default_dut_ports(self.library, self._current_eut())
+        if antenna:
+            port = ports[0] if ports else "RF"
+            self.antenna_port.setText(
+                f"{port} (un solo puerto): la antena a calibrar va en PR2, como receptora, en las medidas en que interviene; "
+                "PR1 lleva la antena emisora del laboratorio (o la fuente del método)"
+            )
         wanted = wanted if wanted is not None else [combo.currentData() for combo in self.eut_ports]
         for index, combo in enumerate(self.eut_ports):
             combo.blockSignals(True)
@@ -672,6 +687,8 @@ class ProcedureEditor(QWidget):
                 widget.setVisible(index // 2 < needed)
 
     def eut_port_values(self) -> list[str]:
+        if self.algorithm.currentData() == "vna_antena":  # its one port: the method says where it goes
+            return []
         values = [combo.currentData() for combo in self.eut_ports[: PLANES_NEEDED[self.algorithm.currentData()]]]
         return [value for value in values if value] if all(values) else []
 
@@ -704,9 +721,12 @@ class ProcedureEditor(QWidget):
         model = self.library.model_of(equipment) if equipment else None
         self._update_ports()
         coupler = self.algorithm.currentData() == "vna_acoplador"
+        antenna = self.algorithm.currentData() == "vna_antena"  # its specification: the antenna factor (.afcal)
         attenuator = self.is_attenuator() or self.is_probe() or self.is_jig()  # their specification is not in S2P files
         formula_only = model is not None and not model.s_specifications and self._has_cable_formula(equipment)
-        if coupler:
+        if antenna:
+            title = "Especificación del factor de antena del EUT o de su modelo (pasa / falla)"
+        elif coupler:
             title = "Valores nominales del modelo del acoplador (pasa / falla)"
         elif self.is_probe():
             title = "Especificación del modelo de la sonda: relación V/I, valor fijo o fórmula de f (pasa / falla)"
@@ -719,7 +739,11 @@ class ProcedureEditor(QWidget):
         else:
             title = "Especificaciones S del modelo del EUT (pasa / falla)"
         self.specs_title.setText(title)
-        self.specs.setVisible(not coupler and not attenuator and not formula_only)  # a cable specified by formula only: no S2P files
+        self.specs.setVisible(not coupler and not attenuator and not formula_only and not antenna)  # a cable specified by formula only: no S2P files
+        self.edit_specs.setVisible(not antenna)
+        self.antenna_spec_info.setVisible(antenna)
+        if antenna:
+            self.antenna_spec_info.setText(self._antenna_spec_text(equipment))
         self._show_cable_formula(equipment)
         self._show_coupler_criteria(equipment)
         self._show_attenuator_criteria(equipment)
@@ -738,6 +762,28 @@ class ProcedureEditor(QWidget):
         else:
             self.eut_info.setText("Su modelo da las especificaciones S del pasa / falla.")
         self._edited()
+
+    def _antenna_spec_text(self, equipment) -> str:
+        """Where the criteria of the antenna come from: its own (the EUT) or those of its model (0.23.2)."""
+        from calelektra.antennas.data import AntennaDataError
+        from calelektra.procedures.antenna_spec import resolve_spec
+
+        if equipment is None:
+            return "La especificación del factor de antena (.afcal) es la propia del EUT o, si no tiene, la de su modelo."
+        try:
+            spec = resolve_spec(self.library, equipment, 0.0, "dB(1/m)")
+        except AntennaDataError as exc:
+            return f"<span style='color:#c0392b'>No se puede leer la especificación del factor de antena: {html.escape(str(exc))}</span>"
+        if spec is None:
+            return (
+                f"Ni «{html.escape(equipment.id)}» ni su modelo tienen especificación del factor de antena: la antena se calibra sin "
+                "límites (CALIBRADA). Se da en el modelo (Catálogo) o en el EUT (Servicios)."
+            )
+        where = "en el EUT (Servicios)" if spec.own else "en el modelo (Catálogo)"
+        return (
+            f"{html.escape(spec.describe())}. Límites: factor ± (tolerancia + la tolerancia adicional de la tarjeta «Calibración de "
+            f"antena»). Se edita {where}."
+        )
 
     def _show_cable_formula(self, equipment) -> None:
         """Tolerances of the specification by formula: for the S-parameter and transmission tests."""

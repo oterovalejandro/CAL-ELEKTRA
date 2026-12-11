@@ -7,6 +7,7 @@ estado: borrador
 descripcion: >
   Dos bocinas idénticas a 1 m entre sus aperturas: ganancia de 1 m (ec. 6), factor de antena AF1 (ec. 7) con el campo cercano de D.2 e incertidumbre.
 algoritmo: vna_antena
+grupo: antenas_bocina
 hardware_setup: antena_bocina_far
 eut: LE9703.001
 antena:

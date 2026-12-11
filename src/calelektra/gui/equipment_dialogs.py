@@ -57,6 +57,7 @@ from calelektra.gui.antenna_factor import CALIBRATED, SPECIFICATION, AntennaFact
 from calelektra.procedures.antenna_spec import CALIBRATED_FIELD as ANTENNA_FACTOR_FIELD
 from calelektra.procedures.antenna_spec import SPEC_FIELD as ANTENNA_SPEC_FIELD
 from calelektra.procedures.antenna_spec import SPEC_FOLDER as ANTENNA_FACTOR_FOLDER
+from calelektra.procedures.antenna_spec import REFERENCE_FIELD as ANTENNA_REFERENCE_FIELD
 from calelektra.procedures.cable_specs import cable_specification
 from calelektra.procedures.probe import PROBE_CATEGORY
 from calelektra.gui.field_form import FieldForm
@@ -459,7 +460,7 @@ class EquipmentDialog(QDialog):
         keys = [key for key in category.fields if key not in profile.table_keys] if profile else None
         antenna = category.id == ANTENNA_CATEGORY
         if antenna:  # its calibrated factor goes in its table (0.23.1)
-            keys = [key for key in (keys if keys is not None else category.fields) if key not in (ANTENNA_FACTOR_FIELD, ANTENNA_SPEC_FIELD)]
+            keys = [key for key in (keys if keys is not None else category.fields) if key not in (ANTENNA_FACTOR_FIELD, ANTENNA_SPEC_FIELD, ANTENNA_REFERENCE_FIELD)]
         self.form = FieldForm(category.fields, "equipo", values, inherited, keys=keys)
         self.fields_layout.addWidget(self.form)
         if antenna:
@@ -1030,9 +1031,10 @@ class ModelDialog(QDialog):
             if any(values.get(key) is not None for key in table_keys):  # loading a model (a change of group keeps the table)
                 self.coupler_table.load({key: values.get(key) for key in table_keys})
         if category is not None and category.id == ANTENNA_CATEGORY:  # the specification of the factor in its table (0.23.1)
-            keys = [key for key in (keys if keys is not None else specs) if key not in (ANTENNA_SPEC_FIELD, ANTENNA_FACTOR_FIELD)]
-            if ANTENNA_SPEC_FIELD in values:  # loading a model (a change of group keeps the table)
+            keys = [key for key in (keys if keys is not None else specs) if key not in (ANTENNA_SPEC_FIELD, ANTENNA_FACTOR_FIELD, ANTENNA_REFERENCE_FIELD)]
+            if ANTENNA_SPEC_FIELD in values or ANTENNA_REFERENCE_FIELD in values:  # loading a model (a change of group keeps the table)
                 load_antenna_factor(self.afcal_editor, self.library, values.get(ANTENNA_SPEC_FIELD))
+                self.afcal_editor.set_reference(values.get(ANTENNA_REFERENCE_FIELD))
         if category is not None and category.id == PROBE_CATEGORY:  # the V/I ratio goes in its card (0.22)
             keys = [key for key in (keys if keys is not None else specs) if key not in PROBE_CARD_KEYS]
             if any(values.get(key) is not None for key in PROBE_CARD_KEYS):
@@ -1048,15 +1050,19 @@ class ModelDialog(QDialog):
             for editor in self.form.editors.values():
                 editor.limit_families(group.connectors)  # the connectors of the family
         self.fields_layout.insertWidget(0, self.form)
-        if category is not None and category.id == ANTENNA_CATEGORY and "tipo" in self.form.editors:  # 0.23: what its type uses
-            self.form.editors["tipo"].changed.connect(self._antenna_sections)
+        if category is not None and category.id == ANTENNA_CATEGORY:  # 0.23: what its type uses (0.23.2: that of its group)
+            if "tipo" in self.form.editors:
+                self.form.editors["tipo"].changed.connect(self._antenna_sections)
             self._antenna_sections()
 
     def _antenna_sections(self) -> None:
         """An antenna: the dipoles of an LPDA, the rod of a monopole and the loop, only for the types that use them."""
-        if self.form is None or "tipo" not in self.form.editors:
+        if self.form is None:
             return
-        kind = self.form.editors["tipo"].raw()
+        if "tipo" in self.form.editors:  # a model without group (a library of before 0.23.2)
+            kind = self.form.editors["tipo"].raw()
+        else:  # its group gives it
+            kind = self.inherited["tipo"].value if "tipo" in self.inherited else None
         self.afcal_editor.set_unit(antenna_unit(kind))
         shown = {
             "Centro de fase": True,
@@ -1124,8 +1130,11 @@ class ModelDialog(QDialog):
             except FieldError as exc:
                 raise FieldError(f"Especificación del factor de antena: {exc}") from exc
             values.pop(ANTENNA_SPEC_FIELD, None)
+            values.pop(ANTENNA_REFERENCE_FIELD, None)
             if declared is not None:
                 values[ANTENNA_SPEC_FIELD] = f"{ANTENNA_FACTOR_FOLDER}/{model_id}.afcal"
+                if self.afcal_editor.reference():
+                    values[ANTENNA_REFERENCE_FIELD] = self.afcal_editor.reference()
         if category_id == PROBE_CATEGORY:  # its V/I ratio: a fixed value or a formula of f (0.22)
             ratio = self.probe_spec.values()
             values = {k: v for k, v in values.items() if k not in PROBE_CARD_KEYS} | {k: v for k, v in ratio.items() if v is not None}

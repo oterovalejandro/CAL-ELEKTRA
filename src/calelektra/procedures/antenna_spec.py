@@ -1,9 +1,12 @@
-"""The specification of the antenna factor of the AUC (0.23.1, ``docs/24`` §6).
+"""The specification of the antenna factor of the AUC (0.23.1 and 0.23.2, ``docs/24`` §6).
 
-The manufacturer declares the antenna factor of the model with its tolerance: a ``.afcal`` (``antennas/data.py``:
-Freq(Hz), AF(dB), Unc(dB), separated by tabs) whose Unc is the tolerance ± (``especificacion_factor_antena`` of the
-model, written by its form in ``catalogo/factores_antena/<modelo>.afcal``). The test template adds
-``antena.tolerancia_adicional_db`` (t_A). At each frequency of the test inside the file:
+The criteria are an antenna factor with its tolerance: a ``.afcal`` (``antennas/data.py``: Freq(Hz), AF(dB), Unc(dB),
+separated by tabs) whose Unc is the tolerance ± (``especificacion_factor_antena``). The manufacturer declares one in
+the model (its form writes ``catalogo/factores_antena/<modelo>.afcal``); an EUT can have its own (0.23.2: its form
+writes ``servicios/<LE>/especificacion_factor_antena.afcal``), for example the factor of its initial calibration with
+a tolerance (``spec_from_calibration``), and then it is the one used. ``referencia_especificacion_factor`` says where
+they come from. The test template adds ``antena.tolerancia_adicional_db`` (t_A). At each frequency of the test
+inside the file:
 
     AF_esp(f) − T(f) − t_A  ≤  AF(f)  ≤  AF_esp(f) + T(f) + t_A
 
@@ -44,9 +47,12 @@ from calelektra.procedures.coupler import (
     evaluate_points,
 )
 
-SPEC_FIELD = "especificacion_factor_antena"  # of the model: the .afcal of the manufacturer
+SPEC_FIELD = "especificacion_factor_antena"  # of the model or of an EUT: the .afcal of the criteria
+REFERENCE_FIELD = "referencia_especificacion_factor"  # where the criteria come from (a datasheet, the initial calibration)
 CALIBRATED_FIELD = "factor_antena"  # of a unit (a standard antenna): the .afcal of its certificate
-SPEC_FOLDER = "catalogo/factores_antena"  # where the forms write them
+SPEC_FOLDER = "catalogo/factores_antena"  # where the forms of the catalog write them
+EUT_SPEC_FILE = "especificacion_factor_antena.afcal"  # that of an EUT, in its folder servicios/<LE>/ (0.23.2)
+OWN_ORIGINS = ("eut", "equipo")  # the EUT (or the unit) has its own criteria
 TRACE = "af"
 LIMITS = ("af_low", "af_high")
 PARAMETER = "factor de antena"  # in the comments of the certificate
@@ -59,15 +65,24 @@ def _comma(value: float, digits: int = 2) -> str:
 
 @dataclass
 class AntennaFactorSpec:
-    """The antenna factor declared by the manufacturer (``data``: AF and its tolerance in Unc) and the additional
-    tolerance of the test template, in the unit of the result of the test."""
+    """The antenna factor of the criteria (``data``: AF and its tolerance in Unc) and the additional tolerance of the
+    test template, in the unit of the result of the test. It is the one declared by the manufacturer (``origin``
+    «modelo» or «grupo») or one of the EUT itself (0.23.2, ``origin`` «eut» or «equipo»: for example the factor of its
+    initial calibration with a tolerance)."""
 
     data: AntennaFactorData
     path: Path  # the file read: in the library, or the copy kept with the test
-    model: str | None = None  # the model that declares it
+    model: str | None = None  # the model of the AUC
     additional_db: float = 0.0  # t_A of the test template
     unit: str = "dB(1/m)"  # of the result (that of the file, but dB(pT/µV) for a loop in those units)
     offset_db: float = 0.0  # from the unit of the file to that of the result
+    origin: str = "modelo"  # modelo | grupo | eut | equipo
+    owner: str | None = None  # the EUT (or the unit) whose own criteria they are
+    reference: str | None = None  # where they come from: «hoja de datos rev. B», «calibración inicial (LE…_2025_03)»
+
+    @property
+    def own(self) -> bool:
+        return self.origin in OWN_ORIGINS
 
     def nominal(self, f) -> np.ndarray:
         return self.data.factor(f) + self.offset_db
@@ -88,7 +103,7 @@ class AntennaFactorSpec:
         return self.data.span
 
     def declared_tolerance(self) -> tuple[float, float]:
-        """The smallest and largest tolerance of the manufacturer in the file."""
+        """The smallest and largest tolerance of the file."""
         values = self.data.expanded_db[np.isfinite(self.data.expanded_db)]
         return (float(values.min()), float(values.max())) if values.size else (float("nan"), float("nan"))
 
@@ -102,11 +117,33 @@ class AntennaFactorSpec:
             return f"± {_comma(low + extra)} dB"
         return f"± {_comma(low + extra)} dB a ± {_comma(high + extra)} dB"
 
+    # the words of each origin
+    @property
+    def adjective(self) -> str:
+        return "de referencia" if self.own else "declarado"
+
+    def column_title(self) -> str:
+        """The heading of the column of the tables: «Factor declarado» or «Factor de referencia»."""
+        return f"Factor {self.adjective}"
+
+    def source_text(self) -> str:
+        """«el factor declarado por el fabricante» or «el factor de referencia del EUT «LE9701.001»»."""
+        if self.own:
+            return f"el factor de referencia del EUT «{self.owner}»" if self.owner else "el factor de referencia del EUT"
+        return "el factor declarado por el fabricante"
+
+    def title(self) -> str:
+        """The sentence before the criteria in the certificate."""
+        if self.own:
+            owner = f" «{self.owner}»" if self.owner else ""
+            return f"Respecto al factor de antena de referencia del EUT{owner} y su tolerancia:"
+        return "Respecto al factor de antena declarado por el fabricante y su tolerancia:"
+
     def criterion(self) -> Criterion:
         return Criterion("factor_antena", "Factor de antena", self.unit, (("AUC", TRACE),), LIMITS, "ventana")
 
     def criterion_text(self) -> str:
-        text = f"factor de antena declarado {self.tolerance_text(additional=False)}"
+        text = f"factor de antena {self.adjective} {self.tolerance_text(additional=False)}"
         if self.additional_db:
             text += f" y {_comma(self.additional_db)} dB de tolerancia adicional"
         return text
@@ -116,17 +153,29 @@ class AntennaFactorSpec:
         span = self.span
         where = f"de {format_frequency(span[0])} a {format_frequency(span[1])}" if span and span[0] != span[1] else (f"a {format_frequency(span[0])}" if span else "")
         points = len(self.data.frequencies)
-        lines = [
-            (
-                f"Factor de antena declarado por el fabricante{f' (modelo «{self.model}»)' if self.model else ''} {where}, "
-                f"{points} punto{'s' if points != 1 else ''} interpolados linealmente en frecuencia, en {self.unit}"
-            ),
-            f"Tolerancia declarada: {self.tolerance_text(additional=False)}",
-        ]
+        detail = f"{where}, {points} punto{'s' if points != 1 else ''} interpolados linealmente en frecuencia, en {self.unit}"
+        if self.own:
+            owner = f" «{self.owner}»" if self.owner else ""
+            first = f"Factor de antena de referencia del EUT{owner}" + (f" ({self.reference})" if self.reference else "") + f" {detail}"
+            tolerance = f"Tolerancia: {self.tolerance_text(additional=False)}"
+        else:
+            model = f" (modelo «{self.model}»)" if self.model else ""
+            first = f"Factor de antena declarado por el fabricante{model}" + (f", {self.reference}," if self.reference else "") + f" {detail}"
+            tolerance = f"Tolerancia declarada: {self.tolerance_text(additional=False)}"
+        lines = [first, tolerance]
         if self.additional_db:
             lines.append(f"Tolerancia adicional de la plantilla de ensayo: {_comma(self.additional_db)} dB")
-        lines.append(f"Límites: factor declarado {self.tolerance_text()}; fuera de las frecuencias declaradas no se evalúa")
+        lines.append(f"Límites: factor {self.adjective} {self.tolerance_text()}; fuera de sus frecuencias no se evalúa")
         return [("Factor de antena", lines)]
+
+    def describe(self) -> str:
+        """One line for the forms: where it comes from, its points, its span and its tolerance."""
+        span = self.span
+        where = f"de {format_frequency(span[0])} a {format_frequency(span[1])}" if span and span[0] != span[1] else (f"a {format_frequency(span[0])}" if span else "sin puntos")
+        points = len(self.data.frequencies)
+        who = (f"propia del EUT «{self.owner}»" if self.owner else "propia del EUT") if self.own else (f"del fabricante (modelo «{self.model}»)" if self.model else "del fabricante")
+        text = f"Especificación {who}: {points} punto{'s' if points != 1 else ''} {where}, tolerancia {self.tolerance_text(additional=False)}"
+        return text + (f" · {self.reference}" if self.reference else "")
 
     def tolerance_comments(self) -> list[str]:
         """The additional tolerance of the template, as the other certificates say it."""
@@ -140,6 +189,9 @@ class AntennaFactorSpec:
         low, high = self.declared_tolerance()
         data: dict[str, Any] = {
             "fichero": kept or self.path.name,
+            "origen": self.origin,
+            "propietario": self.owner,
+            "referencia": self.reference,
             "modelo": self.model,
             "unidad": self.unit,
             "tolerancia_adicional_db": self.additional_db,
@@ -153,7 +205,7 @@ class AntennaFactorSpec:
 
 
 def spec_path(library: Library, equipment: Equipment | None) -> Path | None:
-    """The .afcal of the specification of the model of ``equipment`` (None without one)."""
+    """The .afcal of the specification of ``equipment``: its own or that of its model (None without one)."""
     value = library.field(equipment, SPEC_FIELD) if equipment is not None else None
     return library.root / str(value) if value else None
 
@@ -163,19 +215,74 @@ def offset_for(unit: str) -> float:
     return af.MAGNETIC_FLUX_OFFSET_DB if unit == "dB(pT/µV)" else 0.0
 
 
-def load_spec(path: Path, model: str | None, additional_db: float, unit: str) -> AntennaFactorSpec:
+def load_spec(
+    path: Path,
+    model: str | None,
+    additional_db: float,
+    unit: str,
+    origin: str = "modelo",
+    owner: str | None = None,
+    reference: str | None = None,
+) -> AntennaFactorSpec:
     """``AntennaDataError`` if the file cannot be read."""
     data = read_antenna_factor(path)
-    return AntennaFactorSpec(data, Path(path), model, float(additional_db or 0.0), unit, offset_for(unit))
+    return AntennaFactorSpec(data, Path(path), model, float(additional_db or 0.0), unit, offset_for(unit), origin or "modelo", owner, reference or None)
+
+
+def spec_from_record(path: Path, entry: dict[str, Any]) -> AntennaFactorSpec:
+    """The specification kept with a test (``antena.especificacion`` of its record and its copy)."""
+    return load_spec(
+        path, entry.get("modelo"), float(entry.get("tolerancia_adicional_db") or 0.0), entry.get("unidad") or "dB(1/m)",
+        entry.get("origen") or "modelo", entry.get("propietario"), entry.get("referencia"),
+    )
 
 
 def resolve_spec(library: Library, eut: Equipment | None, additional_db: float, unit: str) -> AntennaFactorSpec | None:
-    """The specification of the AUC: the .afcal of its model (``AntennaDataError`` if it cannot be read)."""
-    path = spec_path(library, eut)
-    if path is None:
+    """The specification of the AUC: its own (the EUT, 0.23.2) or that of its model (``AntennaDataError`` if it cannot
+    be read)."""
+    if eut is None:
         return None
-    model = library.model_of(eut) if eut is not None else None
-    return load_spec(path, model.id if model is not None else None, additional_db, unit)
+    resolved = library.fields_of(eut).get(SPEC_FIELD)
+    if resolved is None or not resolved.value:
+        return None
+    origin = resolved.source or "modelo"
+    model = library.model_of(eut)
+    reference = library.field(eut, REFERENCE_FIELD)
+    owner = eut.id if origin in OWN_ORIGINS else None
+    return load_spec(library.root / str(resolved.value), model.id if model is not None else None, additional_db, unit, origin, owner, str(reference) if reference else None)
+
+
+def eut_spec_reference(library: Library, eut_id: str) -> str:
+    """Where the form of an EUT writes its own specification, relative to the library: servicios/<LE>/…afcal."""
+    return (library.eut_folder(eut_id) / EUT_SPEC_FILE).relative_to(library.root).as_posix()
+
+
+# ── the criteria of an EUT from one of its calibrations (0.23.2) ──────────────────────────────────────────────────
+def antenna_calibrations(library: Library, eut_id: str) -> list[tuple[Any, Path]]:
+    """The tests of antennas whose AUC is ``eut_id`` and that have the .afcal of their result, the most recent first."""
+    from calelektra.procedures.antenna import result_afcal_name
+
+    found = []
+    for record in library.tests():
+        if record.dut_id != eut_id or not record.is_antenna or record.folder is None:
+            continue
+        name = result_afcal_name(record.files)  # its result, not the copy of its criteria
+        if name and (record.folder / name).is_file():
+            found.append((record, record.folder / name))
+    return found
+
+
+def calibration_reference(record) -> str:
+    """«calibración del 10/12/2026 (LE9701.001_2026_12)»: the origin of criteria taken from a test."""
+    when = f"{record.started:%d/%m/%Y}" if getattr(record, "started", None) else "—"
+    document = getattr(record, "service", None)
+    return f"calibración del {when}" + (f" ({document})" if document else "")
+
+
+def spec_from_calibration(path: Path, tolerance_db: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The factor measured in a test (its .afcal) as criteria: the same frequencies and AF, Unc = the tolerance."""
+    data = read_antenna_factor(path)
+    return data.frequencies, data.factor_db, np.full(len(data.frequencies), float(tolerance_db))
 
 
 def result_unit(method: str, flux_units: bool) -> str:
@@ -214,6 +321,13 @@ def spec_uncertainty_comment(results, spec: AntennaFactorSpec | None) -> str | N
 
 
 __all__ = [
+    "EUT_SPEC_FILE",
+    "REFERENCE_FIELD",
+    "antenna_calibrations",
+    "calibration_reference",
+    "eut_spec_reference",
+    "spec_from_calibration",
+    "spec_from_record",
     "AntennaDataError",
     "AntennaFactorSpec",
     "CALIBRATED_FIELD",

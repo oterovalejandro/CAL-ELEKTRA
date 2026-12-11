@@ -1,0 +1,10 @@
+# Antenas bicónicas: las antenas se agrupan por su tipo (0.23.2, docs/24); el fabricante es de cada modelo.
+formato: calelektra/grupo@0.3
+id: antenas_biconica
+nombre: Antenas bicónicas
+categoria: antena
+criterio: tipo de antena
+descripcion: >-
+  Antenas bicónicas (dipolos de brazos cónicos), de 20 MHz a 300 MHz típicamente.
+campos:
+  tipo: biconica

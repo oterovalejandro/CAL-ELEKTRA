@@ -1,10 +1,10 @@
 """The tables and the certificate of the calibration of an antenna (0.23, ``docs/24``).
 
 Two tables at the frequencies of the certificate (as the others: 21, equally or logarithmically spaced, the values
-of the nearest measured point): the antenna factor of the AUC with its expanded uncertainty, the factor declared by
-the manufacturer and its limits (0.23.1, with a specification of the model), its realized gain and its VSWR; and the
-uncertainty budget, each source with its input, its derivation, its coefficient and its contribution at three
-frequencies. The charts are in the format of the laboratory (``figures.py``): the factor with its uncertainty (and
+of the nearest measured point): the antenna factor of the AUC with its expanded uncertainty, the factor of the criteria
+and its limits (0.23.1: declared by the manufacturer in the model, or 0.23.2 the own one of the EUT), its realized gain
+and its VSWR; and the uncertainty budget, each source with its input, its derivation, its coefficient and its
+contribution at three frequencies, in the program (the tab «Tabla») but not in the certificate (0.23.2). The charts are in the format of the laboratory (``figures.py``): the factor with its uncertainty (and
 the limits), the gain and the VSWR. The Word template is ``informes/certificado_antena.docx`` of the library
 (``tools/plantilla_certificado_antena.py``): «Método de calibración» and «Criterios de aceptación»; without a
 specification the factor is given without limits and the result is «CALIBRADA».
@@ -66,9 +66,13 @@ METHOD_TEXT = {
 
 SHORT_ACTS_ON = {"sil": "SIL (A)", "k": "Geometría (K)", "fa": "F_a"}
 RESULT = "CALIBRADA: factor de antena e incertidumbre en las tablas de resultados"
-CRITERIA_TITLE = "Respecto al factor de antena declarado por el fabricante y su tolerancia:"
-NO_CRITERIA = "El modelo no tiene especificación del factor de antena: se dan sus valores con su incertidumbre, sin límites."
+NO_CRITERIA = "Ni el EUT ni su modelo tienen especificación del factor de antena: se dan sus valores con su incertidumbre, sin límites."
 DECLARED = {"color": "grey", "linewidth": 0.9, "linestyle": "--"}
+UNCERTAINTY_NOTE = (
+    "La incertidumbre expandida se obtiene del presupuesto de incertidumbre del método (en el registro primario), con las "
+    "incertidumbres de los medidores de distancia, altura y ángulo llevadas a dB por sus coeficientes de sensibilidad, "
+    "multiplicada por un factor de cobertura k = {k}."
+)
 
 
 @dataclass
@@ -184,7 +188,7 @@ def factor_figure(results: AntennaResults, scale: str = "linear"):
     spec = results.spec
     if spec is not None and np.isfinite(spec.nominal(f)).any():  # the specification of the manufacturer (0.23.1)
         limits = spec.limits(f)
-        axes.plot(f, spec.nominal(f), label="Declared AF", **DECLARED)
+        axes.plot(f, spec.nominal(f), label="Reference AF" if spec.own else "Declared AF", **DECLARED)
         axes.plot(f, limits["af_low"], label="Limit", **LIMIT)
         axes.plot(f, limits["af_high"], **LIMIT)
     _finish(axes, f"Antenna Factor ({results.unit})")
@@ -219,7 +223,7 @@ def vswr_figure(results: AntennaResults, scale: str = "linear"):
 def figure_list(results: AntennaResults) -> list[tuple[str, str]]:
     title = "Factor de antena de la antena calibrada con su incertidumbre expandida"
     if results.spec is not None:
-        title += " y los límites de la especificación del fabricante"
+        title += " y los límites de su especificación" if results.spec.own else " y los límites de la especificación del fabricante"
     figures = [("factor", f"{title}.")]
     if results.gain is not None:
         figures.append(("ganancia", "Ganancia realizada de la antena calibrada."))
@@ -289,11 +293,7 @@ def prepare_antenna_certificate(library: Library, record: TestRecord, reference:
     s = results.settings
     kind = (record.antenna or {}).get("tipo_auc")
     comments = list(results.notes)
-    comments.append(
-        "La incertidumbre expandida se obtiene del presupuesto del método (tabla de presupuesto), con las incertidumbres de los "
-        "medidores de distancia, altura y ángulo llevadas a dB por sus coeficientes de sensibilidad, multiplicada por un factor de "
-        f"cobertura k = {tables.k:g}."
-    )
+    comments.append(UNCERTAINTY_NOTE.format(k=f"{tables.k:g}"))  # 0.23.2: the budget is not in the certificate
     spec = results.spec
     if spec is not None:
         comments.extend(spec.tolerance_comments())
@@ -303,11 +303,10 @@ def prepare_antenna_certificate(library: Library, record: TestRecord, reference:
     if uncertain:
         comments.append(uncertain)
     if spec is None:
-        warnings.append("El modelo de la antena no tiene especificación del factor de antena: sin límites (CALIBRADA)")
+        warnings.append("Ni el EUT ni el modelo de la antena tienen especificación del factor de antena: sin límites (CALIBRADA)")
     elif not np.isfinite(spec.nominal(results.frequencies)).any():
         warnings.append("La especificación del factor de antena no cubre ninguna frecuencia del ensayo")
     figures = figure_list(results)
-    budget_header = {f"f{n}": format_frequency(results.frequencies[_nearest(results.frequencies, value)]) for n, value in enumerate(tables.budget_frequencies, start=1)}
     context.update(
         {
             "rango": {"inicio": format_frequency(tables.span.start), "fin": format_frequency(tables.span.stop)},
@@ -318,13 +317,12 @@ def prepare_antenna_certificate(library: Library, record: TestRecord, reference:
             "parametros": _parameters(library, record, results),
             "unidad": results.unit,
             "especificacion": spec is not None,
-            "criterios_titulo": CRITERIA_TITLE if spec is not None else NO_CRITERIA,
+            "columna_especificacion": spec.column_title() if spec is not None else "Factor declarado",
+            "criterios_titulo": spec.title() if spec is not None else NO_CRITERIA,
             "criterios": [{"nombre": name, "lineas": lines} for name, lines in spec.criteria_lines() if lines] if spec is not None else [],
             "comentarios": comments,
             "figuras": [{"clave": key, "numero": str(number), "titulo": title, "imagen": ""} for number, (key, title) in enumerate(figures, start=1)],
-            "factor": tables.rows["factor"],
-            "presupuesto": tables.rows["presupuesto"],
-            "fp": budget_header,
+            "factor": tables.rows["factor"],  # 0.23.2: without the budget (in the record, its CSV and the tab «Tabla»)
             # with a specification, PASA / FALLA (common_context); without one, a calibration of the factor
             "resultado_final": context["resultado_final"] if spec is not None else RESULT,
         }

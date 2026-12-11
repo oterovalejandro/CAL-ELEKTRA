@@ -25,6 +25,25 @@ ANTENNA_TYPES: dict[str, str] = {
     "cuadro": "Cuadro (lazo magnético)",
     "omnidireccional_svswr": "Omnidireccional (S_VSWR)",
 }
+GROUP_NAMES: dict[str, str] = {  # the antennas go in groups by type (0.23.2): the name of each group
+    "biconica": "Antenas bicónicas",
+    "log_periodica": "Antenas log-periódicas (LPDA)",
+    "hibrida": "Antenas híbridas (bicónica + LPDA)",
+    "bocina": "Antenas de bocina de doble cresta (DRH)",
+    "bocina_estandar": "Bocinas de ganancia estándar",
+    "dipolo": "Dipolos",
+    "espiral_logaritmica": "Espirales logarítmicas cónicas",
+    "monopolo": "Monopolos (varilla)",
+    "cuadro": "Cuadros (lazos magnéticos)",
+    "omnidireccional_svswr": "Antenas omnidireccionales (S_VSWR)",
+}
+
+
+def group_id_for(kind: str) -> str:
+    """The id of the group of the antennas of a type: «antenas_log_periodica»."""
+    return f"antenas_{kind}"
+
+
 METHODS: dict[str, str] = {
     "tam": "Tres antenas (TAM)",
     "sam": "Antena patrón (SAM)",

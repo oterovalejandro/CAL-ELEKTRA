@@ -298,19 +298,19 @@ class ReportTablesView(QWidget):
             f"Las tablas del certificado: {len(tables.nominal)} frecuencias {spacing} espaciadas de {format_frequency(tables.span.start)} a "
             f"{format_frequency(tables.span.stop)}, con los valores del punto medido más cercano.",
             f"{results.settings.method_name} ({results.settings.standard_name}); factor en {results.unit}, U con k = {tables.k:g}.",
-            "Presupuesto: la contribución u_i de cada fuente al factor de antena (ya multiplicada por su coeficiente), a tres frecuencias.",
+            "Presupuesto (en el registro del ensayo, no en el certificado): la contribución u_i de cada fuente al factor de antena (ya multiplicada por su coeficiente), a tres frecuencias.",
         ]
         if record.uncertainty.get("estado") == "pendiente":
             notes.append("Incertidumbre del VNA pendiente: sin la componente de temperatura hasta cargar las condiciones ambientales.")
         if results.spec is not None:
-            notes.append(f"Límites: el factor declarado por el fabricante {results.spec.tolerance_text()}; resultado {record.verdict or '—'}.")
+            notes.append(f"Límites: {results.spec.source_text()} {results.spec.tolerance_text()}; resultado {record.verdict or '—'}.")
         else:
-            notes.append("El modelo no tiene especificación del factor de antena: sin límites.")
+            notes.append("Ni el EUT ni su modelo tienen especificación del factor de antena: sin límites.")
         self.note.setText(" ".join(notes))
         table = self.tables["factor"]
         headers = [header for _key, header in self.columns["factor"]]
         headers[1] = f"F_a ({results.unit})"
-        headers[3] = f"F_a declarado ({results.unit})"
+        headers[3] = f"F_a {results.spec.adjective if results.spec is not None else 'declarado'} ({results.unit})"
         table.setHorizontalHeaderLabels(headers)
         for column, (name, _header) in enumerate(self.columns["factor"]):
             hidden = (name == "g" and results.gain is None) or (name == "vswr" and results.vswr is None) or (name in ("esp", "lim") and results.spec is None)

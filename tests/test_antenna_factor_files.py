@@ -166,7 +166,7 @@ def test_a_model_without_specification_is_calibrated_without_limits(library):
     path, certificate = generate_certificate(library, record)
     document = Document(str(path))
     text = "\n".join(paragraph.text for paragraph in document.paragraphs)
-    assert "El modelo no tiene especificación del factor de antena" in text and "Resultado final: CALIBRADA" in text
+    assert "Ni el EUT ni su modelo tienen especificación del factor de antena" in text and "Resultado final: CALIBRADA" in text
     factor = next(table for table in document.tables if table.rows[0].cells[0].text == "Frecuencia")
     assert [cell.text for cell in factor.rows[0].cells] == ["Frecuencia", "Factor de antena (dB(1/m))", "Incertidumbre expandida (dB)", "Ganancia realizada (dBi)", "VSWR"]
     assert any("sin límites" in warning for warning in certificate.warnings)
@@ -266,11 +266,19 @@ def test_the_view_of_the_tests_shows_an_antenna_test(qapp, library):
     assert detail.plot_card.isVisibleTo(detail) and "Factor de antena" in detail.specs.text()
 
 
-def test_the_eut_of_an_antenna_has_no_group(qapp, library):
-    """A regression of 0.23: the dialog of the EUT only took the models without group of the couplers."""
+def test_the_eut_of_an_antenna_in_its_group_or_without_one(qapp, library):
+    """0.23.2: the EUT of an antenna is in the group of its type. A regression of 0.23: in a library of before, without
+    group, the dialog of the EUT only took the models without group of the couplers."""
     from calelektra.gui.services_view import EutDialog
 
     dialog = EutDialog(library, library.unit("LE9701.001"))
-    assert dialog.group.currentData() is None and dialog.model.currentData() == "antena_log_periodica" and dialog._category().id == "antena"
-    assert not [key for key in dialog.form.editors if "factor" in key]  # the .afcal: those of its model
+    assert dialog.group.currentData() == "antenas_log_periodica" and dialog.model.currentData() == "antena_log_periodica"
+    assert dialog._category().id == "antena" and dialog.inherited["tipo"].value == "log_periodica"
+    assert not [key for key in dialog.form.editors if "factor" in key]  # the .afcal go in their card
     assert dialog.build().model_id == "antena_log_periodica"
+    library.categories["antena"].group_required = False  # as before 0.23.2: the models and the EUT without group
+    library.models["antena_log_periodica"].group_id = None
+    eut = library.unit("LE9701.001")
+    eut.group_id = None
+    dialog = EutDialog(library, eut)
+    assert dialog.group.currentData() is None and dialog.model.currentData() == "antena_log_periodica" and dialog._category().id == "antena"

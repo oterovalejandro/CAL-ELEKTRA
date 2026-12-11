@@ -5,4 +5,5 @@ denominacion: Antena log-periódica 200 MHz – 2 GHz
 fabricante: Genérico
 modelo: "Antena log-periódica"
 numero_serie: EJEMPLO-9701
+grupo: antenas_log_periodica
 modelo_catalogo: antena_log_periodica

@@ -1,0 +1,10 @@
+# Cuadros (lazos magnéticos): las antenas se agrupan por su tipo (0.23.2, docs/24); el fabricante es de cada modelo.
+formato: calelektra/grupo@0.3
+id: antenas_cuadro
+nombre: Cuadros (lazos magnéticos)
+categoria: antena
+criterio: tipo de antena
+descripcion: >-
+  Cuadros (lazos) de campo magnético, activos o pasivos: celda TEM o dos cuadros coaxiales.
+campos:
+  tipo: cuadro

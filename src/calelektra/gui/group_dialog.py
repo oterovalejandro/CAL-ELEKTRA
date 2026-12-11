@@ -135,6 +135,7 @@ class GroupDialog(QDialog):
         form.addRow("Identificador *", self.id_edit)
         form.addRow("Nombre *", self.name)
         form.addRow("Fabricante", self.manufacturer)
+        self.identity_layout = form
         form.addRow("Agrupa por", self.criterion)
         form.addRow("Conectores que admite", families)
         form.addRow("", families_note)
@@ -223,6 +224,11 @@ class GroupDialog(QDialog):
         return self.library.categories.get(self.category.currentData())
 
     @property
+    def has_manufacturer(self) -> bool:
+        category = self.current_category
+        return category is None or category.group_manufacturer
+
+    @property
     def step_names(self) -> list[str]:
         category = self.current_category
         names = ["Identificación", "Hoja de datos" if category is not None and has_specification(category) else "Datos"]
@@ -246,6 +252,8 @@ class GroupDialog(QDialog):
         if chosen in criteria or self.criterion.isEditable():
             self.criterion.setEditText(chosen) if self.criterion.isEditable() else self.criterion.setCurrentIndex(criteria.index(chosen))
         self.criterion.blockSignals(False)
+        # the groups of antennas are types, not families of a manufacturer: the model has it (0.23.2)
+        self.identity_layout.setRowVisible(self.manufacturer, self.has_manufacturer)
         if self.identity_form is not None:
             self.identity_form.setParent(None)
             self.identity_form.deleteLater()
@@ -391,7 +399,7 @@ class GroupDialog(QDialog):
             id=self.id_edit.text().strip(),
             name=self.name.text().strip(),
             category=category.id,
-            manufacturer=self.manufacturer.text().strip() or None,
+            manufacturer=(self.manufacturer.text().strip() or None) if self.has_manufacturer else None,
             criterion=self.criterion.currentText().strip() or None,
             description=self.description.text().strip() or None,
             connectors=self.connectors(),
@@ -421,9 +429,10 @@ class GroupDialog(QDialog):
         rows: list[tuple[str, str]] = [
             ("Categoría", category.name if category else "—"),
             ("Nombre", self.name.text().strip() or "—"),
-            ("Fabricante", self.manufacturer.text().strip() or "—"),
             ("Conectores", ", ".join(FAMILIES.get(key, key) for key in self.connectors()) or "—"),
         ]
+        if self.has_manufacturer:
+            rows.insert(2, ("Fabricante", self.manufacturer.text().strip() or "—"))
         try:
             values = self.values()
         except FieldError as exc:

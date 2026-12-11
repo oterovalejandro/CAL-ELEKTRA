@@ -33,7 +33,7 @@ from calelektra.procedures.record_uncertainty import (
 )
 from calelektra.procedures.results import read_results_csv_s21, read_uncertainty_csv
 from calelektra.procedures.specs import VERDICTS, SpecCurve, spec_curves
-from calelektra.setups.paths import describe_path_record
+from calelektra.setups.paths import default_dut_ports, describe_path_record
 from calelektra.uncertainty.engine import UncertaintyCalculationError
 from calelektra.uncertainty.impedance import impedance_text
 
@@ -88,6 +88,12 @@ def plan_html(library: Library, plan: RunPlan) -> str:
         if procedure.algorithm == "vna_acoplador":
             pairs = ", ".join(f"{m.title} ({m.dut_ports[0]} en PR1, {m.dut_ports[1]} en PR2)" for m in plan.measurements)
             lines.append(f"<b>Pares de puertos</b> (los otros dos en las cargas de 50 Ω del kit): {html.escape(pairs)}")
+        elif plan.is_antenna:  # one port, on PR2 in the measurements of the AUC (0.23.2)
+            ports = default_dut_ports(library, plan.dut)
+            port = ports[0] if ports else "RF"
+            with_auc = [m.title for m in plan.measurements if m.receive == "dut"]
+            text = f"{port} de la antena a calibrar en PR2 (receptora)" + (f" en las medidas {', '.join(with_auc)}" if with_auc else "")
+            lines.append(f"<b>Puerto de la antena:</b> {html.escape(text)}")
         elif plan.is_probe:  # the probe around the conductor of the JIG: its output on a plane, the JIG between PR1 and the kit
             measurement = plan.measurements[0]
             expanded = measurement.expanded or plan.expanded

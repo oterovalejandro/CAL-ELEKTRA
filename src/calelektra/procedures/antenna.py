@@ -27,7 +27,7 @@ from calelektra.catalog.library import Library
 from calelektra.catalog.model import Equipment
 from calelektra.core.bands import BandValues
 from calelektra.core.units import format_frequency
-from calelektra.procedures.antenna_spec import AntennaFactorSpec, evaluate_antenna_spec, load_spec, resolve_spec, result_unit
+from calelektra.procedures.antenna_spec import AntennaFactorSpec, evaluate_antenna_spec, resolve_spec, result_unit, spec_from_record
 
 CIRCULAR_TYPES = ("espiral_logaritmica",)
 LPDA_TYPES = ("log_periodica", "hibrida")
@@ -641,6 +641,15 @@ def write_factor_csv(path: Path, results: AntennaResults) -> Path:
     return path
 
 
+RESULT_AFCAL = "_factor_antena.afcal"  # <stem>_factor_antena.afcal, in the folder of the test
+
+
+def result_afcal_name(files) -> str | None:
+    """The .afcal of the result of a test among its files: not the copies of its specification («especificaciones/…»,
+    which may be an «especificacion_factor_antena.afcal» of an EUT) nor of the standard antenna («patron/…»)."""
+    return next((name for name in files if "/" not in name and name.endswith(RESULT_AFCAL)), None)
+
+
 def write_factor_afcal(path: Path, results: AntennaResults) -> Path:
     """The factor of the AUC as a .afcal: Freq(Hz), AF(dB) and Unc(dB) = U with k = 2 (``antennas/data.py``)."""
     return write_afcal(path, results.frequencies, results.auc, results.expanded_k2)
@@ -713,8 +722,7 @@ def antenna_results_from_record(library: Library, record) -> AntennaResults:
         plan.standard = read_antenna_factor(folder / standard)
     spec = entry.get("especificacion") or {}
     if spec.get("fichero") and (folder / spec["fichero"]).is_file():  # the copy kept with the test (0.23.1)
-        unit = spec.get("unidad") or "dB(1/m)"
-        plan.spec = load_spec(folder / spec["fichero"], spec.get("modelo"), float(spec.get("tolerancia_adicional_db") or 0.0), unit)
+        plan.spec = spec_from_record(folder / spec["fichero"], spec)
     plan.capacitance_pf = entry.get("capacidad_pf")
     plan.rod_height_m = entry.get("longitud_varilla_m")
     plan.loops = dict(entry.get("cuadros") or {})
@@ -745,7 +753,7 @@ def refresh_antenna_results(library: Library, record) -> str:
     for name in record.files:
         if name.endswith("_factor_antena.csv"):
             write_factor_csv(folder / name, results)
-        elif name.endswith("_factor_antena.afcal"):
+        elif name == result_afcal_name(record.files):  # not the copy of the specification of an EUT (0.23.2)
             write_factor_afcal(folder / name, results)
         elif name.endswith("_presupuesto.csv"):
             write_budget_csv(folder / name, results)
@@ -792,6 +800,7 @@ __all__ = [
     "true_factor",
     "vna_standard_uncertainty",
     "write_budget_csv",
+    "result_afcal_name",
     "write_factor_afcal",
     "write_factor_csv",
 ]

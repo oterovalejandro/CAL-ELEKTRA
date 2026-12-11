@@ -5,4 +5,5 @@ denominacion: Antena monopolo activa 9 kHz – 30 MHz
 fabricante: Genérico
 modelo: "Monopolo activo 1 m"
 numero_serie: EJEMPLO-9704
+grupo: antenas_monopolo
 modelo_catalogo: antena_monopolo

@@ -1002,7 +1002,7 @@ class AntennaPlots(QWidget):
             return []
         limits = spec.limits(f)
         return [
-            ChartLine("Espec. factor declarado", f, nominal, "#6b7280"),
+            ChartLine(f"Espec. factor {spec.adjective}", f, nominal, "#6b7280"),
             ChartLine(f"Espec. límites ({spec.tolerance_text()})", f, limits["af_low"], SPEC_COLOR),
             ChartLine(None, f, limits["af_high"], SPEC_COLOR),
         ]

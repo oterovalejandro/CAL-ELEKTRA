@@ -7,6 +7,7 @@ estado: borrador
 descripcion: >
   Tres bocinas a 3 m entre sus aperturas en la FAR, con la corrección de sus centros de fase (detrás de la apertura, por bandas): factor de antena, ganancia e incertidumbre.
 algoritmo: vna_antena
+grupo: antenas_bocina
 hardware_setup: antena_bocina_far
 eut: LE9703.001
 antena:

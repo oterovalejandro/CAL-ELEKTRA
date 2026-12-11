@@ -7,6 +7,7 @@ estado: borrador
 descripcion: >
   Celda TEM con el septo a 0,4575 m de la pared: la salida de la celda y el cuadro en su centro; factor de antena magnético en dB(S/m).
 algoritmo: vna_antena
+grupo: antenas_cuadro
 hardware_setup: cuadro_celda_tem_bf
 eut: LE9705.001
 antena:

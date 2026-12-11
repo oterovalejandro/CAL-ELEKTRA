@@ -2,11 +2,11 @@
 formato: calelektra/modelo@0.3
 id: antena_cuadro_emisor
 categoria: antena
+grupo: antenas_cuadro
 fabricante: Genérico
 modelo: Cuadro emisor 0,145 m
 campos:
   rango_frecuencia: [9 kHz, 30 MHz]
-  tipo: cuadro
   polarizaciones: [H, V]
   conector: { familia: N, genero: hembra }
   punto_referencia: Centro del cuadro

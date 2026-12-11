@@ -1,0 +1,10 @@
+# Antenas de bocina de doble cresta (DRH): las antenas se agrupan por su tipo (0.23.2, docs/24); el fabricante es de cada modelo.
+formato: calelektra/grupo@0.3
+id: antenas_bocina
+nombre: Antenas de bocina de doble cresta (DRH)
+categoria: antena
+criterio: tipo de antena
+descripcion: >-
+  Bocinas de doble cresta (DRH): su centro de fase está detrás de la apertura (ec. 58).
+campos:
+  tipo: bocina

@@ -7,6 +7,7 @@ estado: borrador
 descripcion: >
   La bicónica patrón BIC-02 (su factor de antena certificado) y la AUC en el mismo sitio, a 5 m de la emisora BIC-01 en la FAR: F_a(AUC) = F_a(STA) + A_AUC − A_STA e incertidumbre.
 algoritmo: vna_antena
+grupo: antenas_biconica
 hardware_setup: antena_biconica_far
 eut: LE9702.001
 antena:

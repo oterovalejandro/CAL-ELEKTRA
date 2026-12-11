@@ -5,4 +5,5 @@ denominacion: Antena de cuadro activa 9 kHz – 30 MHz
 fabricante: Genérico
 modelo: "Cuadro activo 0,6 m"
 numero_serie: EJEMPLO-9705
+grupo: antenas_cuadro
 modelo_catalogo: antena_cuadro

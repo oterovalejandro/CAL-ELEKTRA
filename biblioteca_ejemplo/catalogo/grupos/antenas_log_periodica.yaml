@@ -1,0 +1,10 @@
+# Antenas log-periódicas (LPDA): las antenas se agrupan por su tipo (0.23.2, docs/24); el fabricante es de cada modelo.
+formato: calelektra/grupo@0.3
+id: antenas_log_periodica
+nombre: Antenas log-periódicas (LPDA)
+categoria: antena
+criterio: tipo de antena
+descripcion: >-
+  Antenas log-periódicas de dipolos (LPDA): su centro de fase se mueve con la frecuencia (CISPR 16-1-6 ec. 54 a 57).
+campos:
+  tipo: log_periodica

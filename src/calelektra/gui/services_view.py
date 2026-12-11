@@ -18,10 +18,13 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDateEdit,
     QDialog,
+    QDoubleSpinBox,
     QFormLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QListWidget,
+    QListWidgetItem,
     QMessageBox,
     QPushButton,
     QScrollArea,
@@ -38,8 +41,28 @@ from calelektra.catalog.library import Library, LibraryError
 from calelektra.catalog.model import Eut
 from calelektra.gui import style
 from calelektra.gui.cable_widgets import CableNominalCard, CableTolerancesEditor
+from calelektra.antennas.data import AntennaDataError
+from calelektra.gui.antenna_factor import SPECIFICATION, AntennaFactorEditor
 from calelektra.gui.coupler_spec import CouplerSpecCard, profile_of
-from calelektra.gui.equipment_dialogs import COUPLER_CATEGORY, export_specifications_dialog, model_specification, range_start
+from calelektra.gui.equipment_dialogs import (
+    ANTENNA_CATEGORY,
+    COUPLER_CATEGORY,
+    antenna_unit,
+    export_specifications_dialog,
+    load_antenna_factor,
+    model_specification,
+    range_start,
+)
+from calelektra.procedures.antenna_spec import CALIBRATED_FIELD as ANTENNA_FACTOR_FIELD
+from calelektra.procedures.antenna_spec import REFERENCE_FIELD as ANTENNA_REFERENCE_FIELD
+from calelektra.procedures.antenna_spec import SPEC_FIELD as ANTENNA_SPEC_FIELD
+from calelektra.procedures.antenna_spec import (
+    antenna_calibrations,
+    calibration_reference,
+    eut_spec_reference,
+    load_spec,
+    spec_from_calibration,
+)
 from calelektra.gui.field_form import FieldForm
 from calelektra.gui.icons import icon
 from calelektra.procedures.specs import VERDICTS
@@ -49,7 +72,61 @@ CABLE_CATEGORIES = ("cable_coaxial", "cable")
 TEST_COLUMNS = ["Ensayo", "Plantilla", "Hardware setup", "Inicio", "Estado", "Veredicto"]
 
 
-GROUPLESS_EUT_CATEGORIES = (COUPLER_CATEGORY, "jig", "antena")  # an EUT of these may have no group: its model gives its category
+GROUPLESS_EUT_CATEGORIES = (COUPLER_CATEGORY, "jig", ANTENNA_CATEGORY)  # an EUT of these may have no group: its model gives its category
+EUT_SPEC_NOTE = (
+    "Los criterios de aceptación propios de este EUT: un factor de antena con su tolerancia ± (Unc), que mandan sobre los del "
+    "modelo. Por ejemplo, el factor de su calibración inicial con la tolerancia admitida («Desde una calibración del EUT…»). "
+    "Vacía, se usa la especificación de su modelo. Se guarda en su carpeta como especificacion_factor_antena.afcal "
+    "(Freq(Hz), AF(dB) y Unc(dB) separados por tabuladores)."
+)
+
+
+class CalibrationChoiceDialog(QDialog):
+    """One of the calibrations of an antenna EUT (its tests with a .afcal) and the tolerance of the new criteria."""
+
+    def __init__(self, found: list, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.found = found
+        self.setWindowTitle("Especificación desde una calibración del EUT")
+        layout = QVBoxLayout(self)
+        note = QLabel(
+            "El factor de antena medido en la calibración elegida pasa a ser el de referencia del EUT, con la misma tolerancia ± "
+            "en todas sus frecuencias (después se puede cambiar fila a fila)."
+        )
+        note.setWordWrap(True)
+        note.setObjectName("pageSubtitle")
+        layout.addWidget(note)
+        self.list = QListWidget()
+        for index, (record, path) in enumerate(found):
+            verdict = VERDICTS.get(str(record.verdict), str(record.verdict or "—"))
+            item = QListWidgetItem(f"{record.started:%d/%m/%Y %H:%M} · {record.title} · {verdict} · {path.name}")
+            item.setData(Qt.ItemDataRole.UserRole, index)
+            self.list.addItem(item)
+        self.list.setCurrentRow(len(found) - 1)  # the oldest: the initial calibration
+        layout.addWidget(self.list, 1)
+        form = QFormLayout()
+        self.tolerance = QDoubleSpinBox()
+        self.tolerance.setRange(0.0, 100.0)
+        self.tolerance.setDecimals(2)
+        self.tolerance.setSingleStep(0.1)
+        self.tolerance.setValue(1.0)
+        self.tolerance.setSuffix(" dB")
+        form.addRow("Tolerancia ±", self.tolerance)
+        layout.addLayout(form)
+        buttons = QHBoxLayout()
+        buttons.addStretch(1)
+        cancel = QPushButton("Cancelar")
+        cancel.clicked.connect(self.reject)
+        accept = QPushButton("Usar esta calibración")
+        accept.setObjectName("primary")
+        accept.clicked.connect(self.accept)
+        buttons.addWidget(cancel)
+        buttons.addWidget(accept)
+        layout.addLayout(buttons)
+
+    def choice(self):
+        item = self.list.currentItem()
+        return self.found[item.data(Qt.ItemDataRole.UserRole)] if item is not None else None
 
 
 class EutDialog(QDialog):
@@ -120,6 +197,24 @@ class EutDialog(QDialog):
         self.coupler_card = style.Card("Parámetros RF y tolerancias", icon_name="veredicto")
         self.coupler_spec: CouplerSpecCard | None = None
         self.fields_layout.addWidget(self.coupler_card)
+        # an antenna (0.23.2): its own criteria, a factor with its tolerance (for example from its initial calibration)
+        self.afcal_card = style.Card("Especificación del factor de antena (criterios de aceptación)", icon_name="veredicto")
+        self.afcal_inherited = QLabel()
+        self.afcal_inherited.setWordWrap(True)
+        self.afcal_editor = AntennaFactorEditor(SPECIFICATION, note=EUT_SPEC_NOTE)
+        from_test = QPushButton(icon("importar", style.PRIMARY.name()), "Desde una calibración del EUT…")
+        from_test.setToolTip("El factor de antena medido en una calibración de este EUT (su .afcal), con una tolerancia común")
+        from_test.clicked.connect(lambda: self.choose_calibration())
+        calibration_row = QHBoxLayout()
+        calibration_row.addWidget(from_test)
+        calibration_row.addStretch(1)
+        self.afcal_card.body.addWidget(self.afcal_inherited)
+        self.afcal_card.body.addLayout(calibration_row)
+        self.afcal_card.body.addWidget(self.afcal_editor)
+        self.fields_layout.addWidget(self.afcal_card)
+        self.afcal_card.setVisible(False)
+        self._antenna = False
+        self._afcal_loaded = False
         buttons = QHBoxLayout()
         self.export_button = QPushButton(icon("exportar", style.PRIMARY.name()), "Exportar especificaciones…")
         self.export_button.setToolTip("Las especificaciones del EUT (las suyas, las de su modelo y su grupo) en un fichero .yaml")
@@ -230,8 +325,11 @@ class EutDialog(QDialog):
         profile = profile_of(category.id if category is not None else None)  # a coupler or an attenuator: by bands
         coupler = profile is not None
         keys = [key for key in specs if key not in profile.table_keys] if profile else None
-        if category is not None and category.id == "antena":  # 0.23.1: the .afcal are those of its model, not paths to type
-            keys = [key for key in (keys if keys is not None else specs) if key not in ("especificacion_factor_antena", "factor_antena")]
+        self._antenna = category is not None and category.id == ANTENNA_CATEGORY
+        if self._antenna:  # the .afcal are not paths to type: its own criteria go in their card (0.23.2)
+            keys = [key for key in (keys if keys is not None else specs) if key not in (ANTENNA_SPEC_FIELD, ANTENNA_FACTOR_FIELD, ANTENNA_REFERENCE_FIELD)]
+            self._show_antenna_spec(values)
+        self.afcal_card.setVisible(self._antenna)
         # its own values: those of the cable first; what its group gives, folded (own nominal values, optional)
         self.form = FieldForm(specs, "eut", values, self.inherited, keys=keys, collapsed=("Hoja de datos", "Más datos de la hoja", "Especificación"))
         self.form.changed.connect(self._update_nominal)
@@ -322,11 +420,58 @@ class EutDialog(QDialog):
             except FieldError as exc:
                 raise FieldError(f"Tolerancias propias: {exc}") from exc
             values = {k: v for k, v in values.items() if k not in self.coupler_spec.profile.table_keys} | {k: v for k, v in own.items() if v is not None}
-        if self.original is not None:  # the .afcal of an antenna written in its YAML: kept (the form does not show them)
-            for key in ("especificacion_factor_antena", "factor_antena"):
-                if self.original.values.get(key) and key not in self.form.editors:
-                    values.setdefault(key, self.original.values[key])
+        if self.original is not None and self.original.values.get(ANTENNA_FACTOR_FIELD):  # written in its YAML: kept
+            values.setdefault(ANTENNA_FACTOR_FIELD, self.original.values[ANTENNA_FACTOR_FIELD])
+        if self._antenna:  # its own criteria: servicios/<LE>/especificacion_factor_antena.afcal (0.23.2)
+            for key in (ANTENNA_SPEC_FIELD, ANTENNA_REFERENCE_FIELD):
+                values.pop(key, None)
+            try:
+                own = self.afcal_editor.values()
+            except FieldError as exc:
+                raise FieldError(f"Especificación del factor de antena: {exc}") from exc
+            if own is not None:
+                values[ANTENNA_SPEC_FIELD] = eut_spec_reference(self.library, self.reference.text().strip())
+                if self.afcal_editor.reference():
+                    values[ANTENNA_REFERENCE_FIELD] = self.afcal_editor.reference()
         return values
+
+    # ── an antenna: its own criteria (0.23.2) ──────────────────────────────
+    def _show_antenna_spec(self, values: dict) -> None:
+        """Its own specification in the card (loaded once) and what its model gives, above."""
+        kind = self.inherited["tipo"].value if "tipo" in self.inherited else None
+        self.afcal_editor.set_unit(antenna_unit(kind))
+        if not self._afcal_loaded and self.original is not None:
+            load_antenna_factor(self.afcal_editor, self.library, self.original.values.get(ANTENNA_SPEC_FIELD))
+            self.afcal_editor.set_reference(self.original.values.get(ANTENNA_REFERENCE_FIELD))
+        self._afcal_loaded = True
+        resolved = self.inherited.get(ANTENNA_SPEC_FIELD)
+        text = "Su modelo no tiene especificación del factor de antena: sin una propia, se calibra sin límites (CALIBRADA)."
+        if resolved is not None and resolved.value:
+            try:
+                model = load_spec(self.library.root / str(resolved.value), self.model.currentData(), 0.0, antenna_unit(kind))
+                text = f"Sin especificación propia se usa la de su modelo. {model.describe()}."
+            except AntennaDataError as exc:
+                text = f"La especificación de su modelo no se puede leer: {exc}"
+        self.afcal_inherited.setText(text)
+
+    def choose_calibration(self) -> bool:
+        """The criteria from one of the calibrations of the EUT (its .afcal) with a common tolerance."""
+        found = antenna_calibrations(self.library, self.reference.text().strip())
+        if not found:
+            QMessageBox.information(self, self.windowTitle(), "El EUT no tiene calibraciones de antena con su factor de antena (.afcal).")
+            return False
+        dialog = CalibrationChoiceDialog(found, self)
+        if dialog.exec() != QDialog.DialogCode.Accepted or dialog.choice() is None:
+            return False
+        record, path = dialog.choice()
+        self.use_calibration(record, path, dialog.tolerance.value())
+        return True
+
+    def use_calibration(self, record, path: Path, tolerance_db: float) -> None:
+        """The factor of ``record`` (its .afcal at ``path``) as the criteria of the EUT, ± ``tolerance_db``."""
+        self.afcal_editor.load_values(*spec_from_calibration(path, tolerance_db))
+        reference = calibration_reference(record)
+        self.afcal_editor.set_reference(reference[:1].upper() + reference[1:])
 
     def export_specifications(self, path: str | Path | None = None) -> Path | None:
         """The specifications of the EUT as they are in the form, to a .yaml file."""
@@ -340,6 +485,8 @@ class EutDialog(QDialog):
     def _save(self) -> None:
         try:
             eut = self.build()
+            if self._antenna and eut.values.get(ANTENNA_SPEC_FIELD):  # its own criteria, in its folder
+                self.afcal_editor.save_afcal(self.library.root / eut.values[ANTENNA_SPEC_FIELD])
             self.library.save_eut(eut)
         except (FieldError, LibraryError, OSError) as exc:
             QMessageBox.warning(self, self.windowTitle(), str(exc))
