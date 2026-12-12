@@ -1,0 +1,18 @@
+# LISN V-AMN de CISPR 16-1-2 de 50 Ω ‖ (5 µH + 1 Ω) (4.5, de 0,15 a 108 MHz), 2 líneas con toma de raqueta (0.24).
+formato: calelektra/modelo@0.3
+id: lisn_5uh_raqueta
+categoria: lisn
+grupo: lisn_cispr_16_1_2
+fabricante: Genérico
+modelo: LISN V-AMN 5 µH de 2 líneas (raqueta)
+campos:
+  red_nominal: cispr_5uh_1ohm
+  rango_frecuencia: [150 kHz, 108 MHz]
+  lineas: [L1, N]
+  control: manual
+  atenuador_interno_db: 10
+  toma_eut: raqueta
+  conector_eut: { familia: raqueta, genero: hembra }
+  conector_rx: { familia: N, genero: hembra }
+  conector_red: { familia: bornes, genero: hembra }
+  corriente_max_a: 25

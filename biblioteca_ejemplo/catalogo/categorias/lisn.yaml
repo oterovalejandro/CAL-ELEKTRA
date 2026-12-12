@@ -1,21 +1,168 @@
+# LISN / red artificial de alimentación (0.24: docs/25_lisn.md).
+#
+# Cada línea se calibra por separado con respecto a tierra (la tierra de referencia o la envolvente): su impedancia
+# en el terminal EUT (módulo y fase), el factor de división de tensión entre el terminal EUT y el puerto receptor
+# (con la compensación de CISPR 16-1-2 A.8) y, si la norma lo pide, el aislamiento entre el borne de red y el puerto
+# receptor (CISPR 16-1-2 4.8).
+#
+# Cada dato en su sitio:
+#   - grupo: la norma (las LISN se agrupan por norma: cada una tiene su casuística); el grupo no tiene fabricante;
+#   - modelo: el fabricante, la red nominal de su norma (las de CISPR 16-1-2, MIL-STD-461G y ECSS-E-ST-20-07C; la de
+#     ECSS con sus x µH, y Ω y el condensador), las líneas, la toma del EUT (Schuko, CEE monofásica o trifásica,
+#     raqueta, bornes…), el puerto receptor y su atenuador interno, la selección de línea y, opcional, la curva de
+#     impedancia de su especificación (un CSV: Freq(Hz), Z(ohm), Fase(deg), TolZ(%), TolFase(deg));
+#   - cada LISN (unidad o EUT) puede tener su propia curva (p. ej. su calibración inicial) y sus tolerancias.
 formato: calelektra/categoria@0.3
 id: lisn
 nombre: LISN / red artificial (AMN)
 clase: pasivo
 rf: true
+requiere_calibracion: true
+requiere_grupo: true             # 0.24: toda LISN va en el grupo de su norma
+criterios_grupo: [norma]
+campos_grupo: [norma]
+fabricante_en_grupo: false
 puertos:
   - { nombre: EUT, conector: conector_eut }
   - { nombre: RX, conector: conector_rx }
-  - { nombre: RED }
+  - { nombre: RED, conector: conector_red }
 campos:
-  rango_frecuencia: { etiqueta: Rango de frecuencia, tipo: rango_frecuencia, nivel: modelo, obligatorio: true, grupo: RF }
-  lineas: { etiqueta: Líneas, tipo: multiopcion, opciones: [L1, L2, L3, N], nivel: modelo, obligatorio: true }
+  norma:
+    etiqueta: Norma
+    tipo: opcion
+    opciones: [cispr_16_1_2, mil_std_461, ecss_e_st_20_07]
+    etiquetas_opciones: { cispr_16_1_2: CISPR 16-1-2, mil_std_461: MIL-STD-461G, ecss_e_st_20_07: ECSS-E-ST-20-07C }
+    nivel: grupo
+    obligatorio: true
+    grupo: Norma
+    descripcion: La de su grupo (las LISN se agrupan por norma); da las redes, las tolerancias y si se mide el aislamiento.
   red_nominal:
     etiqueta: Red nominal
     tipo: opcion
-    opciones: ["50Ω‖(50µH+5Ω)", "50Ω‖50µH", "50Ω‖5µH+1Ω"]
+    opciones: [cispr_50uh_5ohm, cispr_50uh, cispr_50uh_5ohm_ab, cispr_5uh_1ohm, cispr_150ohm, mil_50uh, mil_5uh, ecss]
+    etiquetas_opciones:
+      cispr_50uh_5ohm: "CISPR 16-1-2 4.3: 50 Ω ‖ (50 µH + 5 Ω), 9 kHz – 150 kHz"
+      cispr_50uh: "CISPR 16-1-2 4.4: 50 Ω ‖ 50 µH, 0,15 – 30 MHz"
+      cispr_50uh_5ohm_ab: "CISPR 16-1-2 4.3 y 4.4: 50 Ω ‖ (50 µH + 5 Ω), 9 kHz – 30 MHz"
+      cispr_5uh_1ohm: "CISPR 16-1-2 4.5: 50 Ω ‖ (5 µH + 1 Ω), 0,15 – 108 MHz"
+      cispr_150ohm: "CISPR 16-1-2 4.6: V-AMN de 150 Ω"
+      mil_50uh: "MIL-STD-461G: LISN de 50 µH (figuras 6 y 7)"
+      mil_5uh: "MIL-STD-461G: LISN de 5 µH (figuras A-2 y A-3)"
+      ecss: "ECSS-E-ST-20-07C: x µH, y Ω y 50 Ω a la envolvente (figura 5-2)"
+    nivel: modelo
+    grupo: Norma
+    descripcion: >-
+      La impedancia nominal en el terminal EUT de cada línea si no hay curva de impedancia (CSV). Sin ella, la red
+      por defecto de su norma.
+  inductancia_uh:
+    etiqueta: Inductancia por línea (x)
+    tipo: numero
+    unidad: µH
+    minimo: 0
+    nivel: modelo
+    grupo: Norma
+    descripcion: Solo ECSS-E-ST-20-07C (5.2.4); 2 µH si el plan de ensayo no dice otra.
+  resistencia_ohm:
+    etiqueta: Resistencia por línea (y)
+    tipo: numero
+    unidad: Ω
+    minimo: 0
+    nivel: modelo
+    grupo: Norma
+    descripcion: Solo ECSS-E-ST-20-07C (5.2.4); 0,1 Ω si el plan de ensayo no dice otra.
+  condensador_uf:
+    etiqueta: Condensador de desacoplo
+    tipo: numero
+    unidad: µF
+    minimo: 0
+    nivel: modelo
+    grupo: Norma
+    descripcion: >-
+      Solo ECSS-E-ST-20-07C: de 470 nF a 10 µF hacia la envolvente, en el lado de la fuente.
+  rango_frecuencia: { etiqueta: Rango de frecuencia, tipo: rango_frecuencia, nivel: modelo, obligatorio: true, grupo: RF }
+  lineas:
+    etiqueta: Líneas
+    tipo: multiopcion
+    opciones: [L1, L2, L3, N]
     nivel: modelo
     obligatorio: true
-  control: { etiqueta: Selección de línea, tipo: opcion, opciones: [manual, remoto], nivel: modelo, por_defecto: manual }
-  conector_rx: { etiqueta: Conector del puerto receptor, tipo: conector, nivel: modelo, obligatorio: true, grupo: Conectores }
+    grupo: RF
+    descripcion: Las que se calibran, cada una respecto a tierra (no el conductor de protección PE).
+  control:
+    etiqueta: Selección de línea
+    tipo: opcion
+    opciones: [manual, remoto]
+    etiquetas_opciones: { manual: Manual (conmutador), remoto: Remota }
+    nivel: modelo
+    por_defecto: manual
+    grupo: RF
+  puerto_receptor:
+    etiqueta: Puerto receptor
+    tipo: booleano
+    nivel: modelo
+    por_defecto: true
+    grupo: RF
+    descripcion: >-
+      Una LISN de ECSS no tiene: sus 50 Ω están dentro y las emisiones se miden con sondas de corriente. Sin
+      puerto receptor solo se mide la impedancia.
+  atenuador_interno_db:
+    etiqueta: Atenuador interno del puerto receptor
+    tipo: numero
+    unidad: dB
+    minimo: 0
+    nivel: modelo
+    por_defecto: 0
+    grupo: RF
+    descripcion: El de 10 dB de CISPR 16-1-2 4.2 si está dentro de la red; se suma al requisito de aislamiento (A).
+  toma_eut:
+    etiqueta: Toma del EUT
+    tipo: opcion
+    opciones: [schuko, cee_monofasica, cee_trifasica, raqueta, bornes, terminales, mil]
+    etiquetas_opciones:
+      schuko: Schuko (CEE 7/3)
+      cee_monofasica: CEE 16 A monofásica (2P+T)
+      cee_trifasica: CEE 16 A trifásica (3P+N+T)
+      raqueta: Raqueta
+      bornes: Bornes
+      terminales: Terminales
+      mil: Terminales de una LISN de MIL-STD-461
+    nivel: modelo
+    por_defecto: terminales
+    grupo: Conectores
+    descripcion: Donde se conecta el EUT; el adaptador de medida del setup debe encajar en ella (conexión del terminal EUT).
   conector_eut: { etiqueta: Conexión del terminal EUT, tipo: conector, nivel: modelo, por_defecto: { familia: terminales }, grupo: Conectores }
+  conector_rx: { etiqueta: Conector del puerto receptor, tipo: conector, nivel: modelo, grupo: Conectores }
+  conector_red: { etiqueta: Conexión del borne de red, tipo: conector, nivel: modelo, por_defecto: { familia: terminales }, grupo: Conectores }
+  corriente_max_a: { etiqueta: Corriente máxima por línea, tipo: numero, unidad: A, minimo: 0, nivel: modelo, grupo: Hoja de datos }
+  tension_max_v: { etiqueta: Tensión máxima, tipo: numero, unidad: V, minimo: 0, nivel: modelo, grupo: Hoja de datos }
+  especificacion_impedancia:
+    etiqueta: Curva de impedancia (CSV)
+    tipo: texto
+    nivel: ambos
+    en_formulario: false
+    grupo: Especificación
+    descripcion: >-
+      Freq(Hz), Z(ohm), Fase(deg), TolZ(%), TolFase(deg): la del EUT (su calibración inicial) o la del fabricante. Se
+      edita en la tarjeta «Curva de impedancia» (pegar, importar o exportar el CSV).
+  referencia_especificacion_impedancia:
+    etiqueta: Origen de la curva
+    tipo: texto
+    nivel: ambos
+    en_formulario: false
+    grupo: Especificación
+  tolerancia_impedancia_pct:
+    etiqueta: Tolerancia de |Z|
+    tipo: numero
+    unidad: "%"
+    minimo: 0
+    nivel: ambos
+    grupo: Especificación
+    descripcion: ± sobre la nominal; sin ella, la de la curva o la de la norma (CISPR 16-1-2 y MIL-STD-461G, 20 %).
+  tolerancia_fase_deg:
+    etiqueta: Tolerancia de la fase
+    tipo: numero
+    unidad: "°"
+    minimo: 0
+    nivel: ambos
+    grupo: Especificación
+    descripcion: ± sobre la nominal; sin ella, la de la curva o la de la norma (CISPR 16-1-2, 11,5°).

@@ -1,0 +1,17 @@
+# LISN de 50 µH de MIL-STD-461G (4.3.6, figura 6): una línea por unidad, con bornes y salida de señal N (0.24).
+formato: calelektra/modelo@0.3
+id: lisn_mil_50uh
+categoria: lisn
+grupo: lisn_mil_std_461
+fabricante: Genérico
+modelo: LISN 50 µH MIL-STD-461G
+campos:
+  red_nominal: mil_50uh
+  rango_frecuencia: [10 kHz, 100 MHz]
+  lineas: [L1]
+  control: manual
+  toma_eut: mil
+  conector_eut: { familia: bornes, genero: hembra }
+  conector_rx: { familia: N, genero: hembra }
+  conector_red: { familia: bornes, genero: hembra }
+  corriente_max_a: 50

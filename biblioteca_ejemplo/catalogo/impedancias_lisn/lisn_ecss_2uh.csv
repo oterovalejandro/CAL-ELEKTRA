@@ -1,0 +1,16 @@
+# Curva típica de impedancia de la LISN ECSS 2 µH (ejemplo; la de la red de ECSS-E-ST-20-07C, figura 5-2:
+# 2 µH y 0,1 Ω, 10 µF de desacoplo y 50 Ω a la envolvente). Sin tolerancias: las da el plan de ensayo.
+Freq(Hz)	Z(ohm)	Fase(deg)	TolZ(%)	TolFase(deg)
+10000	1.466	-84.421		
+20000	0.552	-78.970		
+50000	0.325	71.767		
+100000	1.100	83.539		
+200000	2.428	84.866		
+500000	6.192	81.971		
+1000000	12.150	75.480		
+2000000	22.414	63.139		
+5000000	39.093	38.478		
+10000000	46.445	21.691		
+20000000	49.035	11.251		
+50000000	49.842	4.550		
+100000000	49.960	2.279		

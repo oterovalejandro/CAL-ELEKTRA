@@ -85,6 +85,14 @@ class ImpedanceCurve:
         return bool(len(self.frequencies)) and self.frequencies[0] <= start * (1 + 1e-9) and stop <= self.frequencies[-1] * (1 + 1e-9)
 
 
+def _is_number(text: str) -> bool:
+    try:
+        float(text.strip().replace(",", "."))
+    except ValueError:
+        return False
+    return True
+
+
 def _number(text: str) -> float:
     text = text.strip().replace(",", ".")
     return float(text) if text else math.nan
@@ -104,7 +112,7 @@ def parse_impedance_curve(text: str) -> ImpedanceCurve:
     reader = list(csv.reader(io.StringIO("\n".join(body)), delimiter=delimiter))
     header = [cell.strip().lower() for cell in reader[0]]
     scale = 1.0
-    if any(ch.isalpha() for ch in "".join(header)):
+    if header and not _is_number(header[0]):  # a header (not «1e6»: a number in scientific notation)
         unit = header[0].replace(" ", "")
         for name, factor in FREQUENCY_SCALES.items():
             if unit.endswith((name, f"({name})", f"[{name}]")):

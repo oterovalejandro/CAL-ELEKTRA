@@ -1,0 +1,14 @@
+# LISN (V-AMN) de CISPR 16-1-2 (0.24): las redes de 4.3 a 4.6 y su aislamiento (4.8, tabla 4). Tolerancias de la
+# norma: ±20 % en |Z| y ±11,5° en la fase; la de 150 Ω, (150 ± 20) Ω y |φ| ≤ 20°.
+formato: calelektra/grupo@0.3
+id: lisn_cispr_16_1_2
+nombre: LISN CISPR 16-1-2
+categoria: lisn
+criterio: norma
+descripcion: >-
+  Redes artificiales en V de CISPR 16-1-2 (tomas Schuko, CEE monofásicas y trifásicas, raqueta o bornes): impedancia
+  de cada línea respecto a tierra, factor de división de tensión y aislamiento.
+conectores: [N, BNC, schuko, cee_2p_t, cee_3p_n_t, raqueta, bornes, terminales]
+campos:
+  norma: cispr_16_1_2
+  red_nominal: cispr_50uh_5ohm_ab

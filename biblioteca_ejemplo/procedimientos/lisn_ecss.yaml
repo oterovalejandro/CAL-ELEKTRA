@@ -1,0 +1,34 @@
+# Plantilla de ensayo de las LISN de ECSS-E-ST-20-07C (0.24): la impedancia de cada línea entre la salida del lado
+# del EUT y la envolvente, con la entrada de alimentación sin terminar (5.2.4 i), con un camino (sin puerto
+# receptor). La curva nominal es la del fabricante (el CSV de su modelo) y la tolerancia, la del plan de ensayo
+# (EMEVP): ±20 % en |Z| desde 100 kHz, por encima de la resonancia serie de la inductancia con el condensador de
+# desacoplo (la fase solo se caracteriza).
+formato: calelektra/procedimiento@0.3
+id: lisn_ecss
+nombre: LISN ECSS-E-ST-20-07C — impedancia por línea
+version: "1.0"
+estado: borrador
+algoritmo: vna_lisn
+grupo: lisn_ecss_e_st_20_07
+hardware_setup: lisn_bornes_1p_VNA-BF
+eut: LE9205.001
+puertos_eut: [EUT]
+rango_ensayo: [100 kHz, 100 MHz]
+lisn:
+  red: abierta
+  division:
+    activa: false
+  aislamiento:
+    medir: "no"
+  tolerancias:
+    impedancia_pct: 20
+barrido:
+  potencia_dbm: -10
+  ifbw: 100 Hz
+calibracion:
+  metodo: automatico
+exportacion:
+  formato: MA
+informe:
+  procedimiento: PC-LISN-03
+  intervalo: Anual

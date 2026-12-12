@@ -10,7 +10,7 @@ descripcion: >
   Calibración OSM en el plano de referencia (final del camino de P1), medida de
   la reflexión del puerto del DUT, impedancia y exportación a Touchstone (.s1p)
   y CSV.
-algoritmos: [vna_1_puerto]
+algoritmos: [vna_1_puerto, vna_lisn]   # 0.24: también la impedancia de cada línea de una LISN
 caminos:
   P1:
     etiqueta: Camino P1

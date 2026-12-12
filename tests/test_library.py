@@ -13,6 +13,7 @@ def test_example_library_loads_cleanly(library: Library):
     assert set(library.templates) == {
         "camino_rf_2p_s", "camino_rf_2p_s21", "impedancia_1p", "acoplador_4p", "sac_nsa", "sac_svswr", "sonda_corriente_jig",
         "antena_espacio_libre", "monopolo_ecsm", "cuadro_celda_tem", "cuadros_coaxiales",  # the calibration of antennas (0.23)
+        "lisn_2p",  # the LISN with two paths (0.24)
     }  # fmt: skip
     assert {"cable_292_mascara", "cable_292_insertable", "cable_coaxial_n", "lisn_cispr16"} <= set(library.procedures)
     assert {"transmision_coaxial_n", "acoplador_2_18ghz_20db"} <= set(library.procedures)
@@ -48,7 +49,7 @@ def test_inherited_template(library_copy):
     assert template.roles["dut"].categories == ["antena"] and template.roles["dut"].is_dut  # overridden, the rest inherited
     assert template.roles["kit_cal"].cardinality == "0..1"  # inherited
     assert template.paths["P1"].label == "Camino de la antena" and template.paths["P1"].categories == ["cable_coaxial"]  # «cable_medida»: read as such
-    assert template.algorithms == ["vna_1_puerto"] and template.default_range == FrequencyRange(30e6, 1e9)
+    assert template.algorithms == ["vna_1_puerto", "vna_lisn"] and template.default_range == FrequencyRange(30e6, 1e9)
     severities = {r.id: r.severity for r in template.requirements}
     assert severities == {"vna_puertos": "error", "vna_osm": "aviso"}  # parent requirements + own ones (same id: replaced)
 

@@ -121,10 +121,10 @@ def test_a_coupler_imported_pair_by_pair(library, tmp_path):
     assert failed.status == "error" and "no tiene las frecuencias de" in failed.message
 
 
-def test_a_lisn_imported_on_the_day_of_its_measurement(library, tmp_path):
-    measured = measured_run(library, "lisn_cispr16", E5061B_VALID_DAY)
+def test_an_impedance_imported_on_the_day_of_its_measurement(library, tmp_path):
+    measured = measured_run(library, "carga_n_impedancia", E5061B_VALID_DAY)
     s1p = result_files(measured.record)["DUT"]
-    procedure = library.procedures["lisn_cispr16"]
+    procedure = library.procedures["carga_n_impedancia"]
     day = datetime.combine(E5061B_VALID_DAY, MEASURED.time())
     record = ImportRunner(library, procedure, {"DUT": s1p}, day, folder=tmp_path).run().record
     assert record.status == "completado" and record.results == measured.record.results

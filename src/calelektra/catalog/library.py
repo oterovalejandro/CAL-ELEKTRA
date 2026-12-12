@@ -203,6 +203,7 @@ class Library:
         self._check_coupler_category()
         self._check_probe_category()
         self._check_antenna_category()
+        self._check_lisn_category()
         self._cross_check()
 
     def _check_coupler_category(self) -> None:
@@ -242,6 +243,21 @@ class Library:
                 "categoria.anterior",
                 f"La categoría «{category.name}» de la biblioteca es antigua: {why}. Actualícela con "
                 "«python tools/migrar_acopladores.py <biblioteca>» (docs/20 §9).",
+                category.source_path,
+            )
+
+    def _check_lisn_category(self) -> None:
+        """A category ``lisn`` of before 0.24 (not grouped by standard): how to bring it up to date."""
+        from calelektra.catalog.migration import lisn_category_outdated
+
+        category = self.categories.get("lisn")
+        why = lisn_category_outdated(category)
+        if why:
+            self._issue(
+                Severity.WARNING,
+                "categoria.anterior",
+                f"La categoría «{category.name}» de la biblioteca es antigua: {why}. Actualícela con "
+                "«python tools/migrar_lisn.py <biblioteca>» (docs/25 §8).",
                 category.source_path,
             )
 

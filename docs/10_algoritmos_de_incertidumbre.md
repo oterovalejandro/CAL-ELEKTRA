@@ -180,7 +180,7 @@ Las gráficas no calculan incertidumbre nueva: transforman la U de los parámetr
 
 ## 4. Incertidumbre de la impedancia (nueva en 0.8.4)
 
-`uncertainty/impedance.py`. La usa la medida de impedancia en 1 puerto (algoritmo `vna_1_puerto`; la LISN del ejemplo). Las decisiones aprobadas son:
+`uncertainty/impedance.py`. La usa la medida de impedancia en 1 puerto (algoritmo `vna_1_puerto`; la carga del ejemplo) y la impedancia de cada línea de una LISN (`vna_lisn`, 0.24, §5.10). Las decisiones aprobadas son:
 
 - la tangencial nunca menor que la radial (§4.3);
 - cota exacta donde el primer orden no vale (§4.6);
@@ -557,6 +557,27 @@ VNA:           U(|S21|)/k de cada medida (§2.7, con la temperatura del ensayo a
 - **Conformidad** con la especificación del fabricante (0.23.1): AF_esp − T − t_A ≤ AF ≤ AF_esp + T + t_A en cada punto, sin sumar U (como en los demás certificados; un punto que pasa con su valor y no con valor ± U da el comentario de la incertidumbre). `docs/24` §6.
 - **Comprobación**: `tests/test_antennas.py` (los ejemplos de CISPR 16-1-6 y de ARP958, la media cuadrática frente a Monte Carlo), `tests/test_antenna_calibration.py` (el banco simulado recupera el factor de cada antena) y `tests/test_antenna_factor_files.py` (los `.afcal` y la especificación).
 
+### 5.10 LISN (nuevo en 0.24)
+
+`procedures/lisn.py` (`lisn_results`), `procedures/lisn_spec.py`, `uncertainty/impedance.py`. Todo el detalle en [`25_lisn.md`](25_lisn.md) §4 y §5. Cada línea de la LISN respecto a tierra, con las incertidumbres expandidas de las trazas del VNA (§2.7, la k de la plantilla):
+
+```
+Impedancia:          Z = 50·(1 + S11)/(1 − S11) en el terminal EUT; U de |Z| y de su fase: las de §4 con U(S11)
+Factor de división:  compensación (CISPR 16-1-2 A.8):  FDT = 20·lg|S21_comp| − 20·lg|S21_div|
+                     U = √(U²_S21,comp + U²_S21,div)                     (dB, sin correlación)
+                     calculado (2 puertos en el terminal EUT y en el puerto receptor): FDT = 20·lg|1 + S11| − 20·lg|S21|
+                     |δΓ| = √(U_ρ² + (ρ·U_φ)²),  U_ρ = ρ·(10^(U_dB/20) − 1)
+                     U = √(U²_|1+Γ| + U²_S21),   U_|1+Γ| = 20·lg(1 + |δΓ|/|1 + Γ|)
+Aislamiento:         A_ais = 20·lg|S21_ref| − 20·lg|S21_ais|  (CISPR 16-1-2 4.8.2: V1 − V2)
+                     U = √(U²_S21,ais + U²_S21,ref);  sin la referencia, U = U_S21,ais
+```
+
+- **Las dos transmisiones** del factor de división y del aislamiento se suman en cuadratura, sin correlación: el error de seguimiento de la transmisión que comparten se cancelaría en el cociente y la suma lo cubre por exceso (como el laboratorio con dos medidas sucesivas).
+- **Por debajo del rango de niveles** del fichero de incertidumbres (un aislamiento de 100 dB), el punto queda sin incertidumbre (como en cualquier traza, §2.7).
+- **Conformidad**: los límites de |Z| y de su fase (nominal ± tolerancia, `docs/25` §3), FD + A del aislamiento y, con tolerancia, el factor de división nominal ± t; el valor de cada punto sin sumar U (un punto que pasa con su valor y no con valor ± U da el comentario de la incertidumbre).
+- **Condiciones ambientales**: al cargarlas se recalculan las incertidumbres de las trazas (§2.8) y, con ellas, las de cada línea, sus CSV y su evaluación (`refresh_lisn_results`).
+- **Comprobación**: `tests/test_lisn.py` (las redes frente a las tablas de las normas, el banco simulado: el factor de división por compensación y el calculado coinciden; la evaluación, el recálculo, el certificado).
+
 ## 6. Incertidumbre con dependencias: los ficheros de METAS VNA Tools (nuevo en 0.11)
 
 Un `.sdatb` no guarda incertidumbres, sino su presupuesto: la propagación lineal (LinProp) de METAS UncLib.
@@ -792,13 +813,14 @@ Como METAS VNA Tools: las definiciones de los patrones, con sus dependencias de 
 | `uncertainty/engine.py` | Algoritmo del laboratorio (§2.1 – 2.6) |
 | `uncertainty/traces.py` | Trazas punto a punto (§2.7) |
 | `uncertainty/impedance.py` | Incertidumbre de Z (§4): `impedance_uncertainty`, `ImpedanceUncertainty`, `impedance_text` |
-| `procedures/record_uncertainty.py` | Cálculo de un ensayo, estado pendiente / completa y recálculo con la sonda TPH (§2.8); llama a la de Z en `vna_1_puerto` |
+| `procedures/record_uncertainty.py` | Cálculo de un ensayo, estado pendiente / completa y recálculo con la sonda TPH (§2.8); llama a la de Z en `vna_1_puerto` y en las medidas de impedancia de `vna_lisn` |
 | `procedures/results.py` | Columnas de U en los CSV (`uncertainty_columns`, `impedance_columns`) |
 | `gui/plots.py` | Zonas sombreadas y conversiones (§3), retardo de grupo |
 | `procedures/cable_results.py` | Resultados de un cable por sentido y su U (§5) |
 | `procedures/probe.py`, `procedures/jig.py` | Pérdida de inserción y factor de una sonda de corriente, con U asimétrica en lineal; VSWR y thru de un JIG (§5.8) |
 | `antennas/factor.py`, `antennas/phase_centre.py` | Factor de antena de cada método, constante K del par, campo cercano y centros de fase (§5.9) |
 | `antennas/instruments.py`, `antennas/budget.py`, `antennas/defaults.py` | Medidores por componentes, presupuesto de incertidumbre con la derivación a dB y presupuestos por defecto (§5.9) |
+| `procedures/lisn.py`, `procedures/lisn_spec.py`, `lisn/networks.py` | Impedancia, factor de división y aislamiento de cada línea de una LISN con su U; redes de las normas (§5.10) |
 | `core/networks.py` | `group_delay`, `step_delay`, `smoothed` y `transmission_delay` (§5.3) |
 | `sdata/unclib.py` | Números con dependencias, u de las distribuciones, covarianza y `cross_covariance` (§6.1 – 6.2), entradas a partir de una covarianza (§6.3) |
 | `sdata/model.py` | `standard_uncertainty` y `point_covariance` de los parámetros S |
@@ -808,7 +830,8 @@ Como METAS VNA Tools: las definiciones de los patrones, con sus dependencias de 
 | `kits/specs.py`, `kits/standards.py` | Especificaciones eléctricas → incertidumbre, tabla de un patrón (§7.2) |
 | `kits/calibration.py` | Desviaciones de los valores reales, resultado y especificación propia (§7.4) |
 | `kits/contribution.py` | Contribución del kit a una medida calibrada (§7.5) |
-| `tests/test_uncertainty.py` | Motor frente al script del laboratorio; incertidumbre del ensayo de la LISN, con Z |
+| `tests/test_uncertainty.py` | Motor frente al script del laboratorio; incertidumbre del ensayo de impedancia de un puerto, con Z |
+| `tests/test_lisn.py` | §5.10: redes, banco simulado, factor de división por compensación y calculado, evaluación y recálculo |
 | `tests/test_uncertainty_impedance.py` | Fórmulas de §4 frente a Monte Carlo y al muestreo del disco |
 | `tests/test_conditions.py` | Pendiente / completa y recálculo, también de Z |
 | `tests/test_cable_certificate.py` | Retardo de grupo, resultados por sentido con su U y sus límites frente al certificado del laboratorio |

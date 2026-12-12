@@ -32,6 +32,12 @@ FAMILIES: dict[str, str] = {
     "TNC": "TNC",
     "PC-7": "PC-7 (APC-7, sin género)",
     "terminales": "Terminales / bornas (no coaxial)",
+    # the power outlets of the EUT terminals of the LISN and the plugs of their adapters (0.24): not coaxial
+    "schuko": "Schuko (CEE 7/3 – 7/4)",
+    "cee_2p_t": "CEE 16 A monofásica (2P+T)",
+    "cee_3p_n_t": "CEE 16 A trifásica (3P+N+T)",
+    "raqueta": "Raqueta",
+    "bornes": "Bornes de 4 mm",
 }
 GENDERS: dict[str, str] = {"macho": "macho", "hembra": "hembra", "sin_genero": "sin género"}
 
@@ -41,7 +47,8 @@ MECHANICAL_GROUPS = [frozenset({"3.5 mm", "2.92 mm", "SMA"}), frozenset({"2.4 mm
 # with the same rules as that interface (an NMD 2,92 mm is a 2,92 mm); the family only names the connector.
 RUGGEDIZED = {"NMD 2.92 mm": "2.92 mm"}
 SEXLESS = frozenset({"PC-7"})
-NOT_COAXIAL = frozenset({"terminales"})
+POWER_OUTLETS = frozenset({"schuko", "cee_2p_t", "cee_3p_n_t", "raqueta", "bornes"})  # a plug (macho) in a socket (hembra)
+NOT_COAXIAL = frozenset({"terminales"}) | POWER_OUTLETS
 
 # Connector types of R&S ZNx analyzers, by name: the connectors of the ports in a calibration
 # (SENS:CORR:COLL:SCON<port> '<type>', MALE | FEMALE) and the kits (SENS:CORR:CKIT:LSEL '<type>', '<kit>', '<label>'),
@@ -91,6 +98,14 @@ _ALIASES = {
     "apc-7": "PC-7",
     "bnc": "BNC",
     "tnc": "TNC",
+    "cee 7/3": "schuko",
+    "cee 7/4": "schuko",
+    "cee 2p+t": "cee_2p_t",
+    "cee monofásica": "cee_2p_t",
+    "cee 3p+n+t": "cee_3p_n_t",
+    "cee trifásica": "cee_3p_n_t",
+    "banana": "bornes",
+    "bornes": "bornes",
 }
 _GENDER_ALIASES = {
     "m": "macho",
@@ -201,6 +216,12 @@ class Connector:
 
 def mating_issue(a: Connector, b: Connector) -> tuple[Severity, str] | None:
     """``None`` if both connectors mate correctly; otherwise severity and reason."""
+    if a.family in POWER_OUTLETS and b.family in POWER_OUTLETS:  # the plug of an adapter in the outlet of a LISN (0.24)
+        if a.family != b.family:
+            return Severity.ERROR, f"tomas incompatibles: {FAMILIES[a.family]} con {FAMILIES[b.family]}"
+        if a.gender == b.gender and a.gender != "sin_genero":
+            return Severity.ERROR, f"mismo género ({GENDERS[a.gender]}): hace falta una clavija en una base"
+        return None
     if not a.coaxial or not b.coaxial:
         return None if a.family == b.family else (Severity.INFO, "conexión no coaxial: no se comprueba")
     a, b = Connector(interface_family(a.family), a.gender), Connector(interface_family(b.family), b.gender)  # NMD: its interface

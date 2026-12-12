@@ -1,0 +1,28 @@
+# Plantilla de ensayo de las LISN V-AMN de 50 Ω ‖ (5 µH + 1 Ω) de CISPR 16-1-2 (4.5, de 0,15 a 108 MHz) con toma de
+# raqueta (0.24): el factor de división se calcula de la medida de impedancia, 20·lg|(1 + S11)/S21| (sin la T).
+formato: calelektra/procedimiento@0.3
+id: lisn_cispr16_5uh
+nombre: LISN CISPR 16-1-2 de 5 µH (raqueta) — factor de división calculado
+version: "1.0"
+estado: borrador
+algoritmo: vna_lisn
+grupo: lisn_cispr_16_1_2
+hardware_setup: lisn_raqueta_2p_VNA-BF
+eut: LE9203.001
+puertos_eut: [EUT, RX]
+lisn:
+  red: abierta
+  division:
+    metodo: calculado
+  aislamiento:
+    medir: norma
+barrido:
+  potencia_dbm: -10
+  ifbw: 100 Hz
+calibracion:
+  metodo: automatico
+exportacion:
+  formato: MA
+informe:
+  procedimiento: PC-LISN-01
+  intervalo: Anual

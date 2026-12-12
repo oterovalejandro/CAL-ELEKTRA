@@ -80,7 +80,7 @@ def test_new_group_of_cables_in_four_steps(qapp, library):
     edit = GroupDialog(library, library.groups["sucoflex_118"])
     assert edit.save_button.isVisibleTo(edit) and not edit.category.isEnabled()
     assert edit.build().values == library.groups["sucoflex_118"].values
-    other = GroupDialog(library, library.groups["lisn_cispr16_50uh"])
+    other = GroupDialog(library, library.groups["lisn_cispr_16_1_2"])
     assert other.step_names == ["Identificación", "Datos", "Resumen"]
 
 

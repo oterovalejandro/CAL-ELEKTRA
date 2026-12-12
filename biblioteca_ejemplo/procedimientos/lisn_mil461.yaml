@@ -1,0 +1,32 @@
+# Plantilla de ensayo de las LISN de 50 µH de MIL-STD-461G (0.24): la impedancia de cada línea respecto a la
+# envolvente con la salida de señal en 50 Ω (PR2) y la entrada de potencia sin terminar (4.3.6: |Z| dentro del
+# ±20 % de la figura 7, sin requisito de fase) y el factor de división de tensión (la caída en el condensador de
+# acoplo de 0,25 µF que corrige CE102), con compensación y comparado con el de la red nominal ± 1 dB (criterio del
+# laboratorio). Sin aislamiento: MIL-STD-461G no lo exige.
+formato: calelektra/procedimiento@0.3
+id: lisn_mil461
+nombre: LISN MIL-STD-461G — impedancia y factor de división por línea
+version: "1.0"
+estado: borrador
+algoritmo: vna_lisn
+grupo: lisn_mil_std_461
+hardware_setup: lisn_bornes_2p_VNA-BF
+eut: LE9204.001
+puertos_eut: [EUT, RX]
+lisn:
+  red: abierta
+  division:
+    metodo: compensacion
+    tolerancia_db: 1
+  aislamiento:
+    medir: norma
+barrido:
+  potencia_dbm: -10
+  ifbw: 100 Hz
+calibracion:
+  metodo: automatico
+exportacion:
+  formato: MA
+informe:
+  procedimiento: PC-LISN-02
+  intervalo: Anual

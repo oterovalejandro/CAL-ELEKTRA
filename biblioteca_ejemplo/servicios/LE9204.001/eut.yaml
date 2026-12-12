@@ -1,0 +1,9 @@
+# LISN de MIL-STD-461G de un cliente (ejemplo, referencia ficticia): 50 µH, una línea.
+formato: calelektra/eut@0.3
+referencia: LE9204.001
+denominacion: LISN 50 µH MIL-STD-461G
+fabricante: Genérico
+modelo: LISN 50 µH MIL-STD-461G
+numero_serie: EJEMPLO-9204
+grupo: lisn_mil_std_461
+modelo_catalogo: lisn_mil_50uh

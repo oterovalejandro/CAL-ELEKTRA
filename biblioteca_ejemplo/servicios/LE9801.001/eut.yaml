@@ -1,0 +1,8 @@
+# Carga de 50 Ω N de un cliente (ejemplo, referencia ficticia): la medida genérica de impedancia en un puerto.
+formato: calelektra/eut@0.3
+referencia: LE9801.001
+denominacion: Carga de 50 Ω N
+fabricante: Genérico
+modelo: Carga N (m) 50 Ω
+numero_serie: EJEMPLO-9801
+modelo_catalogo: carga_n_50

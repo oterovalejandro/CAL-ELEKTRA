@@ -1,0 +1,78 @@
+# LISN con dos caminos (0.24, docs/25_lisn.md): cada línea respecto a tierra. P1 lleva el plano PR1 al terminal EUT
+# (cable de medida, un atenuador de 10 dB si se quiere y el adaptador de medida de la toma: la calibración se hace
+# en sus clavijas) y P2 lleva PR2 al puerto receptor (RX) de la LISN.
+#   - Impedancia: S11 en el terminal EUT de la línea con el puerto receptor en 50 Ω (PR2), con el borne de red
+#     abierto o en cortocircuito (CISPR 16-1-2 4.2; MIL-STD-461G 4.3.6).
+#   - Factor de división de tensión (CISPR 16-1-2 4.11 y A.8, figura A.6): la compensación con la T en el terminal
+#     EUT (PR2 lee su tensión) y la medida con PR2 en el puerto receptor y la rama libre de la T en 50 Ω.
+#   - Aislamiento (CISPR 16-1-2 4.8, figura H.1): PR1 en el borne de red, el terminal EUT en 50 Ω y PR2 en el
+#     puerto receptor, con su referencia V1 (PR1, con el adaptador del borne de red, unido a PR2).
+# La T, el adaptador del borne de red y la carga de 50 Ω son accesorios de las medidas: quedan registrados.
+formato: calelektra/plantilla_setup@0.4
+id: lisn_2p
+nombre: LISN — impedancia, factor de división y aislamiento (2 caminos)
+version: "1.0"
+estado: borrador
+descripcion: >-
+  Calibración de PR1 (terminal EUT, en las clavijas del adaptador de medida) y PR2 (puerto receptor); por cada línea,
+  impedancia (módulo y fase), factor de división de tensión con su compensación y aislamiento.
+algoritmos: [vna_lisn]
+caminos:
+  P1:
+    etiqueta: Camino al terminal EUT
+    categorias: [cable_coaxial, adaptador, atenuador, path]
+  P2:
+    etiqueta: Camino al puerto receptor
+    categorias: [cable_coaxial, adaptador, atenuador, path]
+roles:
+  vna:
+    categoria: vna
+    etiqueta: VNA
+  kit_cal:
+    categoria: kit_calibracion
+    etiqueta: Kit de calibración
+    cardinalidad: "0..1"
+    descripcion: Opcional. Sin kit asignado se usa el kit seleccionado en el VNA (no queda registrado).
+  dut:
+    categoria: [lisn]
+    etiqueta: LISN
+    es_dut: true
+    requiere_datos_s: false
+  adaptador_t:
+    categoria: adaptador
+    etiqueta: T de compensación
+    cardinalidad: "0..1"
+    descripcion: El adaptador en T del terminal EUT de la compensación del factor de división (CISPR 16-1-2 A.8, figura A.6).
+  adaptador_red:
+    categoria: adaptador
+    etiqueta: Adaptador del borne de red
+    cardinalidad: "0..1"
+    descripcion: La fuente en el borne de red en el aislamiento y en su referencia V1 (CISPR 16-1-2 4.8.2).
+  carga_50:
+    categoria: carga
+    etiqueta: Carga de 50 Ω
+    cardinalidad: "0..1"
+    descripcion: El terminal EUT en el aislamiento, la rama libre de la T y el puerto receptor en la compensación.
+calibracion_vna:
+  metodos: [TOSM, UOSM]
+  kit: kit_cal
+requisitos:
+  - id: vna_puertos
+    campo: vna.num_puertos
+    operador: ">="
+    valor: 2
+    mensaje: El VNA debe tener al menos 2 puertos de medida
+  - id: vna_metodos
+    campo: vna.metodos_calibracion
+    operador: contiene_alguno
+    valor: [TOSM, UOSM]
+    mensaje: El VNA debe poder calibrar 2 puertos (TOSM o UOSM)
+estados_conexion:
+  calibracion:
+    descripcion: Estándares del kit en PR1 (las clavijas del adaptador de medida) y en PR2
+    conexiones: []
+  medida:
+    descripcion: PR1 en el terminal EUT de la línea y PR2 en el puerto receptor de la LISN
+    conexiones:
+      - [P1, dut.#1]
+      - [P2, dut.#2]

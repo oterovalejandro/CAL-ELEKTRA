@@ -197,6 +197,13 @@ def run_steps(algorithm: str | None) -> tuple[str, ...]:
     return PROBE_STEPS if algorithm == "vna_sonda_corriente" else RUN_STEPS
 IMPORT_STEPS = ("validacion", "importacion", "incertidumbre", "evaluacion", "exportacion", "cierre")  # measurement files (procedures/importing.py)
 STANDARD_IMAGES = {"OPEN": "open", "SHORT": "short", "MATCH": "match", "THROUGH": "through", "UNKNOWN_THROUGH": "through"}
+# a plane on the pins of a measurement adapter of a LISN (not coaxial): the standards in the form of the outlet, those of
+# the characterization of the adapter (CISPR 16-1-2 4.2, note)
+OUTLET_STANDARDS = {
+    "OPEN": "las clavijas al aire",
+    "SHORT": "la clavija de la línea unida a la de tierra",
+    "MATCH": "50 Ω entre la clavija de la línea y la de tierra",
+}
 
 
 class RunAborted(Exception):
@@ -1321,6 +1328,8 @@ class ProcedureRunner:
     def _standard_text(self, standard: str, plane: PlaneInfo) -> str:
         name = STANDARD_NAMES[standard]
         connector = plane.connector
+        if connector is not None and not connector.coaxial and standard in OUTLET_STANDARDS:  # the pins of a LISN adapter (0.24)
+            return f"{name} en la forma de la toma, {OUTLET_STANDARDS[standard]},"
         if connector is None or connector.gender == "sin_genero":
             return name
         return f"{name} {GENDERS[connector.mating_gender()]}"

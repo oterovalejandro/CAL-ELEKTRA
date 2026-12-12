@@ -1,22 +1,28 @@
-# Plantilla de ensayo: impedancia en el terminal EUT de la LISN LE9201.001 con el
-# hardware setup «Medida de impedancia — Reflexión en 1 puerto»
-# (lisn_impedancia_VNA-BF: VNA de baja frecuencia; camino P1 = cable de medida N
-# + adaptador N – terminales de la LISN). El setup da las frecuencias
-# (9 kHz – 30 MHz, logarítmico, 201 puntos).
+# Plantilla de ensayo de las LISN V-AMN de CISPR 16-1-2 (0.24, docs/25_lisn.md): cada línea respecto a tierra con el
+# hardware setup de dos caminos «LISN Schuko» (VNA de baja frecuencia; P1 al terminal EUT con el adaptador de la toma
+# Schuko, P2 al puerto receptor). Por línea: la impedancia con el borne de red abierto y en cortocircuito (4.2: para
+# cualquier impedancia externa), el factor de división de tensión con su compensación (A.8, figura A.6) y el
+# aislamiento con su referencia V1 (4.8). La red nominal y las tolerancias (±20 %, ±11,5°) son las de la norma.
 formato: calelektra/procedimiento@0.3
 id: lisn_cispr16
-nombre: Impedancia de LISN CISPR 16-1-2 (terminal EUT) → .s1p
-version: "1.0"
+nombre: LISN CISPR 16-1-2 — impedancia, factor de división y aislamiento por línea
+version: "2.0"
 estado: borrador
-descripcion: >
-  Calibración OSM en el plano de referencia (terminales del adaptador),
-  medida de la reflexión en el terminal EUT, impedancia y exportación a .s1p
-  y CSV.
-algoritmo: vna_1_puerto
-grupo: lisn_cispr16_50uh                 # plantilla del grupo: los EUT de este grupo
-hardware_setup: lisn_impedancia_VNA-BF   # setup preferido (al lanzar se elige entre los compatibles)
-eut: LE9201.001                # EUT por defecto (para probar la plantilla sin servicio)
-puertos_eut: [EUT]
+descripcion: >-
+  Calibración de PR1 (clavijas del adaptador Schuko) y PR2 (puerto receptor); por cada línea, impedancia con la red
+  abierta y en cortocircuito, factor de división de tensión con compensación y aislamiento.
+algoritmo: vna_lisn
+grupo: lisn_cispr_16_1_2                 # plantilla del grupo: las LISN de CISPR 16-1-2
+hardware_setup: lisn_schuko_2p_VNA-BF   # setup preferido (al lanzar se elige entre los compatibles)
+eut: LE9201.001                         # EUT por defecto (para probar la plantilla sin servicio)
+puertos_eut: [EUT, RX]
+lisn:
+  red: ambas
+  division:
+    metodo: compensacion
+  aislamiento:
+    medir: norma
+    referencia: true
 barrido:
   potencia_dbm: -10
   ifbw: 100 Hz
@@ -26,9 +32,11 @@ calibracion:
   metodo: automatico
 verificacion:
   activa: true
-  s11_max_db: -35
 exportacion:
   formato: MA
   unidad_frecuencia: HZ
   nombre_fichero: "{dut}_{fecha}"
   csv: true
+informe:
+  procedimiento: PC-LISN-01
+  intervalo: Anual

@@ -145,10 +145,10 @@ def test_uncertainty_off_or_without_file(library):
     assert any("no tiene fichero de incertidumbres" in i.message for i in plan.issues if i.severity is Severity.WARNING)
 
 
-def test_expired_e5061b_blocks_the_lisn_test_and_its_file_gives_the_uncertainty(library):
-    plan = prepare_run(library, library.procedures["lisn_cispr16"], TODAY)
+def test_expired_e5061b_blocks_the_impedance_test_and_its_file_gives_the_uncertainty(library):
+    plan = prepare_run(library, library.procedures["carga_n_impedancia"], TODAY)
     assert any("VNA-BF-01" in i.message and "caducó" in i.message for i in plan.issues if i.severity is Severity.ERROR)
-    result = ProcedureRunner(library, library.procedures["lisn_cispr16"], AutoOperator(), today=E5061B_VALID_DAY, seed=1).run()
+    result = ProcedureRunner(library, library.procedures["carga_n_impedancia"], AutoOperator(), today=E5061B_VALID_DAY, seed=1).run()
     record = result.record
     assert record.status == "completado"
     assert record.uncertainty["vna"].startswith("VNA-BF-01 — Keysight E5061B nº MY49408336")

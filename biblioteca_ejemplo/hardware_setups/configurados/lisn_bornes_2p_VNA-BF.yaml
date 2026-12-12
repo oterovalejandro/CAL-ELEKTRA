@@ -1,0 +1,19 @@
+# LISN de bornes (2 caminos) con VNA de baja frecuencia (0.24): P1 es el cable de medida y el adaptador de medida de los bornes de una LISN de MIL-STD-461G (PR1 en sus clavijas) y P2, el cable de
+# medida y un adaptador N macho – N macho hasta el puerto receptor (PR2, N macho). La T de compensación del factor de
+# división y la carga de 50 Ω son los accesorios de las medidas. La LISN a calibrar la define la plantilla de ensayo.
+formato: calelektra/setup@0.4
+id: lisn_bornes_2p_VNA-BF
+nombre: LISN de bornes (2 caminos) con VNA de baja frecuencia
+plantilla: lisn_2p
+rango_requerido: [10 kHz, 100 MHz]
+frecuencias:
+  modo: logaritmico
+  puntos: 201
+caminos:
+  P1: [CAB-PT-BF-01, ADP-LISN-BOR-01]
+  P2: [CAB-PT-BF-02, ADP-NN-02]
+asignaciones:
+  vna: VNA-BF-01
+  kit_cal: KIT-N-01
+  adaptador_t: ADP-T-LISN-01
+  carga_50: LOAD-N-01

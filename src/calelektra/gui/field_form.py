@@ -134,7 +134,7 @@ class FieldEditor(QWidget):
         if kind in ("booleano", "opcion") or self.model_choice:
             self.combo = QComboBox()
             self.combo.addItem(f"— ({hint})" if hint else "—", None)
-            options = [("Sí", True), ("No", False)] if kind == "booleano" else [(o, o) for o in (spec.options or [])]
+            options = [("Sí", True), ("No", False)] if kind == "booleano" else [(spec.option_labels.get(o, o), o) for o in (spec.options or [])]
             if self.model_choice:  # a model of another category (the reference JIG of a group of probes, 0.21)
                 options = [(f"{name} ({model_id})", model_id) for model_id, name in spec.model_choices()]
             for text, value in options:

@@ -1008,6 +1008,129 @@ class AntennaPlots(QWidget):
         ]
 
 
+# the lines of a LISN (0.24): a colour per line, lighter with the mains terminal short-circuited
+LISN_COLORS = {"L1": "#1f5fbf", "L2": "#c2410c", "L3": "#15803d", "N": "#7c3aed"}
+LISN_SHORT_COLORS = {"L1": "#7aa7e8", "L2": "#f0a070", "L3": "#7fc79a", "N": "#b79af0"}
+
+
+class LisnPlots(QWidget):
+    """A LISN (0.24): the impedance of each line — its magnitude and its phase, with the nominal of its standard (or of
+    its CSV) and the limits —, the voltage division factor and the isolation of each line and, below, the S-parameters
+    of each measurement. The same interface as ``SParameterPlot`` for the measurements; ``set_lisn`` draws the result."""
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        splitter = QSplitter(Qt.Orientation.Vertical)
+        impedance = QWidget()
+        row = QHBoxLayout(impedance)
+        row.setContentsMargins(0, 0, 0, 0)
+        self.magnitude = TraceChart()
+        self.phase = TraceChart()
+        row.addWidget(self.magnitude, 1)
+        row.addWidget(self.phase, 1)
+        self.second = QWidget()
+        row = QHBoxLayout(self.second)
+        row.setContentsMargins(0, 0, 0, 0)
+        self.division = TraceChart()
+        self.isolation = TraceChart()
+        row.addWidget(self.division, 1)
+        row.addWidget(self.isolation, 1)
+        self.s_parameters = SParameterPlot(result=True)
+        splitter.addWidget(impedance)
+        splitter.addWidget(self.second)
+        splitter.addWidget(self.s_parameters)
+        splitter.setStretchFactor(0, 3)
+        splitter.setStretchFactor(1, 3)
+        splitter.setStretchFactor(2, 2)
+        layout.addWidget(splitter, 1)
+        self.results = None
+        self.clear()
+
+    def clear(self) -> None:
+        self.results = None
+        self.magnitude.draw("Impedancia |Z|", "Ω", [], [], False)
+        self.phase.draw("Fase de Z", "°", [], [], False)
+        self.division.draw("Factor de división de tensión", "dB", [], [], False)
+        self.isolation.draw("Aislamiento", "dB", [], [], False)
+        self.division.setVisible(True)
+        self.isolation.setVisible(True)
+        self.second.setVisible(True)
+        self.s_parameters.clear()
+
+    @property
+    def datasets(self) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+        return self.s_parameters.datasets
+
+    def set_data(self, name: str, frequencies: np.ndarray, s: np.ndarray, log_x: bool | None = None) -> None:
+        self.s_parameters.set_data(name, frequencies, s, log_x)
+
+    def set_uncertainty(self, name: str, traces: Mapping[str, Any], coverage_factor: float = 2.0) -> None:
+        self.s_parameters.set_uncertainty(name, traces, coverage_factor)
+
+    def set_smoothing(self, smoothing: dict[str, float], fixed: bool = True) -> None:
+        self.s_parameters.set_smoothing(smoothing, fixed)
+
+    def set_limits(self, curves: list[SpecCurve]) -> None:
+        self.s_parameters.set_limits(curves)
+
+    def set_impedance(self, impedance: bool) -> None:
+        self.s_parameters.set_impedance(impedance)
+
+    def set_lisn(self, results, log_x: bool = True) -> None:
+        """The impedance, the division factor and the isolation of each line (``procedures/lisn.py``)."""
+        self.results = results
+        if results is None:
+            self.clear()
+            return
+        f = results.frequencies
+        spec = results.spec
+        magnitude, phase, division, isolation = [], [], [], []
+        for line, result in results.lines.items():
+            for state, z in result.impedance.items():
+                short = state == "cortocircuito"
+                color = (LISN_SHORT_COLORS if short else LISN_COLORS).get(line, "#555")
+                label = f"{line}{' (red en cc)' if short else ''}"
+                u = result.impedance_u.get(state)
+                band_z = (np.abs(z) - u.magnitude_minus, np.abs(z) + u.magnitude_plus) if u is not None else None
+                band_p = (np.degrees(np.angle(z)) - u.phase_minus, np.degrees(np.angle(z)) + u.phase_plus) if u is not None else None
+                source = f"S11 de la medida «{line} Z{' cc' if short else ''}»"
+                magnitude.append(ChartTrace(label, f, np.abs(z), band_z, color, source))
+                phase.append(ChartTrace(label, f, np.degrees(np.angle(z)), band_p, color, source))
+            if result.division is not None:
+                band = (result.division - result.division_u, result.division + result.division_u) if result.division_u is not None and np.isfinite(result.division_u).any() else None
+                division.append(ChartTrace(line, f, result.division, band, LISN_COLORS.get(line, "#555"), "Compensación y medida (CISPR 16-1-2 A.8)" if results.division_method == "compensacion" else "20·lg|(1 + S11)/S21|"))
+            if result.isolation is not None:
+                band = (result.isolation - result.isolation_u, result.isolation + result.isolation_u) if result.isolation_u is not None and np.isfinite(result.isolation_u).any() else None
+                isolation.append(ChartTrace(line, f, result.isolation, band, LISN_COLORS.get(line, "#555"), "20·lg|V1/V2| (CISPR 16-1-2 4.8)"))
+        z_low, z_high = spec.magnitude_limits(f)
+        p_low, p_high = spec.phase_limits(f)
+        nominal = spec.nominal_magnitude(f)
+        z_lines = [ChartLine("Nominal", f, nominal, "#6b7280")] if np.isfinite(nominal).any() else []
+        if np.isfinite(z_low).any():
+            z_lines += [ChartLine("Límites", f, z_low, SPEC_COLOR), ChartLine(None, f, z_high, SPEC_COLOR)]
+        nominal_phase = spec.nominal_phase(f)
+        p_lines = [ChartLine("Nominal", f, nominal_phase, "#6b7280")] if np.isfinite(nominal_phase).any() else []
+        if np.isfinite(p_low).any():
+            p_lines += [ChartLine("Límites", f, p_low, SPEC_COLOR), ChartLine(None, f, p_high, SPEC_COLOR)]
+        heading = f"Impedancia |Z| — {spec.nominal_text()}"
+        self.magnitude.draw(heading, "Ω", magnitude, z_lines, log_x)
+        self.phase.draw("Fase de Z", "°", phase, p_lines, log_x)
+        vdf_nominal = spec.division_nominal(f)
+        v_lines = [ChartLine("Nominal de la red", f, vdf_nominal, "#6b7280")] if np.isfinite(vdf_nominal).any() else []
+        v_low, v_high = spec.division_limits(f)
+        if np.isfinite(v_low).any():
+            v_lines += [ChartLine("Límites", f, v_low, SPEC_COLOR), ChartLine(None, f, v_high, SPEC_COLOR)]
+        self.division.draw("Factor de división de tensión", "dB", division, v_lines, log_x)
+        limit = spec.isolation_limit(f)
+        i_lines = [ChartLine("FD + A", f, limit, SPEC_COLOR)] if np.isfinite(limit).any() else []
+        self.isolation.draw("Aislamiento", "dB", isolation, i_lines, log_x)
+        self.division.setVisible(bool(division))
+        self.isolation.setVisible(bool(isolation))
+        self.second.setVisible(bool(division or isolation))
+
+
 class ResultPlots(QStackedWidget):
     """Chart of the result of a test: S-parameters (the impedance for the 1-port impedance measurement) or,
     for a directional coupler, its two charts."""
@@ -1017,13 +1140,15 @@ class ResultPlots(QStackedWidget):
         self.s_parameters = SParameterPlot(result=True)
         self.coupler = CouplerPlots()
         self.antenna = AntennaPlots()
+        self.lisn = LisnPlots()
         self.addWidget(self.s_parameters)
         self.addWidget(self.coupler)
         self.addWidget(self.antenna)
+        self.addWidget(self.lisn)
 
-    def for_algorithm(self, algorithm: str | None) -> SParameterPlot | CouplerPlots | AntennaPlots:
+    def for_algorithm(self, algorithm: str | None) -> SParameterPlot | CouplerPlots | AntennaPlots | LisnPlots:
         """Show (and return) the chart of the algorithm of a test."""
-        plot = {"vna_acoplador": self.coupler, "vna_antena": self.antenna}.get(str(algorithm), self.s_parameters)
+        plot = {"vna_acoplador": self.coupler, "vna_antena": self.antenna, "vna_lisn": self.lisn}.get(str(algorithm), self.s_parameters)
         if plot is self.s_parameters:
             plot.set_impedance(algorithm == "vna_1_puerto")
         self.setCurrentWidget(plot)
@@ -1040,6 +1165,7 @@ class ResultPlots(QStackedWidget):
         self.s_parameters.clear()
         self.coupler.clear()
         self.antenna.clear()
+        self.lisn.clear()
 
 
 class SParameterDialog(QDialog):

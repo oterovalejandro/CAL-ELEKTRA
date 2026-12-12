@@ -1,0 +1,5 @@
+# Adaptador de medida de LISN, CEE trifásica (0.24)
+formato: calelektra/equipo@0.3
+id: ADP-LISN-CEE-01
+modelo: adaptador_lisn_cee
+estado: en_servicio

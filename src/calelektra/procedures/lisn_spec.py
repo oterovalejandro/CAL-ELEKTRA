@@ -432,10 +432,44 @@ __all__ = [
     "SPEC_FOLDER",
     "STANDARD_FIELD",
     "TOLERANCE_FIELDS",
+    "curve_from_calibration",
     "eut_spec_reference",
     "has_receiver_port",
+    "lisn_calibrations",
     "lisn_lines",
     "lisn_network",
     "lisn_standard",
     "resolve_lisn_spec",
 ]
+
+
+# ── the curve of an EUT from one of its calibrations ─────────────────────────────────────────────────────────────
+def lisn_calibrations(library: Library, eut_id: str) -> list[tuple[Any, Path]]:
+    """The tests of LISN whose EUT is ``eut_id`` and that have their ``…_impedancia.csv``, the most recent first."""
+    found = []
+    for record in library.tests():
+        if record.dut_id != eut_id or not record.is_lisn or record.folder is None:
+            continue
+        name = next((name for name in record.files if name.endswith("_impedancia.csv") and "/" not in name), None)
+        if name and (record.folder / name).is_file():
+            found.append((record, record.folder / name))
+    return found
+
+
+def curve_from_calibration(path: Path, tolerance_pct: float | None, tolerance_deg: float | None = None) -> tuple[np.ndarray, ...]:
+    """The impedance measured in a test (its ``…_impedancia.csv``) as a curve: the mean of its lines with the mains
+    terminal open (|Z| and phase), with the same tolerances in every point."""
+    from calelektra.procedures.results import read_csv_columns
+
+    header, columns = read_csv_columns(path)
+    f = columns[0]
+    magnitudes = [columns[i] for i, name in enumerate(header) if name.startswith("|Z| ") and " cc " not in name and "nominal" not in name and "mín" not in name and "máx" not in name]
+    phases = [columns[i] for i, name in enumerate(header) if name.startswith("Fase ") and " cc " not in name and "nominal" not in name and "mín" not in name and "máx" not in name]
+    if not magnitudes:
+        raise CurveDataError(f"«{path.name}» no tiene el |Z| de ninguna línea")
+    magnitude = np.mean(magnitudes, axis=0)
+    phase = np.mean(phases, axis=0) if phases else np.full(len(f), np.nan)
+    n = len(f)
+    tz = np.full(n, np.nan if tolerance_pct is None else float(tolerance_pct))
+    tp = np.full(n, np.nan if tolerance_deg is None else float(tolerance_deg))
+    return f, magnitude, phase, tz, tp

@@ -134,9 +134,9 @@ def test_temperature_outside_the_reference_range_adds_its_component(library, tmp
     assert "U S21 (dB, k=2)" in results_csv.splitlines()[0]
 
 
-def test_lisn_recalculation_checks_the_calibration_on_the_day_of_the_test(library, tmp_path):
+def test_impedance_recalculation_checks_the_calibration_on_the_day_of_the_test(library, tmp_path):
     renew_calibration(library, "VNA-BF-01")
-    record = ProcedureRunner(library, library.procedures["lisn_cispr16"], AutoOperator(), today=E5061B_VALID_DAY, seed=1).run().record
+    record = ProcedureRunner(library, library.procedures["carga_n_impedancia"], AutoOperator(), today=E5061B_VALID_DAY, seed=1).run().record
     assert is_pending(record) and record.uncertainty["dia_comprobacion"] == "2026-07-15"
     warnings = record.uncertainty.get("avisos")
     load_ambient_conditions(library, record, tph_workbook(tmp_path / "tph.xlsx", record.started, record.finished))

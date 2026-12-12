@@ -8,7 +8,14 @@ puertos:
   - { nombre: B, conector: conector_b }
 campos:
   rango_frecuencia: { etiqueta: Rango de frecuencia, tipo: rango_frecuencia, nivel: modelo, obligatorio: true, grupo: RF }
-  tipo: { etiqueta: Tipo, tipo: opcion, opciones: [coaxial, through, lisn], nivel: modelo, obligatorio: true, grupo: General }
+  tipo:
+    etiqueta: Tipo
+    tipo: opcion
+    opciones: [coaxial, through, lisn, t]
+    etiquetas_opciones: { coaxial: Coaxial, through: Through, lisn: De medida de LISN (a su toma), t: En T (compensación del factor de división de una LISN) }
+    nivel: modelo
+    obligatorio: true
+    grupo: General
   conector_a: { etiqueta: Conector extremo A, tipo: conector, nivel: modelo, obligatorio: true, grupo: Conectores }
   conector_b: { etiqueta: Conector extremo B, tipo: conector, nivel: modelo, obligatorio: true, grupo: Conectores }
   vswr_max: { etiqueta: VSWR máximo, tipo: numero, nivel: modelo, grupo: RF }

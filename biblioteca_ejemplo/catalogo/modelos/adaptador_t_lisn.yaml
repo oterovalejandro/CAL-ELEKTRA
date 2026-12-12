@@ -1,0 +1,13 @@
+# Adaptador en T de la compensación del factor de división de tensión (CISPR 16-1-2 A.8, figura A.6): una rama en el
+# terminal EUT de la LISN, lo más cerca posible del terminal y de la tierra; las otras dos, N hembra, para PR1 y PR2
+# (o una carga de 50 Ω) (0.24).
+formato: calelektra/modelo@0.3
+id: adaptador_t_lisn
+categoria: adaptador
+fabricante: Genérico
+modelo: T de compensación del factor de división (LISN)
+campos:
+  rango_frecuencia: [DC, 200 MHz]
+  tipo: t
+  conector_a: { familia: N, genero: hembra }
+  conector_b: { familia: terminales }

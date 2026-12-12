@@ -130,19 +130,40 @@ def test_frequency_list_of_the_setup_and_tolerance_spec(library):
 
 
 def test_impedance_in_one_port_at_the_end_of_the_path(library):
-    result, operator, listener = run(library, "lisn_cispr16", today=E5061B_VALID_DAY)
+    result, operator, listener = run(library, "carga_n_impedancia", today=E5061B_VALID_DAY)
     record = result.record
     assert record.status == "completado" and record.verdict == "SIN_ESPECIFICACIONES"
-    assert record.calibration["metodo"] == "OSM" and record.calibration["planos"] == {"PR1": "Terminales / bornas (no coaxial)"}
+    assert record.calibration["metodo"] == "OSM" and record.calibration["planos"] == {"PR1": "N 50 Ω hembra"}
     assert record.sweep["modo"] == "logaritmico" and record.sweep["puntos"] == 201
     assert record.sweep["inicio"] == "9 kHz" and record.sweep["fin"] == "30 MHz"
-    assert set(record.results) == {"perdidas_retorno_min_db", "z_min_ohm", "z_max_ohm"}  # generic: no LISN lines or nominal network
+    assert set(record.results) == {"perdidas_retorno_min_db", "z_min_ohm", "z_max_ohm"}  # generic impedance of one port
     assert sum(name.endswith(".s1p") for name in record.files) == 1 and listener.names == ["DUT"]
-    assert record.measurements == [{"nombre": "DUT", "fichero": record.files[0], "formato": "touchstone", "puertos_eut": {"P1": "EUT"}}]
+    assert record.measurements == [{"nombre": "DUT", "fichero": record.files[0], "formato": "touchstone", "puertos_eut": {"P1": "P"}}]
     [path] = record.paths
-    assert [e["id"] for e in path["elementos"]] == ["CAB-PT-BF-01", "ADP-LISN-01"] and path["plano"] == "PR1"
+    assert [e["id"] for e in path["elementos"]] == ["CAB-PT-BF-01"] and path["plano"] == "PR1"
     prompt = next(r for r in operator.requests if r.step == "medida")
-    assert "EUT (Terminales / bornas (no coaxial)) en PR1 (extremo B de «ADP-LISN-01»" in prompt.message
+    assert "P (N 50 Ω macho) en PR1 (extremo B de «CAB-PT-BF-01», N 50 Ω hembra)" in prompt.message
+
+
+def test_lisn_of_one_path_measures_the_impedance_of_each_line(library):
+    """ECSS-E-ST-20-07C (0.24): no receiver port; each line on the pins of the adapter of the terminals (PR1)."""
+    result, operator, listener = run(library, "lisn_ecss", today=E5061B_VALID_DAY)
+    record = result.record
+    assert record.status == "completado" and record.verdict == "PASA" and record.calibration["metodo"] == "OSM"
+    assert record.calibration["planos"] == {"PR1": "Bornes de 4 mm macho"}
+    assert listener.names == ["L1 Z", "N Z"] and [m["nombre"] for m in record.measurements] == ["L1 Z", "N Z"]
+    assert all(m["fichero"].endswith(".s1p") for m in record.measurements)
+    [path] = record.paths
+    assert [e["id"] for e in path["elementos"]] == ["CAB-PT-BF-01", "ADP-LISN-BOR-01"]
+    measured = [r for r in operator.requests if r.step == "medida"]
+    assert [r.title for r in measured] == ["Línea L1 — impedancia (red abierta) (1/2)", "Línea N — impedancia (red abierta) (2/2)"]
+    assert "Seleccione la línea L1 en la LISN «LE9205.001» con su conmutador" in measured[0].message
+    calibration = next(r for r in operator.requests if r.step == "calibracion")
+    assert "en la forma de la toma, las clavijas al aire" in calibration.message  # the pins of the adapter: not coaxial
+    # its curve: that of its model (a CSV) with the tolerance of the test plan, from 100 kHz
+    spec = record.lisn["especificacion"]
+    assert spec["origen"] == "modelo" and spec["fichero"] == "especificaciones/lisn_ecss_2uh.csv" and spec["tolerancia_impedancia_pct"] == 20
+    assert record.sweep["inicio"] == "100 kHz" and [e["nombre"] for e in record.spec_results] == ["Impedancia (módulo)"]
 
 
 def test_record_keeps_the_paths_of_the_setup(library):
@@ -332,7 +353,11 @@ def test_invalid_eut_for_the_setup_is_not_run(library):
 
 
 def test_algorithm_and_vna_limits(library):
-    assert {s.id for s in suitable_setups(library, "vna_1_puerto")} == {"lisn_impedancia_VNA-01", "lisn_impedancia_VNA-BF"}
+    assert {s.id for s in suitable_setups(library, "vna_1_puerto")} == {"lisn_impedancia_VNA-01", "lisn_impedancia_VNA-BF", "impedancia_N_VNA-BF", "lisn_bornes_1p_VNA-BF"}
+    assert {s.id for s in suitable_setups(library, "vna_lisn")} == {
+        "lisn_impedancia_VNA-01", "lisn_impedancia_VNA-BF", "impedancia_N_VNA-BF", "lisn_bornes_1p_VNA-BF",
+        "lisn_schuko_2p_VNA-BF", "lisn_cee_2p_VNA-BF", "lisn_raqueta_2p_VNA-BF", "lisn_bornes_2p_VNA-BF",
+    }  # fmt: skip
     assert "cable_vna_292" in {s.id for s in suitable_setups(library, "vna_2_puertos")}
     assert {s.id for s in suitable_setups(library, "vna_transmision")} == {"transmision_N_18G"}
     assert {s.id for s in suitable_setups(library, "vna_acoplador")} == {"acoplador_N_18G", "acoplador_N_9G"}

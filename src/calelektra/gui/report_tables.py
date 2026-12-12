@@ -171,6 +171,29 @@ ANTENNA_TABLES = {
 }
 
 
+LISN_IMPEDANCE_COLUMNS = (
+    ("f", "Frecuencia"), ("z", "|Z| (Ω)"), ("uz", "Incertidumbre\n|Z| (Ω)"), ("limz", "Límites\n|Z| (Ω)"),
+    ("fase", "Fase (°)"), ("ufase", "Incertidumbre\nfase (°)"), ("limfase", "Límites\nfase (°)"),
+)  # fmt: skip
+LISN_DIVISION_COLUMNS = (
+    ("f", "Frecuencia"), ("fdt", "Factor de\ndivisión (dB)"), ("ufdt", "Incertidumbre\n(dB)"), ("fdtnom", "Nominal de\nla red (dB)"),
+    ("aisl", "Aislamiento\n(dB)"), ("uaisl", "Incertidumbre\n(dB)"), ("limaisl", "FD + A\n(dB)"),
+)  # fmt: skip
+
+
+def lisn_tables_layout(impedance: list[dict], division: list[dict]) -> dict:
+    """A LISN (0.24): a table per line (and state of the mains terminal) of the impedance and one per line of the
+    division factor and the isolation, as the certificate."""
+    layout = {}
+    for table in impedance:
+        key = f"z_{table['linea']}_{table['red']}"
+        layout[key] = (table["titulo"], f"<b>Tabla {table['numero']}</b> — {table['titulo']}", LISN_IMPEDANCE_COLUMNS)
+    for table in division:
+        key = f"fdt_{table['linea']}"
+        layout[key] = (table["titulo"], f"<b>Tabla {table['numero']}</b> — {table['titulo']}", LISN_DIVISION_COLUMNS)
+    return layout
+
+
 class ReportTablesView(QWidget):
     """The tables of the certificate of a test at its frequencies, one under the other (a cable or a coupler)."""
 
@@ -224,7 +247,7 @@ class ReportTablesView(QWidget):
             header = table.horizontalHeader()
             header.setDefaultAlignment(Qt.AlignmentFlag.AlignCenter)
             header.setMinimumSectionSize(90)
-            if kind.startswith("sonda") or kind == "antena":  # windows, «+U / −U», sources of a budget: as wide as their contents
+            if kind.startswith(("sonda", "lisn")) or kind == "antena":  # windows, «+U / −U», sources of a budget: as wide as their contents
                 header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
                 header.setStretchLastSection(True)
             else:
@@ -248,6 +271,8 @@ class ReportTablesView(QWidget):
             return self._show_coupler(library, record)
         if record.is_antenna:
             return self._show_antenna(library, record)
+        if record.is_lisn:
+            return self._show_lisn(library, record)
         if record.is_attenuator:
             return self._show_attenuator(library, record)
         if record.is_probe:
@@ -279,6 +304,37 @@ class ReportTablesView(QWidget):
         self.note.setText(" ".join(notes))
         for key, table in self.tables.items():
             self._fill(key, tables.rows.get(key, []))
+        self.copy_button.setEnabled(True)
+        return True
+
+    def _show_lisn(self, library: Library, record: TestRecord) -> bool:
+        """A LISN (0.24): the impedance of each line and its division factor and isolation, as the certificate."""
+        from calelektra.procedures.lisn_report import lisn_tables
+
+        try:
+            tables = lisn_tables(library, record)
+        except ReportError as exc:
+            self._build(CABLE_TABLES, "cable")
+            self.clear(str(exc))
+            return False
+        layout = lisn_tables_layout(tables.impedance, tables.division)
+        self._build(layout, "lisn:" + ",".join(layout))
+        spacing = "logarítmicamente" if tables.logarithmic else "igualmente"
+        notes = [
+            f"Las tablas del certificado: {len(tables.nominal)} frecuencias {spacing} espaciadas de {format_frequency(tables.span.start)} a "
+            f"{format_frequency(tables.span.stop)}, con los valores del punto medido más cercano; U con k = {tables.k:g}.",
+        ]
+        if not record.uncertainty:
+            notes.append("El ensayo no tiene incertidumbre calculada.")
+        elif record.uncertainty.get("estado") == "pendiente":
+            notes.append("Incertidumbre pendiente: sin la componente de temperatura hasta cargar las condiciones ambientales.")
+        if not tables.results.spec.evaluable:
+            notes.append("Sin límites: la LISN no tiene tolerancias.")
+        self.note.setText(" ".join(notes))
+        for table in tables.impedance:
+            self._fill(f"z_{table['linea']}_{table['red']}", table["filas"])
+        for table in tables.division:
+            self._fill(f"fdt_{table['linea']}", table["filas"])
         self.copy_button.setEnabled(True)
         return True
 

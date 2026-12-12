@@ -1,0 +1,29 @@
+# Plantilla de ensayo de las LISN V-AMN trifásicas de CISPR 16-1-2 (0.24): las cuatro líneas (L1, L2, L3 y N) de la
+# toma CEE 16 A, cada una respecto a tierra, con el borne de red abierto; factor de división con compensación y
+# aislamiento con su referencia.
+formato: calelektra/procedimiento@0.3
+id: lisn_cispr16_trifasica
+nombre: LISN CISPR 16-1-2 trifásica (CEE 16 A) — 4 líneas
+version: "1.0"
+estado: borrador
+algoritmo: vna_lisn
+grupo: lisn_cispr_16_1_2
+hardware_setup: lisn_cee_2p_VNA-BF
+eut: LE9202.001
+puertos_eut: [EUT, RX]
+lisn:
+  red: abierta
+  division:
+    metodo: compensacion
+  aislamiento:
+    medir: norma
+barrido:
+  potencia_dbm: -10
+  ifbw: 100 Hz
+calibracion:
+  metodo: automatico
+exportacion:
+  formato: MA
+informe:
+  procedimiento: PC-LISN-01
+  intervalo: Anual

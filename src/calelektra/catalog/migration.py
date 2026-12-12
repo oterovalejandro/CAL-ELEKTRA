@@ -792,3 +792,162 @@ def migrate_antenna_groups(root: str | Path, example: str | Path | None = None) 
         shutil.copy2(example / ANTENNA_REPORT, report)
         done.append(f"{report.relative_to(root)}: plantilla del certificado de 0.23.2 (criterios del EUT o del modelo, sin el presupuesto)")
     return done
+
+
+# ── LISN (0.24): grouped by standard, the networks of each standard and the algorithm vna_lisn ─────────────────────
+LISN_UPDATE_BACKUP = "copia_antes_de_0.24"
+LISN_REPORT = "informes/certificado_lisn.docx"
+LISN_GROUPS = ("lisn_cispr_16_1_2", "lisn_mil_std_461", "lisn_ecss_e_st_20_07")
+LISN_SETUP_TEMPLATE = "lisn_2p"
+
+
+def lisn_category_outdated(category: Any) -> str | None:
+    """Why the category ``lisn`` of a library is older than the program (None if it is current)."""
+    if category is None:
+        return None
+    if not getattr(category, "group_required", False) or "norma" not in (getattr(category, "fields", None) or {}):
+        return "sus modelos no se agrupan por norma ni tienen las redes de CISPR 16-1-2, MIL-STD-461G y ECSS (es anterior a 0.24)"
+    return None
+
+
+def migrate_lisn(root: str | Path, example: str | Path | None = None) -> list[str]:
+    """Bring the LISN of a library of before 0.24 to 0.24 (``docs/25`` §8): the category «lisn» of the example (grouped
+    by standard, with the outlet of the EUT, the receiver port and its attenuator and the curve of impedance), the
+    groups of CISPR 16-1-2, MIL-STD-461G and ECSS-E-ST-20-07C, each model in the group of the standard of its network
+    (the networks of before 0.24 are those of CISPR 16-1-2: ``red_nominal`` with its new id; the range and the network
+    of its old group go to the model), its EUT too, the test templates of LISN of 1 port as ``vna_lisn`` (the impedance
+    of each line), the setup template of 2 paths ``lisn_2p``, ``vna_lisn`` in ``impedancia_1p``, the adapter «en T»
+    and the template of the certificate. What it changes is copied before to ``copia_antes_de_0.24/``; nothing twice."""
+    from calelektra.lisn.networks import LEGACY_NETWORKS, NETWORKS
+
+    root = Path(root)
+    if example is None:
+        from calelektra.gui.app import EXAMPLE_LIBRARY
+
+        example = EXAMPLE_LIBRARY
+    example = Path(example)
+    done: list[str] = []
+
+    def update(path: Path) -> None:  # a file of before 0.24, before changing it
+        target = root / LISN_UPDATE_BACKUP / path.relative_to(root)
+        if not target.exists():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(path, target)
+
+    def copy_from_example(relative: str, what: str) -> None:
+        source, target = example / relative, root / relative
+        if source.is_file() and not target.is_file():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, target)
+            done.append(f"{relative}: {what}")
+
+    category = root / "catalogo" / "categorias" / "lisn.yaml"
+    source = example / "catalogo" / "categorias" / "lisn.yaml"
+    if not category.is_file():
+        category.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, category)
+        done.append(f"{category.relative_to(root)}: categoría «LISN» de 0.24")
+    else:
+        data = _load(category)
+        if not data.get("requiere_grupo") or "norma" not in (data.get("campos") or {}):
+            update(category)
+            shutil.copy2(source, category)
+            done.append(f"{category.relative_to(root)}: categoría «LISN» de 0.24 (agrupada por norma, redes de cada norma, toma del EUT)")
+    adapter = root / "catalogo" / "categorias" / "adaptador.yaml"
+    if adapter.is_file():
+        data = _load(adapter)
+        kind = (data.get("campos") or {}).get("tipo")
+        if isinstance(kind, dict) and "t" not in (kind.get("opciones") or []):
+            update(adapter)
+            kind["opciones"] = list(kind.get("opciones") or []) + ["t"]
+            labels = dict(kind.get("etiquetas_opciones") or {})
+            labels.setdefault("t", "En T (compensación del factor de división de una LISN)")
+            kind["etiquetas_opciones"] = labels
+            dump_yaml(data, adapter, header="Migrado a 0.24: el adaptador en T de la compensación del factor de división de una LISN")
+            done.append(f"{adapter.relative_to(root)}: tipo «en T» (compensación del factor de división)")
+    for group_id in LISN_GROUPS:
+        copy_from_example(f"catalogo/grupos/{group_id}.yaml", "grupo de LISN de 0.24")
+    groups_folder = root / "catalogo" / "grupos"
+    old_groups: dict[str, dict[str, Any]] = {}
+    for path in sorted(groups_folder.glob("*.yaml")):
+        data = _load(path)
+        if data.get("categoria") == "lisn" and data.get("id") not in LISN_GROUPS and "norma" not in (data.get("campos") or {}):
+            old_groups[str(data.get("id") or path.stem)] = data.get("campos") if isinstance(data.get("campos"), dict) else {}
+            update(path)
+            path.unlink()
+            done.append(f"{path.relative_to(root)}: grupo anterior a 0.24 (sus modelos pasan al grupo de su norma)")
+
+    def network_id(value: Any) -> str | None:
+        if value in NETWORKS:
+            return str(value)
+        return LEGACY_NETWORKS.get(str(value)) if value else None
+
+    model_groups: dict[str, str] = {}
+    for path in sorted((root / "catalogo" / "modelos").glob("*.yaml")):
+        data = _load(path)
+        if data.get("categoria") != "lisn" or not data.get("id"):
+            continue
+        fields = data.get("campos") if isinstance(data.get("campos"), dict) else {}
+        old = old_groups.get(str(data.get("grupo") or ""))
+        changes = []
+        if data.get("grupo") in LISN_GROUPS and network_id(fields.get("red_nominal")) == fields.get("red_nominal"):
+            model_groups[str(data["id"])] = str(data["grupo"])
+            continue
+        if old is not None:
+            for key in ("rango_frecuencia", "red_nominal", "lineas", "conector_rx", "conector_eut", "control"):
+                if key in old and key not in fields:
+                    fields[key] = old[key]
+        if fields.get("red_nominal") is not None and network_id(fields.get("red_nominal")) != fields.get("red_nominal"):
+            new = network_id(fields.get("red_nominal"))
+            if new:
+                changes.append(f"red «{fields['red_nominal']}» → «{new}»")
+                fields["red_nominal"] = new
+        network = NETWORKS.get(str(fields.get("red_nominal") or ""))
+        group_id = {"cispr_16_1_2": "lisn_cispr_16_1_2", "mil_std_461": "lisn_mil_std_461", "ecss_e_st_20_07": "lisn_ecss_e_st_20_07"}[
+            network.standard if network is not None else "cispr_16_1_2"
+        ]
+        update(path)
+        data["campos"] = fields
+        data["grupo"] = group_id
+        dump_yaml(data, path, header="Migrado a 0.24: las LISN se agrupan por norma; la red nominal es del modelo")
+        model_groups[str(data["id"])] = group_id
+        done.append(f"{path.relative_to(root)}: en el grupo «{group_id}»" + (f" ({', '.join(changes)})" if changes else ""))
+    eut_groups: dict[str, str] = {}
+    for path in sorted((root / "servicios").glob("*/eut.yaml")):
+        data = _load(path)
+        model = str(data.get("modelo_catalogo") or "")
+        if model not in model_groups:
+            continue
+        reference = str(data.get("referencia") or path.parent.name)
+        eut_groups[reference] = model_groups[model]
+        if data.get("grupo") == model_groups[model]:
+            continue
+        update(path)
+        data["grupo"] = model_groups[model]
+        dump_yaml(data, path, header="Migrado a 0.24: el EUT en el grupo de la norma de su LISN")
+        done.append(f"{path.relative_to(root)}: en el grupo «{model_groups[model]}»")
+    for path in sorted((root / "procedimientos").glob("*.yaml")):
+        data = _load(path)
+        group = str(data.get("grupo") or "")
+        lisn = group in old_groups or group in LISN_GROUPS or str(data.get("eut") or "") in eut_groups
+        if not lisn or data.get("algoritmo") == "vna_lisn":
+            continue
+        update(path)
+        data["grupo"] = eut_groups.get(str(data.get("eut") or ""), "lisn_cispr_16_1_2")
+        if data.get("algoritmo") == "vna_1_puerto":  # the impedance of the EUT terminal: now of each line
+            data["algoritmo"] = "vna_lisn"
+            data.setdefault("lisn", {"red": "abierta", "division": {"activa": False}, "aislamiento": {"medir": "no"}})
+        dump_yaml(data, path, header="Migrado a 0.24: la calibración de la LISN línea a línea (vna_lisn)")
+        done.append(f"{path.relative_to(root)}: algoritmo «vna_lisn», del grupo «{data['grupo']}»")
+    one_port = root / "hardware_setups" / "plantillas" / "impedancia_1p.yaml"
+    if one_port.is_file():
+        data = _load(one_port)
+        if "vna_lisn" not in (data.get("algoritmos") or []):
+            update(one_port)
+            data["algoritmos"] = list(data.get("algoritmos") or []) + ["vna_lisn"]
+            dump_yaml(data, one_port, header="Migrado a 0.24: también la impedancia de cada línea de una LISN")
+            done.append(f"{one_port.relative_to(root)}: admite «vna_lisn»")
+    copy_from_example(f"hardware_setups/plantillas/{LISN_SETUP_TEMPLATE}.yaml", "plantilla de setup de LISN con 2 caminos (impedancia, factor de división y aislamiento)")
+    copy_from_example("catalogo/modelos/adaptador_t_lisn.yaml", "modelo del adaptador en T de la compensación del factor de división")
+    copy_from_example(LISN_REPORT, "plantilla del certificado de LISN")
+    return done

@@ -1,0 +1,14 @@
+# LISN de MIL-STD-461G (0.24): la de 50 µH (4.3.6, figuras 6 y 7) y la de 5 µH (apéndice A). |Z| dentro del ±20 %,
+# sin requisito de fase; se mide con la salida de señal en 50 Ω y la entrada de potencia sin terminar.
+formato: calelektra/grupo@0.3
+id: lisn_mil_std_461
+nombre: LISN MIL-STD-461G
+categoria: lisn
+criterio: norma
+descripcion: >-
+  LISN de 50 µH (y de 5 µH) de MIL-STD-461G: impedancia de cada línea respecto a la envolvente y factor de división
+  de tensión (la caída en el condensador de acoplo de 0,25 µF que corrige CE102).
+conectores: [N, BNC, bornes, terminales]
+campos:
+  norma: mil_std_461
+  red_nominal: mil_50uh

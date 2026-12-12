@@ -1,10 +1,19 @@
+# LISN V-AMN de CISPR 16-1-2 de 2 líneas con toma Schuko (0.24).
 formato: calelektra/modelo@0.3
 id: lisn_2_lineas
 categoria: lisn
-grupo: lisn_cispr16_50uh
+grupo: lisn_cispr_16_1_2
 fabricante: Genérico
 modelo: LISN V-AMN de 2 líneas
 campos:
+  red_nominal: cispr_50uh_5ohm_ab
+  rango_frecuencia: [9 kHz, 30 MHz]
   lineas: [L1, N]
   control: remoto
+  atenuador_interno_db: 10
+  toma_eut: schuko
+  conector_eut: { familia: schuko, genero: hembra }
   conector_rx: { familia: N, genero: hembra }
+  conector_red: { familia: schuko, genero: macho }
+  corriente_max_a: 16
+  tension_max_v: 250

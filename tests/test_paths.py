@@ -94,15 +94,17 @@ def test_only_two_port_equipment_in_a_path(library):
 def test_dut_connectors_admitted_by_each_setup(library):
     admitted = {
         setup_id: analyze_setup(library.setups[setup_id], library, TODAY).expanded.dut_connectors_text()
-        for setup_id in ("cable_N_18G", "componente_292_tosm", "acoplador_N_18G", "lisn_impedancia_VNA-BF")
+        for setup_id in ("cable_N_18G", "componente_292_tosm", "acoplador_N_18G", "lisn_impedancia_VNA-BF", "lisn_schuko_2p_VNA-BF")
     }
     assert admitted == {
         "cable_N_18G": "PR1: N 50 Ω macho; PR2: N 50 Ω macho",
         "componente_292_tosm": "PR1: 2,92 mm (K) hembra; PR2: 2,92 mm (K) macho",
         "acoplador_N_18G": "PR1: N 50 Ω hembra; PR2: N 50 Ω hembra",
         "lisn_impedancia_VNA-BF": "PR1: Terminales / bornas (no coaxial)",
+        "lisn_schuko_2p_VNA-BF": "PR1: Schuko (CEE 7/3 – 7/4) hembra; PR2: N 50 Ω hembra",  # the outlet of the LISN (0.24)
     }
     assert library.references_to("ADP-NN-02") == [  # equipment of the paths are references too
         "acoplador_N_18G", "acoplador_N_9G", "antena_biconica_far", "antena_bocina_far", "antena_lpda_far", "cuadro_celda_tem_bf",
-        "cuadros_1m_bf", "jig_N_VNA-BF", "monopolo_ecsm_bf", "sonda_jig_nnff_bnc", "sonda_jig_nnff_sma",
+        "cuadros_1m_bf", "jig_N_VNA-BF", "lisn_bornes_2p_VNA-BF", "lisn_cee_2p_VNA-BF", "lisn_raqueta_2p_VNA-BF", "lisn_schuko_2p_VNA-BF",
+        "monopolo_ecsm_bf", "sonda_jig_nnff_bnc", "sonda_jig_nnff_sma",
     ]  # fmt: skip

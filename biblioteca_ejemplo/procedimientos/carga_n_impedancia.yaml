@@ -1,0 +1,28 @@
+# Plantilla de ensayo de la medida genérica de impedancia en un puerto (vna_1_puerto): una carga de 50 Ω N con el
+# hardware setup «Impedancia de un puerto N» (VNA de baja frecuencia; PR1 en el N hembra del cable de medida).
+formato: calelektra/procedimiento@0.3
+id: carga_n_impedancia
+nombre: Impedancia de una carga N (1 puerto) → .s1p
+version: "1.0"
+estado: borrador
+descripcion: >
+  Calibración OSM en el plano de referencia, medida de la reflexión de la carga, impedancia y exportación a .s1p y
+  CSV.
+algoritmo: vna_1_puerto
+hardware_setup: impedancia_N_VNA-BF
+eut: LE9801.001
+barrido:
+  potencia_dbm: -10
+  ifbw: 100 Hz
+  promedios: 1
+  suavizado_activo: true
+calibracion:
+  metodo: automatico
+verificacion:
+  activa: true
+  s11_max_db: -35
+exportacion:
+  formato: MA
+  unidad_frecuencia: HZ
+  nombre_fichero: "{dut}_{fecha}"
+  csv: true

@@ -1,0 +1,12 @@
+# Adaptador de medida de LISN (0.24): N macho a la toma del EUT (Schuko), con conexiones cortas a la tierra de
+# referencia (CISPR 16-1-2 4.2, nota). La calibración OSM se hace en su extremo B (sus clavijas).
+formato: calelektra/modelo@0.3
+id: adaptador_lisn_schuko
+categoria: adaptador
+fabricante: Genérico
+modelo: Adaptador de medida de LISN, N (m) a Schuko
+campos:
+  rango_frecuencia: [DC, 200 MHz]
+  tipo: lisn
+  conector_a: { familia: N, genero: macho }
+  conector_b: { familia: schuko, genero: macho }

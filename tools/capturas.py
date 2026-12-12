@@ -571,6 +571,64 @@ def antenna_captures(window: MainWindow, library: Library, out: Path) -> None:
     grab(window, out / "117_antena_sam.png")
 
 
+def lisn_captures(window: MainWindow, library: Library, out: Path, record) -> None:
+    """0.24 (docs/25): the hardware setup of a LISN with two paths, the card «Calibración de LISN» of a test template,
+    the test of a CISPR LISN line by line (|Z| and phase, voltage division factor and isolation; its tables), the request
+    of the compensation of the division factor, the models of a Schuko LISN and of an ECSS LISN with its impedance curve
+    (CSV), the own curve of an EUT from its calibration and the test of a MIL-STD-461G LISN."""
+    from calelektra.procedures.engine import prepare_run
+    from calelektra.procedures.lisn import prompt_text as lisn_prompt
+    from calelektra.procedures.lisn_spec import lisn_calibrations
+
+    window.show_section("setups")
+    setup = window.open_setup("lisn_schuko_2p_VNA-BF")
+    QApplication.processEvents()
+    setup.diagram.fit()
+    grab(window, out / "130_setup_lisn_2_caminos.png")
+    window.show_section("procedimientos")
+    view = window.procedures_view
+    view.reload(select="lisn_cispr16")
+    editor = view.editor
+    editor.refresh_check()
+    scroll = editor.parentWidget().parentWidget()
+    _scroll_to(editor.lisn_card, scroll)
+    grab(window, out / "131_plantilla_lisn.png")
+    scroll.verticalScrollBar().setValue(0)
+    test = window._add_test_window(TestWindow(library, record=record))
+    test.tabs.setCurrentWidget(test.plots)
+    grab(window, out / "132_lisn_graficas.png")
+    test.tabs.setCurrentWidget(test.report_tables)
+    grab(window, out / "133_lisn_tablas.png")
+    plan = prepare_run(library, library.procedures["lisn_cispr16"], date(2026, 7, 15))
+    compensation = next(m for m in plan.measurements if m.lisn is not None and m.lisn.kind == "compensacion")
+    title, text, details = lisn_prompt(plan.lisn, compensation.lisn, plan.dut)
+    prompt = PromptDialog(PromptRequest(f"{title} (4/11)", text, details=details, step="medida", image="lisn", measurement=compensation.name), window)
+    prompt.show()
+    grab(prompt, out / "134_lisn_peticion_compensacion.png")
+    prompt.close()
+    for name, file, card in (("lisn_2_lineas", "135_modelo_lisn_schuko.png", None), ("lisn_ecss_2uh", "136_modelo_lisn_curva.png", "curve_card")):
+        model = ModelDialog(library, library.models[name], parent=window)
+        model.resize(1100, 1000)
+        model.show()
+        if card:
+            _scroll_to(getattr(model, card), model.fields_holder.parentWidget().parentWidget())
+        grab(model, out / file)
+        model.close()
+    eut = EutDialog(library, library.unit("LE9201.001"), parent=window)
+    eut.resize(1000, 1000)
+    eut.show()
+    found = lisn_calibrations(library, "LE9201.001")
+    if found:
+        eut.use_lisn_calibration(*found[-1], 10.0)  # the oldest: the initial calibration, ± 10 %
+    _scroll_to(eut.curve_card, eut.fields_holder.parentWidget().parentWidget())
+    grab(eut, out / "137_eut_curva_propia.png")
+    eut.close()
+    mil = ProcedureRunner(library, library.procedures["lisn_mil461"], AutoOperator(), operator_name="Demo", seed=1, name="LISN MIL-STD-461G LE9204.001").run().record
+    other = window._add_test_window(TestWindow(library, record=mil))
+    other.tabs.setCurrentWidget(other.plots)
+    grab(window, out / "138_lisn_mil_graficas.png")
+
+
 def main() -> None:
     out = Path(sys.argv[1] if len(sys.argv) > 1 else "capturas")
     out.mkdir(parents=True, exist_ok=True)
@@ -882,6 +940,7 @@ def main() -> None:
     probe_captures(window, library, out, operators, client)
     probe_form_captures(window, library, out)
     antenna_captures(window, library, out)
+    lisn_captures(window, library, out, lisn)
     coupler_captures(window, library, out)  # the last: it makes the coupler of the example fail
     window.close()
     shutil.rmtree(work.parent, ignore_errors=True)

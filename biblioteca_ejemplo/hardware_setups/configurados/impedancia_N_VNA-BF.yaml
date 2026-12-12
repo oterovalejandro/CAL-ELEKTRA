@@ -1,0 +1,15 @@
+# Impedancia de una carga o un DUT de un puerto N macho con el VNA de baja frecuencia (0.24): el camino de P1 es el
+# cable de medida (PR1 en su N hembra; calibración OSM). El DUT lo define la plantilla de ensayo.
+formato: calelektra/setup@0.4
+id: impedancia_N_VNA-BF
+nombre: Impedancia de un puerto N con VNA de baja frecuencia
+plantilla: impedancia_1p
+rango_requerido: [9 kHz, 30 MHz]
+frecuencias:
+  modo: logaritmico
+  puntos: 201
+caminos:
+  P1: [CAB-PT-BF-01]
+asignaciones:
+  vna: VNA-BF-01
+  kit_cal: KIT-N-01

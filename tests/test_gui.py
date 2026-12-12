@@ -515,21 +515,21 @@ def test_test_with_operator_dialogs(window, qapp, monkeypatch):
     library = window.library
     monkeypatch.setattr(test_window_module.PromptDialog, "show", answer)
     test = window._add_test_window(
-        TestWindow(library, library.procedures["lisn_cispr16"], library.tests_folder, "LISN 1", "prueba", today=E5061B_VALID_DAY)
+        TestWindow(library, library.procedures["carga_n_impedancia"], library.tests_folder, "Carga 1", "prueba", today=E5061B_VALID_DAY)
     )
     assert test.badge.text() == "Listo para lanzar"
     test.start()
     wait_for(lambda: not test.running)
     first = test.record
     assert first.status == "completado"
-    assert len(shown) == 3 + 1 + 1  # OSM standards, match check, the EUT terminal
+    assert len(shown) == 3 + 1 + 1  # OSM standards, match check, the port of the EUT
     assert "Abierto" in shown[0]
 
     monkeypatch.setattr(test_window_module.PromptDialog, "show", lambda dialog: dialog.done(QDialog.DialogCode.Rejected))
     test.start()  # «Repetir»: the template again, a new test in the same folder
     wait_for(lambda: not test.running)
     assert test.record.status == "abortado" and test.record.folder != first.folder
-    assert test.record.title == "LISN 1 (repetición)"
+    assert test.record.title == "Carga 1 (repetición)"
     assert len(library.tests()) == 2
 
 

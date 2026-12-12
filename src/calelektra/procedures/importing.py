@@ -48,6 +48,7 @@ from calelektra.core.touchstone import Touchstone, TouchstoneError, read_touchst
 from calelektra.core.units import format_frequency
 from calelektra.procedures.coupler import pair_name
 from calelektra.antennas.settings import MEASUREMENT_PLANS
+from calelektra.lisn.settings import measurement_of
 from calelektra.procedures.antenna import antenna_file_suffix
 from calelektra.procedures.engine import (
     IMPORT_STEPS,
@@ -60,7 +61,7 @@ from calelektra.procedures.engine import (
 )
 from calelektra.procedures.model import TRACES, ProcedureTemplate
 
-IMPORT_ALGORITHMS = ("vna_2_puertos", "vna_transmision", "vna_acoplador", "vna_1_puerto", "vna_sonda_corriente", "vna_antena")
+IMPORT_ALGORITHMS = ("vna_2_puertos", "vna_transmision", "vna_acoplador", "vna_1_puerto", "vna_sonda_corriente", "vna_antena", "vna_lisn")
 JIG_FILE = "JIG"  # a current probe: the file of its JIG without probe (optional), the check of the JIG
 OPTIONAL_FILES = (JIG_FILE,)
 IMPORT_FOLDER = "importados"
@@ -246,6 +247,18 @@ def assign_files(measurements: list[PlannedMeasurement] | list[str], paths: Iter
             assigned["DUT"] = others[0]
         return assigned
     assigned: dict[str, Path] = {}
+    if names and all(measurement_of(name) is not None for name in names):  # a LISN (0.24): «…_L1_Zcc.s2p», «…_N_div.s2p»
+        for path in paths:
+            stem = _normalized(path.stem)
+            matches = [
+                (len(token), name)
+                for name in names
+                for token in {_normalized(measurement_of(name).suffix), _normalized(name)}  # type: ignore[union-attr]
+                if token and stem.endswith(token) and name not in assigned
+            ]
+            if matches:
+                assigned[max(matches)[1]] = path
+        return assigned
     if names and all(name in ANTENNA_NAMES for name in names):  # an antenna (0.23): by the name of each measurement
         if len(names) == 1:
             return {names[0]: paths[0]} if len(paths) == 1 else {}
@@ -283,7 +296,7 @@ def _normalized(text: str) -> str:
 def _ports_of_file(plan: RunPlan, data: Touchstone) -> list[int] | None:
     """The ports of the file that give the measurement (0-based), or ``None`` if it does not have them."""
     ports = list(plan.ports)
-    needed = 1 if plan.procedure.algorithm == "vna_1_puerto" else 2
+    needed = 1 if plan.procedure.algorithm == "vna_1_puerto" or (plan.procedure.algorithm == "vna_lisn" and len(ports) == 1) else 2
     if data.n_ports == needed:
         return list(range(needed))
     if data.n_ports > needed and len(ports) == needed and max(ports) <= data.n_ports:
@@ -300,7 +313,8 @@ def measurement_data(plan: RunPlan, data: Touchstone) -> np.ndarray:
     measured = np.full(s.shape, np.nan, dtype=complex)
     for name in TRACES[plan.procedure.algorithm]:
         i, j = int(name[1]) - 1, int(name[2]) - 1
-        measured[:, i, j] = s[:, i, j]
+        if i < s.shape[1] and j < s.shape[2]:  # a LISN with one path: only S11
+            measured[:, i, j] = s[:, i, j]
     return measured
 
 
@@ -321,14 +335,15 @@ def file_issues(library: Library, plan: RunPlan, files: Mapping[str, Measurement
     reference = _vna_reference(library, plan)
     first: MeasurementFile | None = None
     for measurement in plan.measurements:
-        title = "" if measurement.name == "DUT" else f" del par {measurement.title}"
+        title = "" if measurement.name == "DUT" else f" de la medida {measurement.title}" if plan.is_lisn or plan.is_antenna else f" del par {measurement.title}"
         file = files.get(measurement.name)
         if file is None:
             error(f"Falta el fichero de la medida{title or ' del EUT'}")
             continue
         name = file.path.name
         if _ports_of_file(plan, file.data) is None:
-            needed = "un .s1p (o un fichero con el puerto " + str(plan.ports[0]) + " del VNA)" if algorithm == "vna_1_puerto" else "un .s2p"
+            one = algorithm == "vna_1_puerto" or (algorithm == "vna_lisn" and len(plan.ports) == 1)
+            needed = "un .s1p (o un fichero con el puerto " + str(plan.ports[0]) + " del VNA)" if one else "un .s2p"
             error(f"«{name}»{title} tiene {file.data.n_ports} puerto(s): la medida necesita {needed}")
             continue
         if abs(file.data.reference_impedance - reference) > 1e-9:

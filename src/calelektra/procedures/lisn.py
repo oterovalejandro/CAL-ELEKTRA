@@ -60,6 +60,7 @@ class LisnPlan:
     accessories: dict[str, Equipment] = field(default_factory=dict)
     outlet: str | None = None  # the type of the EUT terminals (toma_eut)
     control: str | None = None  # how the line is selected: manual | remoto
+    adapter: Equipment | None = None  # the measurement adapter at the end of P1 (its pins are PR1)
 
     @property
     def division(self) -> bool:
@@ -110,17 +111,22 @@ def prepare_lisn(
             "ensayo.especificacion",
         )
     accessories = {}
+    adapter = None
     if setup is not None:
         for role in ACCESSORY_ROLES:
             ids = setup.ids_for(role)
             unit = library.unit(ids[0]) if ids else None
             if unit is not None:
                 accessories[role] = unit
+        first = setup.paths.get("P1") or []
+        last = library.unit(first[-1].equipment) if first else None
+        if last is not None and library.category_id_of(last) == "adaptador":
+            adapter = last
     outlet = library.field(dut, "toma_eut") if dut is not None else None
     control = library.field(dut, "control") if dut is not None else None
     return LisnPlan(
         settings, spec, lines, receiver, isolation, settings.measurements(lines, receiver, isolation), accessories,
-        str(outlet) if outlet else None, str(control) if control else None,
+        str(outlet) if outlet else None, str(control) if control else None, adapter,
     )
 
 
@@ -163,22 +169,25 @@ def prompt_text(plan: LisnPlan, measurement: LisnMeasurement, dut: Equipment | N
             parts.append("Deje el borne de red sin conectar (sin alimentación).")
         details.append("Las líneas que no se miden quedan en 50 Ω (las termina la LISN)")
         return measurement.title, " ".join(parts), details
+    adapter = f" «{plan.adapter.id}»" if plan.adapter is not None else ""
     if measurement.kind == "compensacion":
         text = (
-            f"{_selection(plan, line, dut)} Compensación (CISPR 16-1-2 A.8, figura A.6 a): coloque el adaptador en T{_accessory(plan, T_ROLE)} "
-            f"en el terminal EUT de {line}, lo más cerca posible del terminal y de la tierra; PR1 en una rama y PR2 en la otra "
-            f"(PR2 lee la tensión del terminal EUT). El puerto receptor de la LISN, en 50 Ω{load}. Borne de red sin conectar."
+            f"{_selection(plan, line, dut)} Compensación (CISPR 16-1-2 A.8, figura A.6 a): con PR1 en el terminal EUT de {line}, inserte "
+            f"la T{_accessory(plan, T_ROLE)} en la entrada del adaptador de medida{adapter}, lo más cerca posible del terminal y de la "
+            f"tierra, y conecte PR2 a su otra rama: PR2 lee la tensión del terminal EUT. El puerto receptor de la LISN, en 50 Ω{load}. "
+            "Borne de red sin conectar."
         )
         return measurement.title, text, details
     if measurement.kind == "division":
         text = (
-            f"Factor de división (figura A.6 b): sin mover la T ni PR1, lleve PR2 al puerto receptor de la LISN y cargue con 50 Ω{load} "
-            "la rama libre de la T."
+            f"Factor de división (figura A.6 b): sin mover la T ni PR1, pase la carga de 50 Ω{load} del puerto receptor a la rama libre de "
+            "la T y conecte PR2 al puerto receptor de la LISN."
         )
         return measurement.title, text, details
     text = (
-        f"{_selection(plan, line, dut)} Aislamiento (CISPR 16-1-2 4.8, figura H.1): PR1 en el borne de red de {line} con el adaptador"
-        f"{_accessory(plan, MAINS_ROLE)}, el terminal EUT de {line} en 50 Ω{load} y PR2 en el puerto receptor. Los demás bornes de red, abiertos."
+        f"{_selection(plan, line, dut)} Aislamiento (CISPR 16-1-2 4.8, figura H.1): PR1 en el borne de red de {line} con el adaptador del "
+        f"borne de red{_accessory(plan, MAINS_ROLE)}, el terminal EUT de {line} en 50 Ω (el adaptador de medida{adapter} con la carga{load}) y "
+        "PR2 en el puerto receptor. Los demás bornes de red, abiertos."
     )
     return measurement.title, text, details
 

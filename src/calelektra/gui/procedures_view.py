@@ -46,6 +46,7 @@ from calelektra.core.networks import SMOOTHING_PCT
 from calelektra.core.units import UnitError, format_frequency, parse_frequency
 from calelektra.gui import style
 from calelektra.gui.antenna_settings import AntennaSettingsCard
+from calelektra.gui.lisn_settings import LisnSettingsCard
 from calelektra.gui.cable_widgets import CableTolerancesEditor
 from calelektra.gui.frequency_input import install_frequency_completion
 from calelektra.gui.icons import icon
@@ -383,6 +384,12 @@ class ProcedureEditor(QWidget):
         self.antenna_card.changed.connect(self._edited)
         self.antenna_card.setVisible(False)  # shown with the algorithm of the antennas (``_algorithm_changed``)
 
+        # a LISN (0.24): its lines, the mains terminal, the division factor, the isolation and the tolerances
+        self.lisn_card = LisnSettingsCard()
+        self.lisn_card.changed.connect(self._edited)
+        self.lisn_card.changed.connect(self._show_lisn_info)
+        self.lisn_card.setVisible(False)  # shown with the algorithm of the LISN (``_algorithm_changed``)
+
         measurement = style.Card("Medida: potencia y trazas", icon_name="ajustes")
         self.power = QDoubleSpinBox()
         self.power.setRange(-100, 30)
@@ -512,6 +519,7 @@ class ProcedureEditor(QWidget):
         # the acceptance criteria under the EUT, in the left column (0.19: the right one was much longer)
         left_cards = (
             general, setup_card, eut_card, self.cable_box, self.coupler_card, self.attenuator_card, self.probe_card, self.jig_card, self.antenna_card,
+            self.lisn_card,
         )
         self.left_cards = left_cards
         right_cards = (check, measurement, calibration, verification, uncertainty, export, report)
@@ -611,6 +619,7 @@ class ProcedureEditor(QWidget):
         self.report_template.setPlaceholderText(REPORT_TEMPLATES.get(algorithm, DEFAULT_REPORT_TEMPLATE))
         self.coupler_card.setVisible(algorithm == "vna_acoplador")
         self.antenna_card.setVisible(algorithm == "vna_antena")
+        self.lisn_card.setVisible(algorithm == "vna_lisn")
         self._fill_groups()
         current = self.setup.currentData()
         self.setup.blockSignals(True)
@@ -686,6 +695,34 @@ class ProcedureEditor(QWidget):
             if isinstance(widget, QLabel):
                 widget.setVisible(index // 2 < needed)
 
+    def _show_lisn_info(self, *_args) -> None:
+        """A LISN (0.24): what its impedance is evaluated against and what is measured of it."""
+        if self.algorithm.currentData() != "vna_lisn":
+            return
+        from calelektra.procedures.lisn_spec import lisn_lines, resolve_lisn_spec
+
+        equipment = self._current_eut()
+        if equipment is None:
+            text = "Elija el EUT: su red nominal (la de la norma de su grupo) o su curva de impedancia dan la impedancia nominal."
+        else:
+            settings = self.lisn_card.values()
+            spec = resolve_lisn_spec(self.library, equipment, settings)
+            lines, missing = settings.chosen_lines(lisn_lines(self.library, equipment))
+            parts = [
+                f"<b>{spec.standard_name}</b> · impedancia nominal: {spec.nominal_text()}",
+                f"Tolerancia: {spec.tolerance_text()}",
+                f"Líneas: {', '.join(lines) or '—'}" + (f" (el EUT no tiene {', '.join(missing)})" if missing else ""),
+            ]
+            if spec.attenuator_db:
+                parts.append(f"Atenuador interno del puerto receptor: {spec.attenuator_db:g} dB")
+            if spec.isolation_required:
+                parts.append("Aislamiento: FD de la tabla 4 de CISPR 16-1-2" + (f" + {spec.attenuator_db:g} dB" if spec.attenuator_db else ""))
+            if not spec.receiver_port:
+                parts.append("Sin puerto receptor: solo la impedancia de cada línea")
+            text = "<br>".join(parts)
+        self.antenna_spec_info.setText(text)
+        self.lisn_card.set_info(text)
+
     def eut_port_values(self) -> list[str]:
         if self.algorithm.currentData() == "vna_antena":  # its one port: the method says where it goes
             return []
@@ -722,10 +759,13 @@ class ProcedureEditor(QWidget):
         self._update_ports()
         coupler = self.algorithm.currentData() == "vna_acoplador"
         antenna = self.algorithm.currentData() == "vna_antena"  # its specification: the antenna factor (.afcal)
-        attenuator = self.is_attenuator() or self.is_probe() or self.is_jig()  # their specification is not in S2P files
+        lisn = self.algorithm.currentData() == "vna_lisn"  # its specification: the network of its standard or a curve (CSV)
+        attenuator = self.is_attenuator() or self.is_probe() or self.is_jig() or lisn  # their specification is not in S2P files
         formula_only = model is not None and not model.s_specifications and self._has_cable_formula(equipment)
         if antenna:
             title = "Especificación del factor de antena del EUT o de su modelo (pasa / falla)"
+        elif lisn:
+            title = "Impedancia nominal de la LISN: la red de su norma o su curva de impedancia (pasa / falla)"
         elif coupler:
             title = "Valores nominales del modelo del acoplador (pasa / falla)"
         elif self.is_probe():
@@ -740,10 +780,11 @@ class ProcedureEditor(QWidget):
             title = "Especificaciones S del modelo del EUT (pasa / falla)"
         self.specs_title.setText(title)
         self.specs.setVisible(not coupler and not attenuator and not formula_only and not antenna)  # a cable specified by formula only: no S2P files
-        self.edit_specs.setVisible(not antenna)
-        self.antenna_spec_info.setVisible(antenna)
+        self.edit_specs.setVisible(not antenna and not lisn)
+        self.antenna_spec_info.setVisible(antenna or lisn)
         if antenna:
             self.antenna_spec_info.setText(self._antenna_spec_text(equipment))
+        self._show_lisn_info()
         self._show_cable_formula(equipment)
         self._show_coupler_criteria(equipment)
         self._show_attenuator_criteria(equipment)
@@ -1046,6 +1087,9 @@ class ProcedureEditor(QWidget):
         self.antenna_card.blockSignals(True)
         self.antenna_card.load(procedure.antenna)
         self.antenna_card.blockSignals(False)
+        self.lisn_card.blockSignals(True)
+        self.lisn_card.load(procedure.lisn)
+        self.lisn_card.blockSignals(False)
         # the wanted group, setup and EUT are kept as current data while the lists are filled
         for combo, value in ((self.group, procedure.group_id), (self.setup, procedure.setup_id), (self.eut, procedure.eut_id)):
             combo.blockSignals(True)
@@ -1144,6 +1188,7 @@ class ProcedureEditor(QWidget):
             "criterios_sonda": self.probe_values() if self.is_probe() else {},
             "criterios_jig": self.jig_values() if self.is_jig() else {},
             "antena": self.antenna_card.values().to_yaml_dict() if self.algorithm.currentData() == "vna_antena" else None,
+            "lisn": self.lisn_card.values().to_yaml_dict() if self.algorithm.currentData() == "vna_lisn" else None,
             "hardware_setup": self.setup.currentData(),
             "eut": self.eut.currentData(),
             "puertos_eut": self.eut_port_values() if self.algorithm.currentData() != "vna_acoplador" else [],

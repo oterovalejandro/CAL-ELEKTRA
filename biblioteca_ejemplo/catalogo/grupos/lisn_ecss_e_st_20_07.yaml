@@ -1,0 +1,16 @@
+# LISN de ECSS-E-ST-20-07C Rev.1 (0.24): x µH e y Ω por línea (2 µH y 0,1 Ω si el plan de ensayo no dice otra), el
+# condensador de desacoplo hacia la envolvente y 50 Ω del lado del EUT. Sin puerto receptor: solo la impedancia de
+# cada línea respecto a la envolvente, con la entrada sin terminar; la tolerancia es la del plan de ensayo.
+formato: calelektra/grupo@0.3
+id: lisn_ecss_e_st_20_07
+nombre: LISN ECSS-E-ST-20-07C
+categoria: lisn
+criterio: norma
+descripcion: >-
+  LISN de ECSS-E-ST-20-07C (figura 5-2): impedancia de cada línea respecto a la envolvente, con la entrada de
+  alimentación sin terminar (al menos una vez al año, 5.2.4).
+conectores: [bornes, terminales]
+campos:
+  norma: ecss_e_st_20_07
+  red_nominal: ecss
+  puerto_receptor: false

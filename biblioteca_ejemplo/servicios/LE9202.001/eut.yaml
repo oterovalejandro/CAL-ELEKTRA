@@ -1,0 +1,9 @@
+# LISN trifásica de un cliente (ejemplo, referencia ficticia): V-AMN de CISPR 16-1-2 de 4 líneas con toma CEE 16 A.
+formato: calelektra/eut@0.3
+referencia: LE9202.001
+denominacion: LISN V-AMN trifásica de 4 líneas
+fabricante: Genérico
+modelo: LISN V-AMN trifásica de 4 líneas (CEE 16 A)
+numero_serie: EJEMPLO-9202
+grupo: lisn_cispr_16_1_2
+modelo_catalogo: lisn_4_lineas_cee

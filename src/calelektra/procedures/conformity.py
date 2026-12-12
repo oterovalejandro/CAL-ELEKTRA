@@ -29,7 +29,7 @@ import numpy as np
 from calelektra.core.units import format_frequency
 from calelektra.procedures.limitations import PORTS, UsageLimitation
 
-FEMININE = ("pérdida", "directividad", "tolerancia", "atenuación", "planitud")
+FEMININE = ("pérdida", "directividad", "tolerancia", "atenuación", "planitud", "fase", "impedancia")
 
 
 def of_the(name: str) -> str:

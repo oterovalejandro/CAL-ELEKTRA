@@ -57,6 +57,10 @@ from calelektra.gui.antenna_factor import CALIBRATED, SPECIFICATION, AntennaFact
 from calelektra.procedures.antenna_spec import CALIBRATED_FIELD as ANTENNA_FACTOR_FIELD
 from calelektra.procedures.antenna_spec import SPEC_FIELD as ANTENNA_SPEC_FIELD
 from calelektra.procedures.antenna_spec import SPEC_FOLDER as ANTENNA_FACTOR_FOLDER
+from calelektra.procedures.lisn_spec import REFERENCE_FIELD as LISN_REFERENCE_FIELD
+from calelektra.procedures.lisn_spec import SPEC_FIELD as LISN_SPEC_FIELD
+from calelektra.procedures.lisn_spec import SPEC_FOLDER as LISN_CURVE_FOLDER
+from calelektra.gui.impedance_curve import ImpedanceCurveEditor
 from calelektra.procedures.antenna_spec import REFERENCE_FIELD as ANTENNA_REFERENCE_FIELD
 from calelektra.procedures.cable_specs import cable_specification
 from calelektra.procedures.probe import PROBE_CATEGORY
@@ -139,6 +143,23 @@ SPEC_TABLE_NOTE = (
 def antenna_unit(kind) -> str:
     """The unit of the factor of an antenna of type ``kind``: dB(S/m) of a loop, dB(1/m) of the others."""
     return "dB(S/m)" if kind == "cuadro" else "dB(1/m)"
+
+
+LISN_CATEGORY = "lisn"
+
+
+def load_impedance_curve(editor: ImpedanceCurveEditor, library: Library, reference) -> None:
+    """The CSV of a field ``especificacion_impedancia`` in the editor (empty if it is not there or cannot be read)."""
+    from calelektra.lisn.data import CurveDataError
+
+    path = library.root / str(reference) if reference else None
+    try:
+        if path is not None and path.is_file():
+            editor.load_file(path)
+            return
+    except CurveDataError:
+        pass
+    editor.set_rows([])
 
 
 def load_antenna_factor(editor: AntennaFactorEditor, library: Library, reference) -> None:
@@ -804,6 +825,10 @@ class ModelDialog(QDialog):
         self.afcal_editor = AntennaFactorEditor(SPECIFICATION)
         self.afcal_card.body.addWidget(self.afcal_editor)
         self.fields_layout.addWidget(self.afcal_card)
+        self.curve_card = style.Card("Curva de impedancia (especificación del fabricante)", icon_name="veredicto")  # a LISN (0.24)
+        self.curve_editor = ImpedanceCurveEditor()
+        self.curve_card.body.addWidget(self.curve_editor)
+        self.fields_layout.addWidget(self.curve_card)
         self.kit_file: str | None = model.kit_file if model else None
         self.kit_card = style.Card("Patrones del kit", icon_name="catalogo")
         kit_note = QLabel(
@@ -891,6 +916,7 @@ class ModelDialog(QDialog):
         self.coupler_card.setVisible(profile is not None)
         self.probe_card.setVisible(is_probe)
         self.afcal_card.setVisible(bool(category and category.id == ANTENNA_CATEGORY))
+        self.curve_card.setVisible(bool(category and category.id == LISN_CATEGORY))
         self.import_button.setVisible(profile in (COUPLER, ATTENUATOR))  # the files of the laboratory: couplers and attenuators
         for widget in (self.variant, self.status):  # a coupler, an attenuator, a JIG or a probe: its model, without variants nor states
             self.identity_form.setRowVisible(widget, profile is None and not is_probe)
@@ -1035,6 +1061,11 @@ class ModelDialog(QDialog):
             if ANTENNA_SPEC_FIELD in values or ANTENNA_REFERENCE_FIELD in values:  # loading a model (a change of group keeps the table)
                 load_antenna_factor(self.afcal_editor, self.library, values.get(ANTENNA_SPEC_FIELD))
                 self.afcal_editor.set_reference(values.get(ANTENNA_REFERENCE_FIELD))
+        if category is not None and category.id == LISN_CATEGORY:  # the impedance curve in its table (0.24)
+            keys = [key for key in (keys if keys is not None else specs) if key not in (LISN_SPEC_FIELD, LISN_REFERENCE_FIELD)]
+            if LISN_SPEC_FIELD in values or LISN_REFERENCE_FIELD in values:
+                load_impedance_curve(self.curve_editor, self.library, values.get(LISN_SPEC_FIELD))
+                self.curve_editor.set_reference(values.get(LISN_REFERENCE_FIELD))
         if category is not None and category.id == PROBE_CATEGORY:  # the V/I ratio goes in its card (0.22)
             keys = [key for key in (keys if keys is not None else specs) if key not in PROBE_CARD_KEYS]
             if any(values.get(key) is not None for key in PROBE_CARD_KEYS):
@@ -1135,6 +1166,17 @@ class ModelDialog(QDialog):
                 values[ANTENNA_SPEC_FIELD] = f"{ANTENNA_FACTOR_FOLDER}/{model_id}.afcal"
                 if self.afcal_editor.reference():
                     values[ANTENNA_REFERENCE_FIELD] = self.afcal_editor.reference()
+        if category_id == LISN_CATEGORY:  # the CSV of the manufacturer: catalogo/impedancias_lisn/<modelo>.csv (0.24)
+            try:
+                declared = self.curve_editor.values()
+            except FieldError as exc:
+                raise FieldError(f"Curva de impedancia: {exc}") from exc
+            values.pop(LISN_SPEC_FIELD, None)
+            values.pop(LISN_REFERENCE_FIELD, None)
+            if declared is not None:
+                values[LISN_SPEC_FIELD] = f"{LISN_CURVE_FOLDER}/{model_id}.csv"
+                if self.curve_editor.reference():
+                    values[LISN_REFERENCE_FIELD] = self.curve_editor.reference()
         if category_id == PROBE_CATEGORY:  # its V/I ratio: a fixed value or a formula of f (0.22)
             ratio = self.probe_spec.values()
             values = {k: v for k, v in values.items() if k not in PROBE_CARD_KEYS} | {k: v for k, v in ratio.items() if v is not None}
@@ -1227,6 +1269,8 @@ class ModelDialog(QDialog):
             model = self.build()
             if model.values.get(ANTENNA_SPEC_FIELD) and model.category == ANTENNA_CATEGORY:
                 self.afcal_editor.save_afcal(self.library.root / model.values[ANTENNA_SPEC_FIELD])
+            if model.values.get(LISN_SPEC_FIELD) and model.category == LISN_CATEGORY:
+                self.curve_editor.save_csv(self.library.root / model.values[LISN_SPEC_FIELD])
             self.library.save_model(model)
         except (FieldError, LibraryError, ValueError, OSError) as exc:
             QMessageBox.warning(self, self.windowTitle(), str(exc))

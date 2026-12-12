@@ -1,0 +1,9 @@
+# LISN de ECSS-E-ST-20-07C de un cliente (ejemplo, referencia ficticia): 2 µH y 0,1 Ω por línea, sin puerto receptor.
+formato: calelektra/eut@0.3
+referencia: LE9205.001
+denominacion: LISN ECSS 2 µH de 2 líneas
+fabricante: Genérico
+modelo: LISN ECSS 2 µH
+numero_serie: EJEMPLO-9205
+grupo: lisn_ecss_e_st_20_07
+modelo_catalogo: lisn_ecss_2uh

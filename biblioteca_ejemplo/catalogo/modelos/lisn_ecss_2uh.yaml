@@ -1,0 +1,24 @@
+# LISN de ECSS-E-ST-20-07C Rev.1 (5.2.4, figura 5-2): 2 µH y 0,1 Ω por línea, 10 µF de desacoplo y 50 Ω del lado
+# del EUT, sin puerto receptor (0.24). Su especificación es la curva de impedancia del fabricante (un CSV sin
+# tolerancias: la da el plan de ensayo, en la plantilla).
+formato: calelektra/modelo@0.3
+id: lisn_ecss_2uh
+categoria: lisn
+grupo: lisn_ecss_e_st_20_07
+fabricante: Genérico
+modelo: LISN ECSS 2 µH
+campos:
+  red_nominal: ecss
+  inductancia_uh: 2
+  resistencia_ohm: 0.1
+  condensador_uf: 10
+  rango_frecuencia: [10 kHz, 100 MHz]
+  lineas: [L1, N]
+  control: manual
+  puerto_receptor: false
+  toma_eut: bornes
+  conector_eut: { familia: bornes, genero: hembra }
+  conector_red: { familia: bornes, genero: hembra }
+  corriente_max_a: 20
+  especificacion_impedancia: catalogo/impedancias_lisn/lisn_ecss_2uh.csv
+  referencia_especificacion_impedancia: Hoja de datos del fabricante (curva típica)

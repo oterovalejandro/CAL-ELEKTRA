@@ -76,6 +76,7 @@ class FieldSpec(BaseModel):
     required: bool = Field(default=False, alias="obligatorio")
     unit: str | None = Field(default=None, alias="unidad")
     options: list[str] | None = Field(default=None, alias="opciones")
+    option_labels: dict[str, str] = Field(default_factory=dict, alias="etiquetas_opciones")  # what the forms show of each option
     default: Any = Field(default=None, alias="por_defecto")
     minimum: float | None = Field(default=None, alias="minimo")
     maximum: float | None = Field(default=None, alias="maximo")

@@ -1,0 +1,19 @@
+# LISN V-AMN trifásica de CISPR 16-1-2: 4 líneas (L1, L2, L3 y N) con toma CEE 16 A (3P+N+T) (0.24).
+formato: calelektra/modelo@0.3
+id: lisn_4_lineas_cee
+categoria: lisn
+grupo: lisn_cispr_16_1_2
+fabricante: Genérico
+modelo: LISN V-AMN trifásica de 4 líneas (CEE 16 A)
+campos:
+  red_nominal: cispr_50uh_5ohm_ab
+  rango_frecuencia: [9 kHz, 30 MHz]
+  lineas: [L1, L2, L3, N]
+  control: remoto
+  atenuador_interno_db: 10
+  toma_eut: cee_trifasica
+  conector_eut: { familia: cee_3p_n_t, genero: hembra }
+  conector_rx: { familia: N, genero: hembra }
+  conector_red: { familia: cee_3p_n_t, genero: macho }
+  corriente_max_a: 32
+  tension_max_v: 440

@@ -349,8 +349,8 @@ def test_tables_fwd_and_rev_in_the_test_window(qapp, library, tmp_path):
     assert "21 frecuencias igualmente espaciadas de 10 MHz a 26,5 GHz" in view.note.text()
     text = view.text()  # «Copiar tablas»: tab-separated, the headers on one line
     assert text.startswith("Fwd\nFrecuencia\tVSWR puerto 1\tIncertidumbre VSWR") and "\n\nRev\n" in text
-    other = TestWindow(library, library.procedures["lisn_cispr16"], library.tests_folder, "LISN", "prueba", today=TODAY)
-    assert not other.tabs.isTabVisible(other.tabs.indexOf(other.report_tables))  # only in the 2-port tests
+    other = TestWindow(library, library.procedures["carga_n_impedancia"], library.tests_folder, "Carga", "prueba", today=TODAY)
+    assert not other.tabs.isTabVisible(other.tabs.indexOf(other.report_tables))  # not in the generic impedance of one port
     for test in (window, other):
         test.close()
         test.deleteLater()
@@ -388,7 +388,7 @@ def test_certificate_settings_in_the_template_editor(qapp, library):
     with pytest.raises(ValueError, match="no es una frecuencia"):
         editor.build()
     view._set_dirty(False)
-    view.reload(select="lisn_cispr16")
+    view.reload(select="carga_n_impedancia")
     assert not editor.report_card.isVisibleTo(editor)
     window.close()
 

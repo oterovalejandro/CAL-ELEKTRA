@@ -415,7 +415,7 @@ class LaunchTestDialog(QDialog):
 
 
 # ── operator dialogs ───────────────────────────────────────────────────────
-TABLE_ALGORITHMS = ("vna_2_puertos", "vna_acoplador", "vna_sonda_corriente", "vna_antena")  # those with the tab «Tabla» (the certificate)
+TABLE_ALGORITHMS = ("vna_2_puertos", "vna_acoplador", "vna_sonda_corriente", "vna_antena", "vna_lisn")  # those with the tab «Tabla» (the certificate)
 
 
 class PromptDialog(QDialog):
@@ -940,6 +940,7 @@ class TestWindow(QWidget):
         show_specifications(self.plot, record)
         show_display_settings(self.plot, record)
         self._show_antenna(record)
+        self._show_lisn(record)
         self._fill_results(record)
         self._fill_specs(record)
         self._show_tables(record.algorithm, record)
@@ -1252,6 +1253,8 @@ class TestWindow(QWidget):
             show_display_settings(self.plot, record)
             if result.antenna is not None and hasattr(self.plot, "set_antenna"):
                 self.plot.set_antenna(result.antenna, log_x)
+            if result.lisn is not None and hasattr(self.plot, "set_lisn"):  # a LISN (0.24)
+                self.plot.set_lisn(result.lisn, log_x)
         if record.spec_results:
             self.tabs.setCurrentWidget(self.spec_table if record.verdict == "FALLA" else self.plots)
         self.finished.emit(str(record.folder))
@@ -1266,6 +1269,17 @@ class TestWindow(QWidget):
             self.plot.set_antenna(antenna_results_from_record(self.library, record), is_logarithmic(record))
         except (ValueError, OSError, KeyError) as exc:
             self.log_view.appendPlainText(f"No se puede mostrar el factor de antena: {exc}")
+
+    def _show_lisn(self, record: TestRecord) -> None:
+        """A LISN (0.24): the impedance, the division factor and the isolation of each line, again from its files."""
+        if not record.is_lisn or not record.lisn or not hasattr(self.plot, "set_lisn"):
+            return
+        from calelektra.procedures.lisn import lisn_results_from_record
+
+        try:
+            self.plot.set_lisn(lisn_results_from_record(self.library, record), is_logarithmic(record))
+        except (ValueError, OSError, KeyError) as exc:
+            self.log_view.appendPlainText(f"No se pueden mostrar los resultados de la LISN: {exc}")
 
     def _fill_specs(self, record: TestRecord) -> None:
         """One row per specification and parameter: result, worst margin and where."""

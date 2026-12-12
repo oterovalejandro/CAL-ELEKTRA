@@ -1,0 +1,16 @@
+# Impedancia de una LISN de bornes (ECSS-E-ST-20-07C, sin puerto receptor) con el VNA de baja frecuencia (0.24): un
+# camino, el cable de medida y el adaptador de medida de bornes (PR1 en sus clavijas; calibración OSM). La LISN a
+# calibrar la define la plantilla de ensayo.
+formato: calelektra/setup@0.4
+id: lisn_bornes_1p_VNA-BF
+nombre: LISN de bornes (1 camino) con VNA de baja frecuencia
+plantilla: impedancia_1p
+rango_requerido: [10 kHz, 100 MHz]
+frecuencias:
+  modo: logaritmico
+  puntos: 201
+caminos:
+  P1: [CAB-PT-BF-01, ADP-LISN-BOR-01]
+asignaciones:
+  vna: VNA-BF-01
+  kit_cal: KIT-N-01

@@ -50,6 +50,7 @@ from calelektra.gui.equipment_dialogs import (
     antenna_unit,
     export_specifications_dialog,
     load_antenna_factor,
+    load_impedance_curve,
     model_specification,
     range_start,
 )
@@ -64,6 +65,11 @@ from calelektra.procedures.antenna_spec import (
     spec_from_calibration,
 )
 from calelektra.gui.field_form import FieldForm
+from calelektra.gui.impedance_curve import ImpedanceCurveEditor
+from calelektra.procedures.lisn_spec import REFERENCE_FIELD as LISN_REFERENCE_FIELD
+from calelektra.procedures.lisn_spec import SPEC_FIELD as LISN_SPEC_FIELD
+from calelektra.procedures.lisn_spec import curve_from_calibration, lisn_calibrations
+from calelektra.procedures.lisn_spec import eut_spec_reference as lisn_eut_spec_reference
 from calelektra.gui.icons import icon
 from calelektra.procedures.specs import VERDICTS
 from calelektra.services.model import LE_PATTERN, Service, period_of, valid_reference
@@ -72,6 +78,13 @@ CABLE_CATEGORIES = ("cable_coaxial", "cable")
 TEST_COLUMNS = ["Ensayo", "Plantilla", "Hardware setup", "Inicio", "Estado", "Veredicto"]
 
 
+LISN_CATEGORY = "lisn"
+EUT_CURVE_NOTE = (
+    "Los criterios de aceptación propios de este EUT: una curva de impedancia con sus tolerancias, que manda sobre la de su modelo "
+    "y sobre la red nominal de su norma. Por ejemplo, la impedancia de su calibración inicial con la tolerancia admitida («Desde "
+    "una calibración del EUT…»). Vacía, se usa la de su modelo o la red de la norma. Se guarda en su carpeta como "
+    "especificacion_impedancia.csv (Freq(Hz), Z(ohm), Fase(deg), TolZ(%), TolFase(deg))."
+)
 GROUPLESS_EUT_CATEGORIES = (COUPLER_CATEGORY, "jig", ANTENNA_CATEGORY)  # an EUT of these may have no group: its model gives its category
 EUT_SPEC_NOTE = (
     "Los criterios de aceptación propios de este EUT: un factor de antena con su tolerancia ± (Unc), que mandan sobre los del "
@@ -81,18 +94,29 @@ EUT_SPEC_NOTE = (
 )
 
 
-class CalibrationChoiceDialog(QDialog):
-    """One of the calibrations of an antenna EUT (its tests with a .afcal) and the tolerance of the new criteria."""
+CALIBRATION_NOTES = {
+    "antena": (
+        "El factor de antena medido en la calibración elegida pasa a ser el de referencia del EUT, con la misma tolerancia ± "
+        "en todas sus frecuencias (después se puede cambiar fila a fila)."
+    ),
+    "lisn": (
+        "La impedancia medida en la calibración elegida (la media de sus líneas con el borne de red abierto: |Z| y fase) pasa a "
+        "ser la curva de referencia del EUT, con la misma tolerancia ± de |Z| en todas sus frecuencias (después se puede "
+        "cambiar fila a fila)."
+    ),
+}
 
-    def __init__(self, found: list, parent: QWidget | None = None):
+
+class CalibrationChoiceDialog(QDialog):
+    """One of the calibrations of an EUT (an antenna: its tests with a .afcal; a LISN, 0.24: with its impedance) and the
+    tolerance of the new criteria."""
+
+    def __init__(self, found: list, parent: QWidget | None = None, kind: str = "antena"):
         super().__init__(parent)
         self.found = found
         self.setWindowTitle("Especificación desde una calibración del EUT")
         layout = QVBoxLayout(self)
-        note = QLabel(
-            "El factor de antena medido en la calibración elegida pasa a ser el de referencia del EUT, con la misma tolerancia ± "
-            "en todas sus frecuencias (después se puede cambiar fila a fila)."
-        )
+        note = QLabel(CALIBRATION_NOTES[kind])
         note.setWordWrap(True)
         note.setObjectName("pageSubtitle")
         layout.addWidget(note)
@@ -109,8 +133,8 @@ class CalibrationChoiceDialog(QDialog):
         self.tolerance.setRange(0.0, 100.0)
         self.tolerance.setDecimals(2)
         self.tolerance.setSingleStep(0.1)
-        self.tolerance.setValue(1.0)
-        self.tolerance.setSuffix(" dB")
+        self.tolerance.setValue(1.0 if kind == "antena" else 10.0)
+        self.tolerance.setSuffix(" dB" if kind == "antena" else " %")
         form.addRow("Tolerancia ±", self.tolerance)
         layout.addLayout(form)
         buttons = QHBoxLayout()
@@ -215,6 +239,24 @@ class EutDialog(QDialog):
         self.afcal_card.setVisible(False)
         self._antenna = False
         self._afcal_loaded = False
+        # a LISN (0.24): its own impedance curve (for example its initial calibration)
+        self.curve_card = style.Card("Curva de impedancia (criterios de aceptación)", icon_name="veredicto")
+        self.curve_inherited = QLabel()
+        self.curve_inherited.setWordWrap(True)
+        self.curve_editor = ImpedanceCurveEditor(note=EUT_CURVE_NOTE)
+        curve_from_test = QPushButton(icon("importar", style.PRIMARY.name()), "Desde una calibración del EUT…")
+        curve_from_test.setToolTip("La impedancia medida en una calibración de este EUT (la media de sus líneas), con una tolerancia común")
+        curve_from_test.clicked.connect(lambda: self.choose_lisn_calibration())
+        curve_row = QHBoxLayout()
+        curve_row.addWidget(curve_from_test)
+        curve_row.addStretch(1)
+        self.curve_card.body.addWidget(self.curve_inherited)
+        self.curve_card.body.addLayout(curve_row)
+        self.curve_card.body.addWidget(self.curve_editor)
+        self.fields_layout.addWidget(self.curve_card)
+        self.curve_card.setVisible(False)
+        self._lisn = False
+        self._curve_loaded = False
         buttons = QHBoxLayout()
         self.export_button = QPushButton(icon("exportar", style.PRIMARY.name()), "Exportar especificaciones…")
         self.export_button.setToolTip("Las especificaciones del EUT (las suyas, las de su modelo y su grupo) en un fichero .yaml")
@@ -330,6 +372,11 @@ class EutDialog(QDialog):
             keys = [key for key in (keys if keys is not None else specs) if key not in (ANTENNA_SPEC_FIELD, ANTENNA_FACTOR_FIELD, ANTENNA_REFERENCE_FIELD)]
             self._show_antenna_spec(values)
         self.afcal_card.setVisible(self._antenna)
+        self._lisn = category is not None and category.id == LISN_CATEGORY
+        if self._lisn:  # its own impedance curve in its card (0.24)
+            keys = [key for key in (keys if keys is not None else specs) if key not in (LISN_SPEC_FIELD, LISN_REFERENCE_FIELD)]
+            self._show_lisn_curve()
+        self.curve_card.setVisible(self._lisn)
         # its own values: those of the cable first; what its group gives, folded (own nominal values, optional)
         self.form = FieldForm(specs, "eut", values, self.inherited, keys=keys, collapsed=("Hoja de datos", "Más datos de la hoja", "Especificación"))
         self.form.changed.connect(self._update_nominal)
@@ -433,7 +480,57 @@ class EutDialog(QDialog):
                 values[ANTENNA_SPEC_FIELD] = eut_spec_reference(self.library, self.reference.text().strip())
                 if self.afcal_editor.reference():
                     values[ANTENNA_REFERENCE_FIELD] = self.afcal_editor.reference()
+        if self._lisn:  # its own curve: servicios/<LE>/especificacion_impedancia.csv (0.24)
+            for key in (LISN_SPEC_FIELD, LISN_REFERENCE_FIELD):
+                values.pop(key, None)
+            try:
+                own = self.curve_editor.values()
+            except FieldError as exc:
+                raise FieldError(f"Curva de impedancia: {exc}") from exc
+            if own is not None:
+                values[LISN_SPEC_FIELD] = lisn_eut_spec_reference(self.library, self.reference.text().strip())
+                if self.curve_editor.reference():
+                    values[LISN_REFERENCE_FIELD] = self.curve_editor.reference()
         return values
+
+    # ── a LISN: its own impedance curve (0.24) ─────────────────────────────
+    def _show_lisn_curve(self) -> None:
+        if not self._curve_loaded and self.original is not None:
+            load_impedance_curve(self.curve_editor, self.library, self.original.values.get(LISN_SPEC_FIELD))
+            self.curve_editor.set_reference(self.original.values.get(LISN_REFERENCE_FIELD))
+        self._curve_loaded = True
+        resolved = self.inherited.get(LISN_SPEC_FIELD)
+        network = self.inherited.get("red_nominal")
+        if resolved is not None and resolved.value:
+            text = f"Sin curva propia se usa la de su {'modelo' if resolved.source == 'modelo' else 'grupo'} ({Path(str(resolved.value)).name})."
+        elif network is not None and network.value:
+            from calelektra.lisn.networks import NETWORK_NAMES
+
+            text = f"Sin curva propia se usa la red nominal de su norma: {NETWORK_NAMES.get(str(network.value), network.value)}."
+        else:
+            text = "Sin curva propia se usa la red nominal de la norma de su grupo."
+        self.curve_inherited.setText(text)
+
+    def choose_lisn_calibration(self) -> bool:
+        """The curve from one of the calibrations of the LISN (its impedance) with a common tolerance."""
+        found = lisn_calibrations(self.library, self.reference.text().strip())
+        if not found:
+            QMessageBox.information(self, self.windowTitle(), "El EUT no tiene calibraciones de LISN con su impedancia.")
+            return False
+        dialog = CalibrationChoiceDialog(found, self, kind="lisn")
+        if dialog.exec() != QDialog.DialogCode.Accepted or dialog.choice() is None:
+            return False
+        record, path = dialog.choice()
+        self.use_lisn_calibration(record, path, dialog.tolerance.value())
+        return True
+
+    def use_lisn_calibration(self, record, path: Path, tolerance_pct: float) -> None:
+        from calelektra.lisn.data import ImpedanceCurve
+
+        f, z, phase, tz, tp = curve_from_calibration(path, tolerance_pct)
+        self.curve_editor.load_curve(ImpedanceCurve(f, z, phase, tz, tp))
+        reference = calibration_reference(record)
+        self.curve_editor.set_reference(reference[:1].upper() + reference[1:])
 
     # ── an antenna: its own criteria (0.23.2) ──────────────────────────────
     def _show_antenna_spec(self, values: dict) -> None:
@@ -487,6 +584,8 @@ class EutDialog(QDialog):
             eut = self.build()
             if self._antenna and eut.values.get(ANTENNA_SPEC_FIELD):  # its own criteria, in its folder
                 self.afcal_editor.save_afcal(self.library.root / eut.values[ANTENNA_SPEC_FIELD])
+            if self._lisn and eut.values.get(LISN_SPEC_FIELD):  # its own curve, in its folder (0.24)
+                self.curve_editor.save_csv(self.library.root / eut.values[LISN_SPEC_FIELD])
             self.library.save_eut(eut)
         except (FieldError, LibraryError, OSError) as exc:
             QMessageBox.warning(self, self.windowTitle(), str(exc))

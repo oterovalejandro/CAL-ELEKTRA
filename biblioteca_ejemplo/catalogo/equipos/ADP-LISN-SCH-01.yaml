@@ -1,0 +1,5 @@
+# Adaptador de medida de LISN, Schuko (0.24)
+formato: calelektra/equipo@0.3
+id: ADP-LISN-SCH-01
+modelo: adaptador_lisn_schuko
+estado: en_servicio
