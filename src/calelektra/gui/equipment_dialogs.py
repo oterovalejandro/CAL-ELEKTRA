@@ -918,8 +918,9 @@ class ModelDialog(QDialog):
         self.afcal_card.setVisible(bool(category and category.id == ANTENNA_CATEGORY))
         self.curve_card.setVisible(bool(category and category.id == LISN_CATEGORY))
         self.import_button.setVisible(profile in (COUPLER, ATTENUATOR))  # the files of the laboratory: couplers and attenuators
-        for widget in (self.variant, self.status):  # a coupler, an attenuator, a JIG or a probe: its model, without variants nor states
-            self.identity_form.setRowVisible(widget, profile is None and not is_probe)
+        lisn = bool(category and category.id == LISN_CATEGORY)
+        for widget in (self.variant, self.status):  # a coupler, an attenuator, a JIG, a probe or a LISN: its model, without variants nor states
+            self.identity_form.setRowVisible(widget, profile is None and not is_probe and not lisn)
         selected = self.group.currentData() or self._initial_group
         self.group.blockSignals(True)
         self.group.clear()
@@ -1200,8 +1201,8 @@ class ModelDialog(QDialog):
             group_id=self.group.currentData(),
             manufacturer=self.manufacturer.text().strip(),
             designation=self.designation.text().strip(),
-            variant=(self.variant.text().strip() or None) if profile is None and category_id != PROBE_CATEGORY else None,
-            status=(self.status.text().strip() or None) if profile is None and category_id != PROBE_CATEGORY else None,
+            variant=(self.variant.text().strip() or None) if profile is None and category_id not in (PROBE_CATEGORY, LISN_CATEGORY) else None,
+            status=(self.status.text().strip() or None) if profile is None and category_id not in (PROBE_CATEGORY, LISN_CATEGORY) else None,
             description=self.description.text().strip() or None,
             values=values,
             communication=communication or None,

@@ -74,7 +74,7 @@ Los grupos de la biblioteca de ejemplo:
 | `cable_coaxial_292` | cable_coaxial | familia | 2,92 mm |
 | `sucoflex_118` | cable_coaxial | familia | N, SMA, 3,5 mm |
 | `sucoflex_526s` | cable_coaxial | familia | 3,5 mm, SMA, N |
-| `lisn_cispr16_50uh` | lisn | norma | N, terminales |
+| `lisn_cispr_16_1_2`, `lisn_mil_std_461`, `lisn_ecss_e_st_20_07` (0.24, docs/25; antes `lisn_cispr16_50uh`) | lisn | norma | N, BNC, tomas del EUT (Schuko, CEE, raqueta, bornes), terminales |
 | `acopladores_n_2_18ghz`, `acopladores_n_0_9_9ghz` (0.18; antes `acoplador_2_18ghz_20db`) | acoplador | rango de frecuencia | N |
 | `atenuadores_sma` (0.19, docs/21) | atenuador | conector (el único criterio de la categoría) | SMA |
 | `sainty_8536`, `cable_medida_generico` (0.15) | cable_coaxial | familia | NMD 2,92 mm, 2,92 mm, N |

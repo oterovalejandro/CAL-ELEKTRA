@@ -147,6 +147,20 @@ Al cargar una biblioteca con la categoría `lisn` de antes de 0.24: aviso `categ
 - las plantillas de ensayo de LISN de `vna_1_puerto` pasan a `vna_lisn` (la impedancia de cada línea: sin factor de división ni aislamiento, como medían);
 - añade `vna_lisn` a `impedancia_1p`, la plantilla de setup `lisn_2p`, el modelo de la T y la plantilla del certificado.
 
-## 9. Sobre «raqueta»
+## 9. Capturas
+
+| | |
+|---|---|
+| ![Setup de LISN con dos caminos](capturas/v24/130_setup_lisn_2_caminos.png) | **130** — Hardware setup `lisn_schuko_2p_VNA-BF`: P1 hasta el terminal EUT (el adaptador Schuko al final: PR1 en sus clavijas), P2 hasta el puerto receptor y, debajo, el kit, la T de compensación, el adaptador del borne de red (sin asignar) y la carga de 50 Ω. |
+| ![Plantilla de LISN](capturas/v24/131_plantilla_lisn.png) | **131** — Tarjeta «Calibración de LISN» de la plantilla `lisn_cispr16`: líneas, borne de red abierto y en cortocircuito, factor de división con compensación, aislamiento según la norma con su referencia y, debajo, lo que se evaluará para su EUT. |
+| ![Ensayo de una LISN de CISPR](capturas/v24/132_lisn_graficas.png) | **132** — Ensayo de LE9201.001: |Z| y fase de cada línea (red abierta y en cortocircuito) con su U, la nominal y los límites; factor de división (10 dB del atenuador interno) y aislamiento con FD + A; debajo, los parámetros S de las 11 medidas. |
+| ![Tablas de la LISN](capturas/v24/133_lisn_tablas.png) | **133** — Pestaña «Tabla»: las tablas del certificado, una por línea y estado del borne de red, y las del factor de división y el aislamiento. |
+| ![Petición de la compensación](capturas/v24/134_lisn_peticion_compensacion.png) | **134** — La petición de la compensación del factor de división de L1 (CISPR 16-1-2 A.8, figura A.6 a). |
+| ![Modelo de LISN Schuko](capturas/v24/135_modelo_lisn_schuko.png) | **135** — Modelo de una LISN de CISPR 16-1-2 con toma Schuko: lo que da su grupo (la norma) y sus campos (red, líneas, receptor y atenuador, toma). |
+| ![Curva de impedancia del modelo ECSS](capturas/v24/136_modelo_lisn_curva.png) | **136** — Modelo de la LISN de ECSS con su curva de impedancia (CSV del fabricante) en la tarjeta «Curva de impedancia». |
+| ![Curva propia del EUT](capturas/v24/137_eut_curva_propia.png) | **137** — Curva propia de un EUT desde su calibración («Desde una calibración del EUT…»: la media de sus líneas con ± 10 %). |
+| ![Ensayo de una LISN de MIL-STD-461G](capturas/v24/138_lisn_mil_graficas.png) | **138** — Ensayo de una LISN de MIL-STD-461G: |Z| frente a la figura 7 (±20 %, sin fase) y el factor de división (la caída en el condensador de acoplo) ± 1 dB. |
+
+## 10. Sobre «raqueta»
 
 Las normas no definen la toma «de raqueta»: se trata como una toma más del EUT (familia de conector `raqueta`, toma `raqueta` del modelo) con su adaptador de medida. Si en el laboratorio es otra cosa (otra norma de clavija, un panel de bornes), basta con cambiar las etiquetas de la familia y de la opción.

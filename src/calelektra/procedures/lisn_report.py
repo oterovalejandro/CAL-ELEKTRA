@@ -148,7 +148,14 @@ def division_tables(results: LisnResults, nominal: list[float]) -> list[dict[str
                 }
             )
         parts = [name for name, given in (("factor de división de tensión", result.division is not None), ("aislamiento", result.isolation is not None)) if given]
-        tables.append({"titulo": f"{' y '.join(parts).capitalize()} de la línea {line}", "linea": line, "filas": rows})
+        tables.append(
+            {
+                "titulo": f"{' y '.join(parts).capitalize()} de la línea {line}",
+                "linea": line,
+                "filas": rows,
+                "aislamiento": result.isolation is not None,  # without it, the table has no columns of the isolation
+            }
+        )
     return tables
 
 
@@ -251,13 +258,16 @@ def isolation_figure(results: LisnResults, scale: str = "log"):
 
 
 def figure_list(results: LisnResults) -> list[tuple[str, str]]:
-    limits = " y los límites de su especificación" if results.spec.evaluable else ""
+    f = results.frequencies
+    magnitude = " y los límites de su especificación" if np.isfinite(results.spec.magnitude_limits(f)[0]).any() else ""
+    phase = " y los límites de su especificación" if np.isfinite(results.spec.phase_limits(f)[0]).any() else ""
     figures = [
-        ("impedancia", f"Módulo de la impedancia de cada línea con su incertidumbre expandida{limits}."),
-        ("fase", f"Fase de la impedancia de cada línea con su incertidumbre expandida{limits}."),
+        ("impedancia", f"Módulo de la impedancia de cada línea con su incertidumbre expandida{magnitude}."),
+        ("fase", f"Fase de la impedancia de cada línea con su incertidumbre expandida{phase}."),
     ]
     if any(result.division is not None for result in results.lines.values()):
-        figures.append(("division", "Factor de división de tensión de cada línea con su incertidumbre expandida."))
+        limits = " y sus límites" if np.isfinite(results.spec.division_limits(f)[0]).any() else ""
+        figures.append(("division", f"Factor de división de tensión de cada línea con su incertidumbre expandida{limits}."))
     if any(result.isolation is not None for result in results.lines.values()):
         figures.append(("aislamiento", "Aislamiento de cada línea con su incertidumbre expandida y el requisito FD + A."))
     return figures
@@ -270,6 +280,14 @@ def draw_lisn_figures(results: LisnResults, folder: Path, logarithmic: bool) -> 
 
 
 # ── certificate ────────────────────────────────────────────────────────────────────────────────────────────────
+def lines_text(lines) -> str:
+    """«línea L1», «líneas L1 y N», «líneas L1, L2, L3 y N»."""
+    lines = list(lines)
+    if len(lines) == 1:
+        return f"línea {lines[0]}"
+    return "líneas " + ", ".join(lines[:-1]) + f" y {lines[-1]}"
+
+
 def lisn_template_file(library: Library, settings: ReportSettings) -> Path:
     path = library.root / (settings.template or LISN_TEMPLATE)
     return path if path.is_file() else library.root / LISN_TEMPLATE
@@ -281,7 +299,9 @@ def _parameters(library: Library, record: TestRecord, results: LisnResults) -> l
     entry = record.lisn
     spec = results.spec
     lines: list[dict[str, Any]] = [{"nombre": "Norma y red", "lineas": [f"{spec.standard_name}: {spec.network.name if spec.network else NONE}"]}]
-    measured = [f"Líneas {', '.join(entry.get('lineas', []))}, cada una respecto a tierra"]
+    calibrated = list(entry.get("lineas", []))
+    text = lines_text(calibrated)
+    measured = [f"{text[:1].upper()}{text[1:]}, {'respecto a tierra' if len(calibrated) == 1 else 'cada una respecto a tierra'}"]
     outlet = entry.get("toma_eut")
     if outlet:
         measured.append(f"Terminal EUT: {OUTLETS.get(outlet, outlet)}")
@@ -375,7 +395,7 @@ def prepare_lisn_certificate(library: Library, record: TestRecord, reference: st
             "rango": {"inicio": format_frequency(tables.span.start), "fin": format_frequency(tables.span.stop)},
             "norma": spec.standard_name,
             "red": spec.network.name if spec.network is not None else NONE,
-            "lineas": ", ".join(results.lines),
+            "lineas": lines_text(results.lines),
             "magnitudes_lisn": magnitudes,
             "metodo_texto": " ".join(method),
             "parametros": _parameters(library, record, results),

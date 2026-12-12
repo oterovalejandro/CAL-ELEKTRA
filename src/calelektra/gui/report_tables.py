@@ -190,7 +190,8 @@ def lisn_tables_layout(impedance: list[dict], division: list[dict]) -> dict:
         layout[key] = (table["titulo"], f"<b>Tabla {table['numero']}</b> — {table['titulo']}", LISN_IMPEDANCE_COLUMNS)
     for table in division:
         key = f"fdt_{table['linea']}"
-        layout[key] = (table["titulo"], f"<b>Tabla {table['numero']}</b> — {table['titulo']}", LISN_DIVISION_COLUMNS)
+        columns = LISN_DIVISION_COLUMNS if table.get("aislamiento", True) else LISN_DIVISION_COLUMNS[:4]  # without the isolation
+        layout[key] = (table["titulo"], f"<b>Tabla {table['numero']}</b> — {table['titulo']}", columns)
     return layout
 
 

@@ -220,7 +220,9 @@ def display(spec: FieldSpec, value: Any) -> str:
     if spec.type == "booleano":
         return "Sí" if value else "No"
     if spec.type in ("multiopcion", "lista"):
-        return ", ".join(value) if value else "—"
+        return ", ".join(spec.option_labels.get(str(item), str(item)) for item in value) if value else "—"
+    if spec.type == "opcion" and spec.option_labels:  # the text of the option (0.24), not its key
+        return spec.option_labels.get(str(value), str(value))
     if spec.type == "frecuencia":
         return format_frequency(value)
     if spec.type == "familia_conector":

@@ -29,7 +29,8 @@ con los ficheros de una medida simulada de cada tipo).
 | `vna_2_puertos` (cable) | «DUT» | `.s2p` (o un `.sNp` con los puertos del setup) |
 | `vna_transmision` | «DUT» | `.s2p`: solo se toma S21, como en la medida |
 | `vna_acoplador` | un par por medida: «In-Out», «In-Coupl. Fwd»… | un `.s2p` por par, todos con las mismas frecuencias |
-| `vna_1_puerto` (LISN) | «DUT» | `.s1p`, o la reflexión del puerto del VNA del setup de un fichero de más puertos |
+| `vna_1_puerto` (una carga, una impedancia) | «DUT» | `.s1p`, o la reflexión del puerto del VNA del setup de un fichero de más puertos |
+| `vna_lisn` (0.24, LISN, `docs/25`) | una por medida de cada línea: «L1 Z», «L1 Z cc», «L1 compensación», «L1 división», «L1 aislamiento», «Referencia aislamiento» | un `.s2p` por medida (`.s1p` con un setup de un camino), asignados por su nombre (`…_L1_Zcc.s2p`, `…_N_div.s2p`: `measurement_of`) |
 | `vna_sonda_corriente` (0.21.1) | «DUT» (la sonda en su JIG) y, opcional, «JIG» (el JIG sin sonda) | dos `.s2p`; el del JIG, con sus frecuencias. Sin él, no se comprueba el JIG |
 
 Con el fichero del JIG sin sonda, la importación hace la comprobación del JIG de una medida
@@ -66,7 +67,7 @@ Es el **inicio y el fin del ensayo** (`inicio`, `fin`): el primer y el último f
 operador manteniendo la separación entre los ficheros. Con ella:
 
 * las **calibraciones de los equipos** se comprueban el día de la medida, no el de la importación (una
-  medida de la LISN del 15/07/2026 con la E5061B, que venció el 30/07/2026, se postprocesa; una del
+  medida de impedancia del 15/07/2026 con la E5061B, que venció el 30/07/2026, se postprocesa; una del
   03/08/2026, no);
 * las **condiciones ambientales** se buscan en el .xlsx de la sonda TPH alrededor de la medida;
 * la **incertidumbre** se calcula con el fichero del VNA válido ese día (`dia_comprobacion`);

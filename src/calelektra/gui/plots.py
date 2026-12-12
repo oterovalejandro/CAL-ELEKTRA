@@ -1043,7 +1043,7 @@ class LisnPlots(QWidget):
         splitter.addWidget(self.s_parameters)
         splitter.setStretchFactor(0, 3)
         splitter.setStretchFactor(1, 3)
-        splitter.setStretchFactor(2, 2)
+        splitter.setStretchFactor(2, 1)  # the S-parameters of every measurement: below, smaller
         layout.addWidget(splitter, 1)
         self.results = None
         self.clear()
@@ -1122,13 +1122,13 @@ class LisnPlots(QWidget):
         v_low, v_high = spec.division_limits(f)
         if np.isfinite(v_low).any():
             v_lines += [ChartLine("Límites", f, v_low, SPEC_COLOR), ChartLine(None, f, v_high, SPEC_COLOR)]
-        self.division.draw("Factor de división de tensión", "dB", division, v_lines, log_x)
+        self.division.draw("Factor de división de tensión" if division else "Factor de división de tensión — no se mide", "dB", division, v_lines, log_x)
         limit = spec.isolation_limit(f)
         i_lines = [ChartLine("FD + A", f, limit, SPEC_COLOR)] if np.isfinite(limit).any() else []
-        self.isolation.draw("Aislamiento", "dB", isolation, i_lines, log_x)
-        self.division.setVisible(bool(division))
-        self.isolation.setVisible(bool(isolation))
-        self.second.setVisible(bool(division or isolation))
+        self.isolation.draw("Aislamiento" if isolation else "Aislamiento — no se mide", "dB", isolation, i_lines if isolation else [], log_x)
+        self.division.setVisible(True)  # the four charts in their places, even when one is not measured
+        self.isolation.setVisible(True)
+        self.second.setVisible(bool(division or isolation))  # without a receiver port (ECSS): only the impedance
 
 
 class ResultPlots(QStackedWidget):

@@ -289,7 +289,8 @@ def test_the_forms_of_the_lisn(qapp, library, tmp_path):
     dialog = ModelDialog(library, library.models["lisn_ecss_2uh"])
     assert dialog.curve_card.isVisibleTo(dialog) and dialog.curve_editor.reference() == "Hoja de datos del fabricante (curva típica)"
     assert len(dialog.curve_editor.values()[0]) == 13 and "especificacion_impedancia" not in dialog.form.editors
-    assert dialog.form.editors["norma"] if "norma" in dialog.form.editors else True
+    assert "ECSS-E-ST-20-07C" in dialog.inherited_text.text() and "ecss_e_st_20_07" not in dialog.inherited_text.text()  # the labels
+    assert not dialog.identity_form.isRowVisible(dialog.variant)  # a LISN model: without variant nor state
     model = dialog.build()
     assert model.values["especificacion_impedancia"] == "catalogo/impedancias_lisn/lisn_ecss_2uh.csv"
     editor = ImpedanceCurveEditor()

@@ -33,7 +33,7 @@ from docx.text.paragraph import Paragraph
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from plantilla_certificado_atenuador import bottom_border, cell_texts, keep_columns, set_text  # noqa: E402
-from plantilla_certificado_sonda import _rows, _table_font, _widths  # noqa: E402
+from plantilla_certificado_sonda import _alternative, _rows, _table_font, _widths  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 IMPEDANCE_HEADERS = ["Frecuencia", "|Z| (Ω)", "Incertidumbre |Z| (Ω)", "Límites |Z| (Ω)", "Fase (°)", "Incertidumbre fase (°)", "Límites fase (°)"]
@@ -50,6 +50,7 @@ DIVISION_HEADERS = [
 ]
 DIVISION_CELLS = ["{{ r.f }}", "{{ r.fdt }}", "{{ r.ufdt }}", "{{ r.fdtnom }}", "{{ r.aisl }}", "{{ r.uaisl }}", "{{ r.limaisl }}"]
 DIVISION_WIDTHS = [14, 15, 14, 15, 14, 14, 14]
+DIVISION_ONLY = [0, 1, 2, 3]  # frecuencia, factor de división, U y el nominal de la red
 
 
 def _requirements(document) -> None:
@@ -57,7 +58,7 @@ def _requirements(document) -> None:
         if "{{ tipo_antena }}" in paragraph.text:
             set_text(
                 paragraph,
-                "Calibración de la LISN ({{ norma }}, {{ red }}) línea a línea respecto a tierra (líneas {{ lineas }}): "
+                "Calibración de la LISN ({{ norma }}, {{ red }}) línea a línea respecto a tierra ({{ lineas }}): "
                 "{{ magnitudes_lisn }}, en el rango de frecuencias de {{ rango.inicio }} a {{ rango.fin }}.",
             )
             return
@@ -118,13 +119,14 @@ def build(library: Path) -> Path:
     bottom_border(division)
     # {%p for t in tablas_impedancia %} caption table {%p endfor %} {%p for t in tablas_division %} caption table {%p endfor %}
     anchor = caption._p
+    division_caption = _caption(caption, "tablas_division")
     sequence = [
         _paragraph(caption, "{%p for t in tablas_impedancia %}"),
         _caption(caption, "tablas_impedancia"),
         impedance._tbl,
         _paragraph(caption, "{%p endfor %}"),
         _paragraph(caption, "{%p for t in tablas_division %}"),
-        _caption(caption, "tablas_division"),
+        division_caption,
         division_tbl,
         _paragraph(caption, "{%p endfor %}"),
     ]
@@ -132,6 +134,8 @@ def build(library: Path) -> Path:
         if element.getparent() is not None:
             element.getparent().remove(element)
         anchor.addprevious(element)
+    # without the isolation (MIL-STD-461G, ECSS): the factor of division alone, without its columns
+    _alternative(Paragraph(division_caption, caption._parent), division, "t.aislamiento", DIVISION_ONLY)
     for paragraph in (caption, if_p, else_p, endif_p):
         paragraph._p.getparent().remove(paragraph._p)
     other._tbl.getparent().remove(other._tbl)
