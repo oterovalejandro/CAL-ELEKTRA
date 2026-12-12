@@ -15,6 +15,7 @@ like the real measurement waits for the operator.
 
 from __future__ import annotations
 
+import gc
 import html
 import threading
 from collections.abc import Callable
@@ -525,6 +526,28 @@ class GuiOperator:
         return self.bridge.ask(prompt)  # the worker thread waits until the dialog closes
 
 
+_RUNNING_WORKERS = 0  # tests running in their threads: Python's cyclic garbage collector waits meanwhile
+
+
+def _pause_collector() -> None:
+    """Before a test runs in its thread (the GUI thread): the pending garbage is collected here, and the automatic
+    collection waits until no test runs. A collection started by the thread of a test could destroy Qt objects of the
+    GUI (wrappers in reference cycles) out of their thread: a crash. Reference counting still frees the rest."""
+    global _RUNNING_WORKERS
+    gc.collect()
+    _RUNNING_WORKERS += 1
+    gc.disable()
+
+
+def _resume_collector() -> None:
+    """When a test ends (in the GUI thread): the automatic collection again, once no test runs."""
+    global _RUNNING_WORKERS
+    _RUNNING_WORKERS = max(0, _RUNNING_WORKERS - 1)
+    if _RUNNING_WORKERS == 0:
+        gc.enable()
+        gc.collect()
+
+
 class RunWorker(QObject):
     step = Signal(str, str, str)
     log = Signal(str, str)
@@ -617,6 +640,7 @@ class TestWindow(QWidget):
         self.record = record
         self.result: RunResult | None = None
         self.thread: QThread | None = None
+        self._collector_held = False  # this window keeps the automatic garbage collection waiting (its test runs)
         self.worker: RunWorker | None = None
         self.runner: ProcedureRunner | None = None
         self.bridge: PromptBridge | None = None
@@ -1134,6 +1158,7 @@ class TestWindow(QWidget):
         self.badge.set_state("En curso", style.ACCENT)
         self.progress.setValue(0)
         self._sync_actions()
+        self._hold_collector()
         self.thread.start()
 
     def stop(self) -> None:
@@ -1148,6 +1173,18 @@ class TestWindow(QWidget):
     def wait(self, timeout_ms: int = 30_000) -> None:
         if self.thread is not None:
             self.thread.wait(timeout_ms)
+            if self.thread.isFinished():
+                self._release_collector()  # the window may close before its «finished» arrives
+
+    def _hold_collector(self) -> None:
+        if not self._collector_held:
+            self._collector_held = True
+            _pause_collector()
+
+    def _release_collector(self) -> None:
+        if self._collector_held:
+            self._collector_held = False
+            _resume_collector()
 
     def open_folder(self) -> None:
         folder = self.record.folder if self.record is not None and self.record.folder else self.folder
@@ -1237,6 +1274,7 @@ class TestWindow(QWidget):
         self.progress_label.setText(text)
 
     def _finished(self, result: RunResult) -> None:
+        self._release_collector()
         self.running = False
         self.result = result
         record = result.record

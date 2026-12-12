@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 import os
 from pathlib import Path
 
@@ -522,6 +523,7 @@ def test_test_with_operator_dialogs(window, qapp, monkeypatch):
     wait_for(lambda: not test.running)
     first = test.record
     assert first.status == "completado"
+    assert gc.isenabled() and not test._collector_held  # the garbage collection waits only while the test runs
     assert len(shown) == 3 + 1 + 1  # OSM standards, match check, the port of the EUT
     assert "Abierto" in shown[0]
 
